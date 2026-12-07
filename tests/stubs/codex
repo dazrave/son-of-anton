@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Stub Codex CLI for tests. Never contacts anything.
+case "${1:-}" in
+    --version) echo 'codex-cli 9.9.9'; exit 0 ;;
+    login)
+        if [ "${2:-}" = status ]; then
+            if [ "${STUB_CODEX_SIGNED_IN:-1}" = 1 ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+            echo 'Not logged in'; exit 1
+        fi ;;
+    update) echo 'codex updated'; exit "${STUB_UPDATE_RC:-0}" ;;
+esac
+{
+    echo "BIN=codex"
+    echo "CWD=$PWD"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    echo "END"
+} >>"${STUB_LOG:-/dev/null}"
+if [ -n "${STUB_CODEX_SESSION_ID:-}" ]; then
+    d="${CODEX_HOME:-$HOME/.codex}/sessions/2026/01/02"
+    mkdir -p "$d"
+    printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s"}}\n' \
+        "$STUB_CODEX_SESSION_ID" "$PWD" >"$d/rollout-$STUB_CODEX_SESSION_ID.jsonl"
+fi
+exit "${STUB_CHAT_RC:-0}"

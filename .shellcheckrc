@@ -1,0 +1,5 @@
+# Launcher libraries share globals across files (menus set UI_CHOICE,
+# providers set SOA_CMD), which shellcheck cannot see file by file.
+disable=SC2034
+source-path=SCRIPTDIR
+external-sources=true
