@@ -70,7 +70,8 @@ prov_claude_command() {
     [ "$use" = carry_on ] && use=resume
     prov_claude_careful_args "$careful" "$use" || return 1
     SOA_CMD+=("${SOA_ARGS[@]}")
-    [ -n "$prompt" ] && SOA_CMD+=("$prompt")
+    # "-" means the instructions come on standard input (claude -p reads it).
+    [ -n "$prompt" ] && [ "$prompt" != - ] && SOA_CMD+=("$prompt")
     for dir in "$@"; do [ -n "$dir" ] && SOA_CMD+=(--add-dir "$dir"); done
     SOA_CMD_CWD="$cwd"
 }

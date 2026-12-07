@@ -32,7 +32,7 @@ total_pass=0
 total_fail=0
 for t in "$ROOT"/tests/test_*.sh; do
     [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
-    out="$(bash "$t" 2>&1)"
+    out="$(bash "$t" 2>&1 </dev/null)"
     rc=$?
     printf '%s\n' "$out" | grep -av '^ok ' || true
     p="$(printf '%s\n' "$out" | grep -ac '^ok ')"

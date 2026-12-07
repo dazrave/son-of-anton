@@ -56,6 +56,7 @@ prov_codex_command() {
     SOA_CMD+=("${SOA_ARGS[@]}" --cd "$cwd")
     for dir in "$@"; do [ -n "$dir" ] && SOA_CMD+=(--add-dir "$dir"); done
     [ "$action" = resume ] && SOA_CMD+=("$chat_id")
+    # "-" is kept: `codex exec -` reads the instructions from standard input.
     [ -n "$prompt" ] && SOA_CMD+=("$prompt")
     SOA_CMD_CWD="$cwd"
 }

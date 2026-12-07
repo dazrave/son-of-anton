@@ -8,6 +8,7 @@ source "$(dirname "$0")/helpers.sh"
 t_sandbox
 t_load
 ui_init
+exec </dev/null
 
 brain="$HOME/Work/brain"
 project="$HOME/Work/my site's \"code\" & more"
@@ -19,7 +20,10 @@ printf 'Make the title bigger.\n' >"$brain/handoff/PLAN-my-site.md"
 cat >"$T_TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 { echo "BIN=claude"; echo "CWD=$PWD"; for a in "$@"; do printf 'ARG=%s\n' "$a"; done; echo END; } >>"$STUB_LOG"
-[ "$1" = -p ] && printf '<h1>Big</h1>\n' >index.html
+if [ "$1" = -p ]; then
+    [ -t 0 ] || { printf 'STDIN=' ; cat; } >>"$STUB_LOG"
+    printf '<h1>Big</h1>\n' >index.html
+fi
 exit 0
 EOF
 chmod +x "$T_TMP/bin/claude"
@@ -56,6 +60,23 @@ assert_contains "$(t_stub_log)" "CWD=$project"
 
 t_case 'the instructions arrive as one argument, unharmed'
 assert_contains "$(t_stub_log)" 'ARG=Make the title bigger.'
+
+t_case 'a plan written later can be fed in from its file'
+: >"$STUB_LOG"
+ai_one_shot_build claude sonnet "$project" -
+assert_eq "${SOA_CMD[*]}" 'claude -p --model sonnet --permission-mode acceptEdits'
+t_case 'the text form reads the plan file on standard input'
+text2="$(cmd_to_text "$brain/handoff/PLAN-my-site.md")"
+( cd "$brain" && bash -c "$text2" )
+assert_contains "$(t_stub_log)" 'STDIN=Make the title bigger.'
+t_case 'codex reads the plan from standard input with -'
+ai_one_shot_build codex gpt-6-luna "$project" -
+assert_eq "${SOA_CMD[-1]}" '-'
+t_case 'running directly with a plan file feeds it in'
+: >"$STUB_LOG"
+ai_one_shot_build claude sonnet "$project" -
+ai_run_one_shot "$brain/handoff/PLAN-my-site.md"
+assert_contains "$(t_stub_log)" 'STDIN=Make the title bigger.'
 
 t_case 'the builder changed the project'
 assert_contains "$(git -C "$project" status --porcelain)" 'index.html'

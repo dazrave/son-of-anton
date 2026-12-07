@@ -142,23 +142,30 @@ session_after() {
 
 # ai_one_shot_build AI MODEL PROJECT_DIR INSTRUCTIONS
 # Fills SOA_CMD / SOA_CMD_CWD for a builder run that works in PROJECT_DIR
-# only (no extra folders). Pass the plan text itself as INSTRUCTIONS.
+# only (no extra folders). INSTRUCTIONS is the plan text itself, or "-" to
+# read it from standard input (see cmd_to_text and ai_run_one_shot).
 ai_one_shot_build() {
     local ai="$1" model="$2" project="$3" prompt="$4"
     provider_can "$ai" one_shot || { ui_warn "$(provider_call "$ai" label) cannot run a builder step."; return 1; }
     provider_call "$ai" command one_shot "$(config_get CAREFUL)" "$model" "$project" '' "$prompt"
 }
 
-# SOA_CMD as shell text, for an AI lead to run: cd <folder> && <command>.
+# cmd_to_text [STDIN_FILE]: SOA_CMD as bash text for an AI lead to run:
+#   cd <folder> && <command> [< STDIN_FILE]
 # Every word is quoted with printf %q, so nothing in it is expanded.
 cmd_to_text() {
     local out
     printf -v out 'cd %q &&' "$SOA_CMD_CWD"
     printf -v out '%s%s' "$out" "$(printf ' %q' "${SOA_CMD[@]}")"
+    [ -n "${1:-}" ] && printf -v out '%s < %q' "$out" "$1"
     printf '%s\n' "$out"
 }
 
-# Run SOA_CMD from SOA_CMD_CWD and return its status (no history entry).
+# ai_run_one_shot [STDIN_FILE]: run SOA_CMD from SOA_CMD_CWD, return its status.
 ai_run_one_shot() {
-    ( cd "$SOA_CMD_CWD" && exec "${SOA_CMD[@]}" )
+    if [ -n "${1:-}" ]; then
+        ( cd "$SOA_CMD_CWD" && exec "${SOA_CMD[@]}" ) <"$1"
+    else
+        ( cd "$SOA_CMD_CWD" && exec "${SOA_CMD[@]}" )
+    fi
 }
