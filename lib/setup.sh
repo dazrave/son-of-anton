@@ -15,7 +15,7 @@ SOA_WIZARD_STEPS=(
 
 setup_wizard_ai_step() {
     local ready
-    ready="$(providers_ready | head -n 1)"
+    ready="$(first_ready_ai)"
     if [ -n "$ready" ]; then
         ui_tick "$(provider_call "$ready" label) is ready."
         return 0

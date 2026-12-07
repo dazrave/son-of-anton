@@ -67,6 +67,18 @@ providers_ready() {
     return 0
 }
 
+# The first ready AI, or nothing.
+first_ready_ai() {
+    local id
+    for id in "${PROVIDER_IDS[@]}"; do
+        if provider_call "$id" installed && provider_call "$id" signed_in >/dev/null 2>&1; then
+            printf '%s\n' "$id"
+            return 0
+        fi
+    done
+    return 0
+}
+
 # Shared helpers for provider files ----------------------------------------
 
 # Modification time of a file in epoch seconds (GNU or BSD stat).

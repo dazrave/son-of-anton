@@ -82,7 +82,7 @@ soa_start() {
     ui_intro
     if [ "$(config_get SETUP_DONE)" != yes ]; then
         setup_wizard
-    elif [ -z "$(providers_ready | head -n 1)" ]; then
+    elif [ -z "$(first_ready_ai)" ]; then
         ui_say 'You have no AI set up yet. Which would you like?'
         setup_ai_first_run
     fi

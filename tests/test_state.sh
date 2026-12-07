@@ -57,7 +57,9 @@ rc=$?
 
 t_case 'an unrecorded AI process working in a subfolder counts'
 mkdir -p "$T_TMP/fake"
-cp "$(command -v sleep)" "$T_TMP/fake/codex"
+# A process that names itself "codex" (as the real Codex CLI shows up).
+printf '#!/usr/bin/env bash\nprintf codex >/proc/self/comm\nsleep "$1"\n' >"$T_TMP/fake/codex"
+chmod +x "$T_TMP/fake/codex"
 ( cd "$brain/sub" && exec "$T_TMP/fake/codex" 30 ) &
 proc=$!
 sleep 0.3
