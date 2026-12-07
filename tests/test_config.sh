@@ -80,4 +80,36 @@ t_case 'brain dir with spaces'
 config_set BRAIN_DIR "$HOME/my brain"
 assert_eq "$(brain_dir)" "$HOME/my brain"
 
+t_case 'brain folder must be a full path'
+config_set BRAIN_DIR 'relative/brain' 2>/dev/null
+assert_rc $? 1
+t_case 'projects folder must be a full path'
+config_set PROJECTS_HOME '-rf' 2>/dev/null
+assert_rc $? 1
+t_case 'projects folder may not hold a tab'
+config_set PROJECTS_HOME $'/a\tb' 2>/dev/null
+assert_rc $? 1
+t_case 'a bad folder in the file is ignored on read'
+printf 'PROJECTS_HOME=Work\nBRAIN_DIR=../x\n' >"$(config_file)"
+assert_eq "$(config_get PROJECTS_HOME)|$(config_get BRAIN_DIR)" "$HOME/Work|"
+t_case 'empty brain folder still means the default'
+config_set BRAIN_DIR ''
+assert_eq "$(brain_dir)" "$HOME/Work/brain"
+
+t_case 'many writers at once lose no setting'
+rm -f "$(config_file)"
+for i in 1 2 3 4 5 6 7 8; do
+    config_set BRAIN_NAME "name $i" &
+    config_set PROJECTS_HOME "/p$i" &
+    config_set DEFAULT_AI "ai$i" &
+    config_set PHONE_REMOTE on &
+    config_set CAREFUL go &
+done
+wait
+n=0
+for k in BRAIN_NAME PROJECTS_HOME DEFAULT_AI PHONE_REMOTE CAREFUL; do grep -q "^$k=" "$(config_file)" && n=$((n + 1)); done
+assert_eq "$n" '5'
+t_case 'and each key appears once'
+assert_eq "$(cut -d= -f1 "$(config_file)" | sort | uniq -d | wc -l)" '0'
+
 t_finish

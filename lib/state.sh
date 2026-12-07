@@ -101,22 +101,78 @@ ai_active_in() {
 }
 
 # run_limited SECONDS COMMAND [ARGS...]: like `timeout`, but also works for
-# shell functions. Returns 124 when the time ran out.
+# shell functions. The command runs in its own process group with no
+# keyboard; on time-out the whole group gets TERM, then KILL after 2 s.
+# Returns the command's status, or 124 when the time ran out.
 run_limited() {
-    local secs="$1" pid watcher rc flag
+    local secs="$1" pid watcher rc flag had_m=0
     shift
     flag="$(mktemp)" && rm -f "$flag"
-    ( "$@" ) &
+    [[ "$-" == *m* ]] && had_m=1
+    set -m
+    ( "$@" ) </dev/null &
     pid=$!
-    ( exec 2>/dev/null; sleep "$secs"; : >"$flag"; kill "$pid" ) &
+    [ "$had_m" = 1 ] || set +m
+    ( exec 2>/dev/null; sleep "$secs"; : >"$flag"; _kill_group "$pid" ) &
     watcher=$!
     { wait "$pid"; rc=$?; } 2>/dev/null
     if [ -e "$flag" ]; then
         rc=124
+        { wait "$watcher"; } 2>/dev/null
     else
         pkill -P "$watcher" 2>/dev/null
         { kill "$watcher"; wait "$watcher"; } 2>/dev/null
     fi
     rm -f "$flag"
     return "$rc"
+}
+
+# TERM a process group, then KILL whatever is left after a 2 s grace period.
+_kill_group() {
+    local pgid="$1" i
+    kill -TERM -- "-$pgid" 2>/dev/null || return 0
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 -- "-$pgid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    kill -KILL -- "-$pgid" 2>/dev/null
+    return 0
+}
+
+# resolve_path PATH: absolute path with symlinks resolved, even when the end
+# of it does not exist yet (the existing part is resolved, the rest added).
+resolve_path() {
+    local path="$1" rest='' dir
+    case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
+    while [ ! -e "$path" ] && [ ! -L "$path" ] && [ "$path" != / ]; do
+        rest="/${path##*/}$rest"
+        path="${path%/*}"
+        [ -n "$path" ] || path=/
+    done
+    if [ -d "$path" ]; then dir="$(cd -P "$path" 2>/dev/null && pwd)" || return 1
+    else dir="$(cd -P "$(dirname "$path")" 2>/dev/null && pwd)/$(basename "$path")" || return 1
+        [ -L "$path" ] && dir="$(readlink -f "$path" 2>/dev/null)"
+    fi
+    dir="${dir%/}"
+    printf '%s%s\n' "$dir" "$rest"
+}
+
+# A folder path with "." and ".." parts removed (no resolving of links).
+_normal_rel_ok() {
+    case "/$1/" in */../*|*/./*) return 1 ;; esac
+    case "$1" in /*|'') return 1 ;; *$'\n'*|*$'\t'*) return 1 ;; esac
+    return 0
+}
+
+# brain_subdir_check REL: absolute path of brain folder REL, or status 2 when
+# REL is not a safe relative path that stays inside the brain once symlinks
+# are resolved. Every caller must refuse to write on status 2.
+brain_subdir_check() {
+    local rel="$1" root target
+    _normal_rel_ok "$rel" || return 2
+    root="$(resolve_path "$(brain_dir)")" || return 2
+    target="$(resolve_path "$(brain_dir)/$rel")" || return 2
+    path_inside "$target" "$root" || return 2
+    [ "$target" != "$root" ] || return 2
+    printf '%s\n' "$target"
 }

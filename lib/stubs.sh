@@ -20,24 +20,30 @@ brain_settings() { ui_coming_soon 'Brain settings'; return 1; }
 # Launch-time check: fetch and fast-forward the brain when safe. Silent stub.
 brain_update_at_launch() { return 0; }
 brain_save_notes() { ui_coming_soon 'Save my notes now'; return 1; }
-# brain_conf_get KEY -> folder (relative to the brain) from brain.conf, or
-# the default. The stub only knows the defaults.
+# brain_conf_get KEY -> absolute path of that brain folder (brain.conf value
+# or the default), status 1 for an unknown key, status 2 when there is no
+# safe folder (outside the brain, "..", or a link leading out): callers must
+# then refuse to write. The stub only knows the defaults.
 brain_conf_get() {
+    local rel
     case "$1" in
-        NOTES_DIR) printf 'notes/daily\n' ;;
-        TOPICS_DIR) printf 'notes/topics\n' ;;
-        INCIDENTS_DIR) printf 'notes/incidents\n' ;;
-        DEVICES_DIR) printf 'devices\n' ;;
-        PROJECTS_DIR) printf 'projects\n' ;;
-        MEMORY_DIR) printf 'memory\n' ;;
+        NOTES_DIR) rel='notes/daily' ;;
+        TOPICS_DIR) rel='notes/topics' ;;
+        INCIDENTS_DIR) rel='notes/incidents' ;;
+        DEVICES_DIR) rel='devices' ;;
+        PROJECTS_DIR) rel='projects' ;;
+        MEMORY_DIR) rel='memory' ;;
         *) return 1 ;;
     esac
+    brain_subdir_check "$rel"
 }
 
 # ---- Lane 2c: lib/projects.sh and lib/pair.sh --------------------------
 projects_menu() { ui_coming_soon 'Working on a project'; return 1; }
 projects_add() { ui_coming_soon 'Adding a project'; return 1; }
 pair_menu() { ui_coming_soon 'Pair up'; return 1; }
+# project_path SLUG -> absolute folder of that project on this computer.
+project_path() { return 1; }
 
 # ---- Lane 2d: lib/setup-shortcut.sh -------------------------------------
 setup_shortcut_step() { ui_coming_soon 'A desktop shortcut'; return 1; }

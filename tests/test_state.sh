@@ -87,4 +87,43 @@ run_limited 1 sleep 10
 rc=$?
 [ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 4 ] && t_ok || t_bad "rc=$rc"
 
+t_case 'run_limited kills children the command started'
+spawner() { sleep 30 & printf '%s' "$!" >"$T_TMP/child.pid"; wait; }
+run_limited 1 spawner
+rc=$?
+sleep 0.2
+child="$(cat "$T_TMP/child.pid")"
+[ "$rc" -eq 124 ] && ! kill -0 "$child" 2>/dev/null && t_ok || t_bad "rc=$rc child alive"
+
+t_case 'run_limited uses KILL when TERM is ignored'
+stubborn() { trap '' TERM; sleep 30 & printf '%s' "$!" >"$T_TMP/child2.pid"; trap '' TERM; while :; do sleep 0.1; done; }
+start=$(date +%s)
+run_limited 1 stubborn
+rc=$?
+sleep 0.2
+[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 6 ] && ! kill -0 "$(cat "$T_TMP/child2.pid")" 2>/dev/null && t_ok || t_bad "rc=$rc"
+
+t_case 'resolve_path follows links'
+mkdir -p "$T_TMP/real/inner"
+ln -s "$T_TMP/real" "$T_TMP/link"
+assert_eq "$(resolve_path "$T_TMP/link/inner")" "$(cd -P "$T_TMP/real/inner" && pwd)"
+t_case 'resolve_path keeps a missing tail'
+assert_eq "$(resolve_path "$T_TMP/link/not/yet")" "$(cd -P "$T_TMP/real" && pwd)/not/yet"
+
+b="$T_TMP/the brain"
+mkdir -p "$b/notes" "$T_TMP/outside"
+config_set BRAIN_DIR "$b"
+t_case 'brain folder check gives the full path'
+assert_eq "$(brain_subdir_check notes/daily)" "$(cd -P "$b" && pwd)/notes/daily"
+t_case 'brain folder check refuses ..'
+brain_subdir_check '../outside' >/dev/null; assert_rc $? 2
+t_case 'brain folder check refuses a full path'
+brain_subdir_check "$T_TMP/outside" >/dev/null; assert_rc $? 2
+t_case 'brain folder check refuses a link leading out'
+ln -s "$T_TMP/outside" "$b/devices"
+brain_subdir_check devices >/dev/null; assert_rc $? 2
+t_case 'brain folder check refuses a dangling link leading out'
+ln -s "$T_TMP/outside/missing" "$b/memory"
+brain_subdir_check memory/x >/dev/null; assert_rc $? 2
+
 t_finish

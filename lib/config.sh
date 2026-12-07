@@ -35,6 +35,7 @@ config_value_ok() {
         PHONE_REMOTE) [ "$value" = on ] || [ "$value" = off ] ;;
         SETUP_DONE) [ "$value" = yes ] || [ "$value" = no ] ;;
         DEFAULT_AI) [ -z "$value" ] || slug_ok "$value" ;;
+        BRAIN_DIR|PROJECTS_HOME) [ -z "$value" ] || { [ "${value:0:1}" = / ] && tsv_field_ok "$value"; } ;;
         *) return 0 ;;
     esac
 }
@@ -64,11 +65,17 @@ config_get() {
     fi
 }
 
-# config_set KEY VALUE. Writes a new file and moves it into place.
+# config_set KEY VALUE. The whole read-change-write happens under the
+# "config" lock; a new file is written and moved into place.
 config_set() {
-    local key="$1" value="$2" file tmp line
+    local key="$1" value="$2"
     config_key_known "$key" || { printf 'Unknown setting: %s\n' "$key" >&2; return 1; }
     config_value_ok "$key" "$value" || { printf 'That value is not allowed for %s\n' "$key" >&2; return 1; }
+    soa_with_lock config 10 _config_write "$key" "$value"
+}
+
+_config_write() {
+    local key="$1" value="$2" file tmp line
     file="$(config_file)"
     mkdir -p "$(dirname "$file")" || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
