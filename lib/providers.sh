@@ -1,28 +1,36 @@
 #!/usr/bin/env bash
-# Loads providers/*.sh. One file per AI; each defines prov_<id>_<function>.
-# See docs/CONTRACTS.md for the full list of functions a provider supplies.
+# Loads the provider files (one per AI; each defines prov_<id>_<function>)
+# and offers the checks every provider shares. Contract: docs/CONTRACTS.md.
 
 PROVIDER_IDS=()
 SOA_AI_PROCESS_NAMES=()
 SOA_ARGS=()
 SOA_CMD=()
 SOA_CMD_CWD=''
+SOA_EXTRA_OPTS=()
 
 SOA_PROVIDER_FUNCS=(label about caps process_names installed install signed_in sign_in
-    update models builder_model careful_args command new_chat_id list_chats chat_since)
+    update models builder_model careful_args careful_note command new_chat_id list_chats chat_since)
+
+# Functions refused (with a plain message) for an AI that is not available yet.
+SOA_GATED_FUNCS=' install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args '
+# Functions that just answer "no" for an AI that is not available yet.
+SOA_QUIET_GATED_FUNCS=' installed signed_in '
+
+providers_dir() { printf '%s\n' "${SOA_PROVIDERS_DIR:-$SOA_ROOT/providers}"; }
 
 providers_load() {
     local file id name
     PROVIDER_IDS=()
     SOA_AI_PROCESS_NAMES=()
-    for file in "$SOA_ROOT"/providers/*.sh; do
+    for file in "$(providers_dir)"/*.sh; do
         [ -f "$file" ] || continue
         id="$(basename "$file" .sh)"
         slug_ok "$id" || continue
         # shellcheck source=/dev/null
         source "$file" || continue
         PROVIDER_IDS+=("$id")
-        for name in $(provider_call "$id" process_names); do SOA_AI_PROCESS_NAMES+=("$name"); done
+        for name in $("prov_${id}_process_names" 2>/dev/null); do SOA_AI_PROCESS_NAMES+=("$name"); done
     done
 }
 
@@ -34,36 +42,48 @@ provider_known() {
 
 provider_has() { declare -F "prov_${1}_${2}" >/dev/null; }
 
-# provider_call ID FUNCTION [ARGS...]
+# Status 0 unless the provider says it is not available yet.
+provider_available() {
+    provider_has "$1" available || return 0
+    "prov_${1}_available"
+}
+
+# provider_call ID FUNCTION [ARGS...]. Status 2 = unknown AI or function.
 provider_call() {
     local id="$1" fn="$2"
     shift 2
     provider_known "$id" || { printf 'Unknown AI: %s\n' "$id" >&2; return 2; }
     provider_has "$id" "$fn" || return 2
+    if ! provider_available "$id"; then
+        [[ "$SOA_QUIET_GATED_FUNCS" == *" $fn "* ]] && return 1
+        if [[ "$SOA_GATED_FUNCS" == *" $fn "* ]]; then
+            printf '%s is not available yet.\n' "$("prov_${id}_label")" >&2
+            return 1
+        fi
+    fi
     "prov_${id}_${fn}" "$@"
 }
 
 # provider_can ID CAPABILITY: new carry_on older_chats one_shot careful remote
 provider_can() {
     local caps
+    provider_available "$1" || return 1
     caps=" $(provider_call "$1" caps) "
     [[ "$caps" == *" $2 "* ]]
 }
 
+provider_ready() { provider_call "$1" installed && provider_call "$1" signed_in >/dev/null 2>&1; }
+
 providers_installed() {
     local id
-    for id in "${PROVIDER_IDS[@]}"; do
-        provider_call "$id" installed && printf '%s\n' "$id"
-    done
+    for id in "${PROVIDER_IDS[@]}"; do provider_call "$id" installed && printf '%s\n' "$id"; done
     return 0
 }
 
 # Installed and signed in: the only AIs the menu offers.
 providers_ready() {
     local id
-    for id in "${PROVIDER_IDS[@]}"; do
-        provider_call "$id" installed && provider_call "$id" signed_in >/dev/null 2>&1 && printf '%s\n' "$id"
-    done
+    for id in "${PROVIDER_IDS[@]}"; do provider_ready "$id" && printf '%s\n' "$id"; done
     return 0
 }
 
@@ -71,15 +91,58 @@ providers_ready() {
 first_ready_ai() {
     local id
     for id in "${PROVIDER_IDS[@]}"; do
-        if provider_call "$id" installed && provider_call "$id" signed_in >/dev/null 2>&1; then
-            printf '%s\n' "$id"
-            return 0
-        fi
+        provider_ready "$id" && { printf '%s\n' "$id"; return 0; }
     done
     return 0
 }
 
-# Shared helpers for provider files ----------------------------------------
+# ---- Checks shared by provider files ------------------------------------
+
+# Saved chats of both Claude and Codex are identified by UUIDs.
+chat_id_ok() { [[ "$1" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; }
+
+# An absolute folder path on one line (so it can never look like an option).
+abs_path_ok() {
+    case "$1" in /*) ;; *) return 1 ;; esac
+    case "$1" in *$'\n'*|*$'\r'*) return 1 ;; esac
+    return 0
+}
+
+# Empty (the usual model) or one of the ids the provider lists.
+provider_model_ok() {
+    local id="$1" model="$2" line
+    [ -z "$model" ] && return 0
+    while IFS= read -r line; do
+        [ "${line%%|*}" = "$model" ] && return 0
+    done < <("prov_${id}_models")
+    return 1
+}
+
+_bad() { printf '%s\n' "$1" >&2; return 1; }
+
+# provider_check_command ID ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [EXTRA_DIR...]
+provider_check_command() {
+    local id="$1" action="$2" careful="$3" model="$4" cwd="$5" chat_id="$6" prompt="$7" dir
+    shift 7
+    case "$careful" in ask|go) ;; *) _bad 'Careful mode must be ask or go.'; return 1 ;; esac
+    provider_model_ok "$id" "$model" || { _bad "That model is not one this AI offers: $model"; return 1; }
+    abs_path_ok "$cwd" || { _bad 'The working folder must be a full path.'; return 1; }
+    for dir in "$@"; do
+        [ -z "$dir" ] || abs_path_ok "$dir" || { _bad 'Extra folders must be full paths.'; return 1; }
+    done
+    [ -z "$chat_id" ] || chat_id_ok "$chat_id" || { _bad 'That saved chat name is not valid.'; return 1; }
+    case "$action" in
+        new|carry_on) ;;
+        resume) [ -n "$chat_id" ] || { _bad 'No saved chat was chosen.'; return 1; } ;;
+        one_shot) [ -n "$prompt" ] || { _bad 'A builder step needs instructions.'; return 1; } ;;
+        *) _bad "Unknown action: $action"; return 1 ;;
+    esac
+    local cap="$action"
+    [ "$cap" = resume ] && cap=older_chats
+    provider_can "$id" "$cap" || { _bad 'This AI cannot do that.'; return 1; }
+}
+
+# ---- Small helpers for provider files -------------------------------------
 
 # Modification time of a file in epoch seconds (GNU or BSD stat).
 file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0\n'; }
@@ -92,31 +155,23 @@ new_uuid() {
         $((RANDOM % 4096)) $RANDOM $RANDOM $RANDOM; fi
 }
 
-# First JSON string value of KEY on a line (no unescaping). Empty if absent.
-json_str() {
-    local line="$1" key="$2" rest
-    [[ "$line" == *"\"$key\":\""* ]] || return 0
-    rest="${line#*\""$key"\":\"}"
-    printf '%s' "${rest%%\"*}"
+# jq reads the AIs' saved-chat files. The installer provides it.
+need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    printf 'A helper called jq is missing. Please run the Son of Anton installer again.\n' >&2
+    return 1
 }
 
-# Trim a chat title to one short line.
+# Trim a chat title to one short line with no tabs or bars.
 short_title() {
     local t="$1"
-    t="${t//\\n/ }"
-    t="${t//[|$'\t']/ }"
+    t="${t//[|$'\t'$'\n'$'\r']/ }"
     [ "${#t}" -gt 60 ] && t="${t:0:57}..."
     printf '%s' "${t:-(no title)}"
 }
 
-# Common validation for prov_*_command. Sets nothing; returns 1 on bad input.
-provider_check_command() {
-    local action="$1" careful="$2" chat_id="$3" prompt="$4"
-    case "$careful" in ask|go) ;; *) printf 'Careful mode must be ask or go\n' >&2; return 1 ;; esac
-    case "$action" in
-        new|carry_on) ;;
-        resume) [ -n "$chat_id" ] || { printf 'Which chat? No chat id given.\n' >&2; return 1; } ;;
-        one_shot) [ -n "$prompt" ] || { printf 'A one-shot run needs instructions.\n' >&2; return 1; } ;;
-        *) printf 'Unknown action: %s\n' "$action" >&2; return 1 ;;
-    esac
+# Newest chat id from "id<TAB>epoch<TAB>title" lines on stdin changed at or
+# after EPOCH, but only when exactly one chat qualifies (never guess).
+only_chat_since() {
+    awk -F '\t' -v t="$1" '$2 >= t { n++; id = $1 } END { if (n == 1) print id }'
 }

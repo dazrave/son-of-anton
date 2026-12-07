@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Claude Code (Anthropic). Flags checked against `claude --help` 2.1.x and
-# https://code.claude.com/docs (setup, permission modes, model aliases).
+# Claude Code (Anthropic). Checked against `claude --help` 2.1.339, parser
+# probes (see docs/CONTRACTS.md 3.3) and https://code.claude.com/docs
+# (setup, permission-modes, model-config).
 
 prov_claude_label() { printf 'Claude\n'; }
 prov_claude_about() { printf 'Claude Code by Anthropic\n'; }
@@ -9,7 +10,8 @@ prov_claude_process_names() { printf 'claude\n'; }
 
 prov_claude_installed() { command -v claude >/dev/null 2>&1; }
 
-# Official native installer: curl -fsSL https://claude.ai/install.sh | bash
+# Official native installer (https://code.claude.com/docs/en/setup):
+#   curl -fsSL https://claude.ai/install.sh | bash
 # Downloaded to a file first so nothing is piped straight into a shell.
 prov_claude_install() {
     local tmp rc
@@ -24,7 +26,7 @@ prov_claude_install() {
     return "$rc"
 }
 
-# `claude auth status` exits 0 only when signed in.
+# `claude auth status` exits 0 only when signed in (checked both ways).
 prov_claude_signed_in() { claude auth status >/dev/null 2>&1; }
 prov_claude_sign_in() { claude auth login; }
 prov_claude_update() { claude update; }
@@ -40,7 +42,8 @@ prov_claude_models() {
 }
 prov_claude_builder_model() { printf 'sonnet\n'; }
 
-# prov_claude_careful_args ask|go new|resume|one_shot -> SOA_ARGS
+# prov_claude_careful_args ask|go new|resume|carry_on|one_shot -> SOA_ARGS
+# "default" is the docs' Manual mode: asks before edits and commands.
 prov_claude_careful_args() {
     case "$1:$2" in
         ask:new|ask:resume|ask:carry_on) SOA_ARGS=(--permission-mode default) ;;
@@ -50,14 +53,24 @@ prov_claude_careful_args() {
     esac
 }
 
+# One plain sentence: what Claude may do without asking.
+prov_claude_careful_note() {
+    case "$1:$2" in
+        ask:one_shot) printf '%s\n' 'The builder can change files and make folders in the project folder without asking; anything else that would need your yes is refused.' ;;
+        ask:*) printf '%s\n' 'Claude can read your files without asking, but asks before it changes a file or runs a command.' ;;
+        go:one_shot) printf '%s\n' 'Nothing confines the builder: it can change any file your account can reach and run any command, without asking.' ;;
+        go:*) printf '%s\n' 'Claude acts without asking: it can change any file your account can reach and run any command.' ;;
+        *) return 1 ;;
+    esac
+}
+
 # prov_claude_command ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [EXTRA_DIR...]
-# Sets SOA_CMD and SOA_CMD_CWD. Claude has no folder flag: the caller runs
-# the command from SOA_CMD_CWD. The prompt goes before --add-dir because
-# --add-dir takes several values.
+# Options first, then "--", then the prompt, so no value can act as a flag.
+# Claude has no folder flag: callers run it from SOA_CMD_CWD.
 prov_claude_command() {
     local action="$1" careful="$2" model="$3" cwd="$4" chat_id="$5" prompt="$6" dir use
     shift 6
-    provider_check_command "$action" "$careful" "$chat_id" "$prompt" || return 1
+    provider_check_command claude "$action" "$careful" "$model" "$cwd" "$chat_id" "$prompt" "$@" || return 1
     SOA_CMD=(claude)
     case "$action" in
         carry_on) SOA_CMD+=(--continue) ;;
@@ -70,9 +83,10 @@ prov_claude_command() {
     [ "$use" = carry_on ] && use=resume
     prov_claude_careful_args "$careful" "$use" || return 1
     SOA_CMD+=("${SOA_ARGS[@]}")
-    # "-" means the instructions come on standard input (claude -p reads it).
-    [ -n "$prompt" ] && [ "$prompt" != - ] && SOA_CMD+=("$prompt")
     for dir in "$@"; do [ -n "$dir" ] && SOA_CMD+=(--add-dir "$dir"); done
+    SOA_CMD+=("${SOA_EXTRA_OPTS[@]}")
+    # "-" means the instructions arrive on standard input (claude -p reads it).
+    [ -n "$prompt" ] && [ "$prompt" != - ] && SOA_CMD+=(-- "$prompt")
     SOA_CMD_CWD="$cwd"
 }
 
@@ -81,33 +95,31 @@ prov_claude_new_chat_id() { new_uuid; }
 
 # Folder where Claude keeps chats for DIR: every non-alphanumeric becomes "-".
 _claude_chat_dir() {
-    local base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-    printf '%s/projects/%s\n' "$base" "${1//[^A-Za-z0-9]/-}"
+    printf '%s/projects/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${1//[^A-Za-z0-9]/-}"
 }
 
 _claude_chat_title() {
-    local line text=''
-    line="$(grep -m1 '"type":"user"' "$1" 2>/dev/null)"
-    text="$(json_str "$line" content)"
-    [ -n "$text" ] || text="$(json_str "$line" text)"
-    short_title "$text"
+    jq -Rrn 'first(inputs | fromjson? | select(.type == "user") | .message.content
+        | if type == "string" then . else ([.[]? | select(.type == "text") | .text] | join(" ")) end
+        | select(length > 0)) // ""' "$1" 2>/dev/null
 }
 
 # prov_claude_list_chats DIR -> "id<TAB>epoch<TAB>title" lines, newest first.
 prov_claude_list_chats() {
-    local dir file
+    local dir file id
+    need_jq || return 1
     dir="$(_claude_chat_dir "$1")"
     [ -d "$dir" ] || return 0
     for file in "$dir"/*.jsonl; do
         [ -f "$file" ] || continue
-        printf '%s\t%s\t%s\n' "$(basename "$file" .jsonl)" "$(file_mtime "$file")" "$(_claude_chat_title "$file")"
+        id="$(basename "$file" .jsonl)"
+        chat_id_ok "$id" || continue
+        printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_claude_chat_title "$file")")"
     done | sort -t $'\t' -k2,2nr
 }
 
-# Newest chat in DIR changed at or after EPOCH (empty if none).
-prov_claude_chat_since() {
-    prov_claude_list_chats "$1" | awk -F '\t' -v t="$2" '$2 >= t { print $1; exit }'
-}
+# The one chat in DIR changed at or after EPOCH (empty if none or several).
+prov_claude_chat_since() { prov_claude_list_chats "$1" | only_chat_since "$2"; }
 
-# Phone remote: Claude Code can be driven from the Claude app.
+# Phone remote: Claude Code can be followed from the Claude app.
 prov_claude_remote_args() { SOA_ARGS=(--remote-control "$1"); }

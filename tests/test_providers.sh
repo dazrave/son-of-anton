@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Provider contract: every provider file supplies the same functions, and the
-# commands they build are exact bash arrays (no strings, no eval).
+# Provider contract: every provider supplies the same functions, the commands
+# they build are exact bash arrays, and no value can turn into a flag.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 t_load
 
 joined() { local IFS='|'; printf '%s' "$*"; }
+U1=11111111-2222-4333-8444-555555555555
+U2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 
-t_case 'claude and codex are loaded'
+t_case 'providers come from the providers folder'
 assert_eq "$(joined "${PROVIDER_IDS[@]}")" 'claude|codex'
 
-for id in "${PROVIDER_IDS[@]}"; do
-    for fn in label about caps process_names installed install signed_in sign_in update models builder_model careful_args command new_chat_id list_chats; do
+for id in claude codex; do
+    for fn in "${SOA_PROVIDER_FUNCS[@]}"; do
         t_case "$id provides $fn"
         provider_has "$id" "$fn"; assert_rc $? 0
     done
@@ -30,7 +32,7 @@ assert_eq "$(STUB_CODEX_SIGNED_IN=0 providers_ready | tr '\n' ' ')" 'claude '
 t_case 'missing AI is not installed'
 t_only_stubs claude
 assert_eq "$(providers_installed | tr '\n' ' ')" 'claude '
-t_sandbox
+t_only_stubs claude codex
 
 t_case 'capabilities'
 provider_can codex older_chats; assert_rc $? 0
@@ -41,112 +43,196 @@ provider_can claude teleport; assert_rc $? 1
 
 t_case 'first model is the default and means no model flag'
 assert_eq "$(provider_call claude models | head -n1 | cut -d'|' -f1)" ''
-
 t_case 'builder model for claude'
 assert_eq "$(provider_call claude builder_model)" 'sonnet'
 
-# ---- Claude careful mode argument sets
-t_case 'claude ask, new chat'
-provider_call claude careful_args ask new; assert_eq "$(joined "${SOA_ARGS[@]}")" '--permission-mode|default'
-t_case 'claude ask, resumed chat'
-provider_call claude careful_args ask resume; assert_eq "$(joined "${SOA_ARGS[@]}")" '--permission-mode|default'
-t_case 'claude ask, one-shot builder'
-provider_call claude careful_args ask one_shot; assert_eq "$(joined "${SOA_ARGS[@]}")" '--permission-mode|acceptEdits'
-t_case 'claude go, any use'
-provider_call claude careful_args go new; assert_eq "$(joined "${SOA_ARGS[@]}")" '--dangerously-skip-permissions'
+# ---- Careful mode: exact argument sets
+check_args() { provider_call "$1" careful_args "$2" "$3"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$4"; }
+for use in new resume carry_on; do
+    t_case "claude ask $use asks before edits"
+    check_args claude ask "$use" '--permission-mode|default'
+    t_case "codex ask $use uses the read-only safe area with questions"
+    check_args codex ask "$use" '--sandbox|read-only|--ask-for-approval|on-request'
+done
+t_case 'claude ask builder'
+check_args claude ask one_shot '--permission-mode|acceptEdits'
+t_case 'codex ask builder'
+check_args codex ask one_shot '--sandbox|workspace-write'
+for use in new resume carry_on one_shot; do
+    t_case "claude go $use"; check_args claude go "$use" '--dangerously-skip-permissions'
+    t_case "codex go $use"; check_args codex go "$use" '--dangerously-bypass-approvals-and-sandbox'
+done
 t_case 'careful mode rejects unknown values'
 provider_call claude careful_args wild new; assert_rc $? 1
 
-# ---- Codex careful mode argument sets
-t_case 'codex ask, new chat'
-provider_call codex careful_args ask new; assert_eq "$(joined "${SOA_ARGS[@]}")" '--sandbox|workspace-write|--ask-for-approval|on-request'
-t_case 'codex ask, one-shot builder'
-provider_call codex careful_args ask one_shot; assert_eq "$(joined "${SOA_ARGS[@]}")" '--sandbox|workspace-write'
-t_case 'codex go'
-provider_call codex careful_args go resume; assert_eq "$(joined "${SOA_ARGS[@]}")" '--dangerously-bypass-approvals-and-sandbox'
+# ---- Careful notes: one honest sentence for every mode and use
+for id in claude codex; do
+    for mode in ask go; do
+        for use in new resume carry_on one_shot; do
+            t_case "$id $mode $use has a careful note"
+            note="$(provider_call "$id" careful_note "$mode" "$use")"
+            [ -n "$note" ] && [ "$(printf '%s\n' "$note" | wc -l)" -eq 1 ] && t_ok || t_bad "[$note]"
+        done
+    done
+done
+t_case 'builder note in ask mode says it changes files without asking'
+assert_contains "$(provider_call claude careful_note ask one_shot)" 'without asking'
+t_case 'builder note in go mode says nothing confines it'
+assert_contains "$(provider_call codex careful_note go one_shot)" 'Nothing confines the builder'
 
 # ---- Commands
-weird="$T_TMP/it's a \"dir\" \$(x) & ; *"
+weird="$T_TMP/it's a \"dir\" \$(x) & ; * \\ back"
 mkdir -p "$weird"
 
-t_case 'claude new chat with preset id, model, prompt and extra folder'
-provider_call claude command new ask opus "$weird" 1111-2222 'hello there' "$weird"
-assert_eq "$(joined "${SOA_CMD[@]}")" "claude|--model|opus|--session-id|1111-2222|--permission-mode|default|hello there|--add-dir|$weird"
-
+t_case 'claude new chat: options, then --, then the prompt'
+provider_call claude command new ask opus "$weird" "$U1" 'hello there' "$weird"
+assert_eq "$(joined "${SOA_CMD[@]}")" "claude|--model|opus|--session-id|$U1|--permission-mode|default|--add-dir|$weird|--|hello there"
 t_case 'command records the folder to run in'
 assert_eq "$SOA_CMD_CWD" "$weird"
-
-t_case 'claude new chat with default model has no model flag'
+t_case 'claude new chat with default model and no prompt'
 provider_call claude command new ask '' "$T_TMP" '' ''
 assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--permission-mode|default'
-
 t_case 'claude carry on'
 provider_call claude command carry_on go '' "$T_TMP" '' ''
 assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--continue|--dangerously-skip-permissions'
-
 t_case 'claude resume by id'
-provider_call claude command resume ask sonnet "$T_TMP" abc ''
-assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--resume|abc|--model|sonnet|--permission-mode|default'
-
-t_case 'resume without an id is refused'
-provider_call claude command resume ask '' "$T_TMP" '' '' 2>/dev/null
-assert_rc $? 1
-
-t_case 'claude one-shot builder'
+provider_call claude command resume ask sonnet "$T_TMP" "$U1" ''
+assert_eq "$(joined "${SOA_CMD[@]}")" "claude|--resume|$U1|--model|sonnet|--permission-mode|default"
+t_case 'claude builder'
 provider_call claude command one_shot ask sonnet "$weird" '' 'Read the plan'
-assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|acceptEdits|Read the plan'
-
-t_case 'one-shot without a prompt is refused'
-provider_call codex command one_shot ask '' "$T_TMP" '' '' 2>/dev/null
-assert_rc $? 1
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|acceptEdits|--|Read the plan'
+t_case 'claude builder reading standard input'
+provider_call claude command one_shot ask sonnet "$weird" '' -
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|acceptEdits'
+t_case 'extra options go before the --'
+SOA_EXTRA_OPTS=(--remote-control 'my phone')
+provider_call claude command new ask '' "$T_TMP" '' 'hi'
+SOA_EXTRA_OPTS=()
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--permission-mode|default|--remote-control|my phone|--|hi'
 
 t_case 'codex new chat'
 provider_call codex command new ask gpt-6-luna "$weird" '' 'hi' "$T_TMP/x"
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|--model|gpt-6-luna|--sandbox|workspace-write|--ask-for-approval|on-request|--cd|$weird|--add-dir|$T_TMP/x|hi"
-
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|--model|gpt-6-luna|--sandbox|read-only|--ask-for-approval|on-request|--cd|$weird|--|hi"
 t_case 'codex carry on uses the last chat in this folder'
 provider_call codex command carry_on ask '' "$T_TMP" '' ''
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--last|--sandbox|workspace-write|--ask-for-approval|on-request|--cd|$T_TMP"
-
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--last|--sandbox|read-only|--ask-for-approval|on-request|--cd|$T_TMP|--"
 t_case 'codex resume by id'
-provider_call codex command resume go '' "$T_TMP" 'id-9' ''
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--dangerously-bypass-approvals-and-sandbox|--cd|$T_TMP|id-9"
-
-t_case 'codex one-shot builder'
+provider_call codex command resume go '' "$T_TMP" "$U2" ''
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--dangerously-bypass-approvals-and-sandbox|--cd|$T_TMP|--|$U2"
+t_case 'codex builder'
 provider_call codex command one_shot ask gpt-6-luna "$weird" '' 'Build it'
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|--sandbox|workspace-write|--cd|$weird|Build it"
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|--sandbox|workspace-write|--cd|$weird|--|Build it"
+
+# ---- Nothing a person or a file supplies can become a flag
+danger=(--dangerously-skip-permissions --dangerously-bypass-approvals-and-sandbox -p --add-dir=/)
+for id in claude codex; do
+    for action in new carry_on resume one_shot; do
+        for bad in "${danger[@]}"; do
+            t_case "$id $action: prompt $bad stays a prompt after --"
+            cid=''; [ "$action" = resume ] && cid="$U1"
+            provider_call "$id" command "$action" ask '' "$T_TMP" "$cid" "$bad" || { t_bad 'refused'; continue; }
+            last=$(( ${#SOA_CMD[@]} - 1 ))
+            [ "${SOA_CMD[last]}" = "$bad" ] && { [ "${SOA_CMD[last - 1]}" = '--' ] || [ "${SOA_CMD[last - 2]}" = '--' ]; } && t_ok || t_bad "$(joined "${SOA_CMD[@]}")"
+        done
+        t_case "$id $action: a saved chat id that is a flag is refused"
+        provider_call "$id" command "$action" ask '' "$T_TMP" '--dangerously-skip-permissions' 'x' 2>/dev/null
+        assert_rc $? 1
+        t_case "$id $action: a folder that is a flag is refused"
+        provider_call "$id" command "$action" ask '' '-C/' "$U1" 'x' 2>/dev/null
+        assert_rc $? 1
+        t_case "$id $action: a relative folder is refused"
+        provider_call "$id" command "$action" ask '' 'brain' "$U1" 'x' 2>/dev/null
+        assert_rc $? 1
+        t_case "$id $action: an extra folder that is a flag is refused"
+        provider_call "$id" command "$action" ask '' "$T_TMP" "$U1" 'x' '--add-dir=/' 2>/dev/null
+        assert_rc $? 1
+        t_case "$id $action: a model that is not offered is refused"
+        provider_call "$id" command "$action" ask '--dangerously-skip-permissions' "$T_TMP" "$U1" 'x' 2>/dev/null
+        assert_rc $? 1
+    done
+done
+
+t_case 'resume without an id is refused in plain words'
+assert_contains "$(provider_call claude command resume ask '' "$T_TMP" '' '' 2>&1)" 'No saved chat was chosen.'
+t_case 'builder without instructions is refused in plain words'
+assert_contains "$(provider_call codex command one_shot ask '' "$T_TMP" '' '' 2>&1)" 'A builder step needs instructions.'
 
 t_case 'claude new chat id looks like a uuid'
-id="$(provider_call claude new_chat_id)"
-[[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && t_ok || t_bad "$id"
-
+chat_id_ok "$(provider_call claude new_chat_id)"; assert_rc $? 0
 t_case 'codex picks its own chat id'
 assert_eq "$(provider_call codex new_chat_id)" ''
 
-# ---- Past chats
-brain="$T_TMP/My brain_1.x"
+# ---- An AI that is not available yet
+cat >"$T_TMP/providers/later.sh" <<'EOF'
+prov_later_label() { printf 'Later\n'; }
+prov_later_about() { printf 'not out yet\n'; }
+prov_later_available() { return 1; }
+prov_later_caps() { printf 'new\n'; }
+prov_later_process_names() { printf 'later\n'; }
+prov_later_installed() { return 0; }
+prov_later_install() { echo INSTALLED; }
+prov_later_signed_in() { return 0; }
+prov_later_sign_in() { echo SIGNED; }
+prov_later_update() { echo UPDATED; }
+prov_later_models() { printf '|Usual|\n'; }
+prov_later_builder_model() { printf '\n'; }
+prov_later_careful_args() { SOA_ARGS=(); }
+prov_later_careful_note() { echo note; }
+prov_later_command() { SOA_CMD=(later); }
+prov_later_new_chat_id() { echo; }
+prov_later_list_chats() { :; }
+prov_later_chat_since() { :; }
+EOF
+providers_load
+t_case 'unavailable AI refuses to install, plainly'
+out="$(provider_call later install 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && [ "$out" = 'Later is not available yet.' ] && t_ok || t_bad "$rc [$out]"
+for fn in sign_in update command careful_note list_chats; do
+    t_case "unavailable AI refuses $fn"
+    provider_call later "$fn" >/dev/null 2>&1; assert_rc $? 1
+done
+t_case 'unavailable AI is never ready'
+assert_eq "$(providers_ready | tr '\n' ' ')" 'claude codex '
+t_case 'unavailable AI has no capabilities'
+provider_can later new; assert_rc $? 1
+rm -f "$T_TMP/providers/later.sh"
+providers_load
+
+# ---- Past chats (read with jq)
+brain="$T_TMP/My brain \"quoted\" back\\slash_1.x"
 mkdir -p "$brain"
-cdir="$HOME/.claude/projects/$(printf '%s' "$brain" | sed 's/[^A-Za-z0-9]/-/g')"
+cdir="$HOME/.claude/projects/${brain//[^A-Za-z0-9]/-}"
 mkdir -p "$cdir"
-printf '{"type":"user","message":{"role":"user","content":"Fix the website"}}\n' >"$cdir/aaa.jsonl"
-touch -d '2 hours ago' "$cdir/aaa.jsonl"
-printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Plan the trip"}]}}\n' >"$cdir/bbb.jsonl"
+printf '{"type" : "user", "message" : {"role":"user","content":"Fix the \\"website\\" now"}}\n' >"$cdir/$U1.jsonl"
+touch -d '2 hours ago' "$cdir/$U1.jsonl"
+printf 'not json\n{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Plan the trip"}]}}\n' >"$cdir/$U2.jsonl"
+printf '{"type":"user"}\n' >"$cdir/not-a-chat.jsonl"
 
 t_case 'claude lists past chats in this folder, newest first'
-assert_eq "$(provider_call claude list_chats "$brain" | cut -f1 | tr '\n' ' ')" 'bbb aaa '
+assert_eq "$(provider_call claude list_chats "$brain" | cut -f1 | tr '\n' ' ')" "$U2 $U1 "
+t_case 'claude chat titles are decoded properly'
+assert_eq "$(provider_call claude list_chats "$brain" | cut -f3 | tr '\n' '/')" 'Plan the trip/Fix the "website" now/'
 
-t_case 'claude chat titles come from the first message'
-assert_eq "$(provider_call claude list_chats "$brain" | cut -f3 | tr '\n' '/')" 'Plan the trip/Fix the website/'
+t_case 'chat_since gives nothing when two chats changed (never guess)'
+assert_eq "$(provider_call claude chat_since "$brain" 0)" ''
+t_case 'chat_since gives the one chat changed since'
+assert_eq "$(provider_call claude chat_since "$brain" $(( $(date +%s) - 60 )))" "$U2"
 
 sdir="$HOME/.codex/sessions/2026/01/01"
 mkdir -p "$sdir"
-printf '{"type":"session_meta","payload":{"id":"c-1","cwd":"%s"}}\n{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Tidy notes"}]}}\n' "$brain" >"$sdir/rollout-1.jsonl"
-printf '{"type":"session_meta","payload":{"id":"c-2","cwd":"/elsewhere"}}\n' >"$sdir/rollout-2.jsonl"
+jq -nc --arg cwd "$brain" --arg id "$U1" '{type:"session_meta",payload:{id:$id,cwd:$cwd}}' >"$sdir/rollout-1.jsonl"
+printf '%s\n' '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<env>x</env>"},{"type":"input_text","text":"Tidy \"notes\""}]}}' >>"$sdir/rollout-1.jsonl"
+jq -nc --arg id "$U2" '{type:"session_meta",payload:{id:$id,cwd:"/elsewhere"}}' >"$sdir/rollout-2.jsonl"
 
-t_case 'codex lists only chats started in this folder'
-assert_eq "$(provider_call codex list_chats "$brain" | cut -f1 | tr '\n' ' ')" 'c-1 '
+t_case 'codex lists only chats started in this exact folder'
+assert_eq "$(provider_call codex list_chats "$brain" | cut -f1 | tr '\n' ' ')" "$U1 "
+t_case 'codex title skips setup text and decodes quotes'
+assert_eq "$(provider_call codex list_chats "$brain" | cut -f3)" 'Tidy "notes"'
+t_case 'codex finds the one chat made after a time'
+assert_eq "$(provider_call codex chat_since "$brain" 0)" "$U1"
 
-t_case 'codex finds the chat id made after a time'
-assert_eq "$(provider_call codex chat_since "$brain" 0)" 'c-1'
+t_case 'without jq, older chats explain what to do'
+t_only_stubs claude codex nojq
+assert_contains "$(provider_call claude list_chats "$brain" 2>&1)" 'Please run the Son of Anton installer again'
 
 t_finish
