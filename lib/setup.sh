@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# First-run wizard order and the Settings screens. The steps themselves
+# belong to lanes (see stubs.sh); the simple settings live here.
+
+# Step functions return 0 = done, SOA_BACK = go back a step, other = skipped.
+SOA_BACK=10
+
+SOA_WIZARD_STEPS=(
+    'setup_git_name_step|Your name'
+    'setup_github_step|GitHub'
+    'brain_link_step|Your brain'
+    'setup_wizard_ai_step|Your first AI'
+    'setup_shortcut_step|A shortcut'
+)
+
+setup_wizard_ai_step() {
+    local ready
+    ready="$(providers_ready | head -n 1)"
+    if [ -n "$ready" ]; then
+        ui_tick "$(provider_call "$ready" label) is ready."
+        return 0
+    fi
+    setup_ai_first_run
+}
+
+setup_wizard() {
+    local i=0 total="${#SOA_WIZARD_STEPS[@]}" fn label rc
+    ui_say 'Welcome. A few quick steps and you are ready.'
+    while [ "$i" -lt "$total" ]; do
+        IFS='|' read -r fn label <<<"${SOA_WIZARD_STEPS[i]}"
+        printf '\n'
+        ui_progress $((i + 1)) "$total" "$label"
+        "$fn"
+        rc=$?
+        if [ "$rc" -eq "$SOA_BACK" ]; then
+            [ "$i" -gt 0 ] && i=$((i - 1))
+            continue
+        fi
+        [ "$rc" -ne 0 ] && ui_note 'Skipped for now. You can do this later in Settings.'
+        i=$((i + 1))
+    done
+    config_set SETUP_DONE yes
+    printf '\n'
+    ui_tick 'All set.'
+}
+
+# ---- Settings ------------------------------------------------------------
+
+settings_menu() {
+    while :; do
+        printf '\n'
+        ui_menu 'Settings' \
+            '1|Add an AI|install and sign in' \
+            '2|GitHub sign-in|for saving notes online' \
+            '3|Brain|link, make or check it' \
+            '4|Projects folder|where projects are kept' \
+            "5|Careful mode|$(settings_careful_summary)" \
+            "6|Phone remote|$(config_get PHONE_REMOTE)" \
+            '7|Save my notes now|send notes to GitHub' \
+            '8|Update now|launcher and AIs' \
+            '' '0|Back|' || return 0
+        case "$UI_CHOICE" in
+            1) setup_ai_add ;;
+            2) setup_github_settings ;;
+            3) brain_settings ;;
+            4) settings_projects_home ;;
+            5) settings_careful ;;
+            6) settings_phone_remote ;;
+            7) brain_save_notes ;;
+            8) settings_update_now ;;
+            0) return 0 ;;
+        esac
+    done
+}
+
+settings_careful_summary() {
+    if [ "$(config_get CAREFUL)" = go ]; then printf 'AI acts without asking\n'
+    else printf 'AI asks first\n'; fi
+}
+
+settings_projects_home() {
+    local dir
+    ui_ask 'Where should projects be kept?' "$(config_get PROJECTS_HOME)" || return 0
+    dir="${UI_ANSWER/#\~/$HOME}"
+    case "$dir" in /*) ;; *) ui_warn 'Please give a full folder path, starting with /'; return 0 ;; esac
+    config_set PROJECTS_HOME "$dir" && ui_tick "Projects will be kept in $dir"
+}
+
+settings_careful() {
+    ui_say 'Careful mode decides whether the AI asks before it changes files or runs commands.'
+    ui_menu 'Careful mode' \
+        '1|Ask first|the AI asks before acting (safest)' \
+        '2|Just go|no questions: it acts on its own' \
+        '' '0|Back|' || return 0
+    case "$UI_CHOICE" in
+        1) config_set CAREFUL ask && ui_tick 'The AI will ask before acting.' ;;
+        2)
+            ui_warn 'In this mode the AI can change or delete files and run commands without checking with you.'
+            ui_confirm 'Turn off the questions?' n || return 0
+            config_set CAREFUL go && ui_tick 'The AI will act without asking.' ;;
+    esac
+}
+
+settings_phone_remote() {
+    ui_note "$(remote_status_line)"
+    if remote_enabled; then
+        ui_confirm 'Turn the phone remote off?' n && config_set PHONE_REMOTE off && ui_tick 'Phone remote is off.'
+    else
+        ui_note 'When on, you can follow and reply to a chat from the AI app on your phone (Claude only for now).'
+        ui_confirm 'Turn the phone remote on?' n && config_set PHONE_REMOTE on && ui_tick 'Phone remote is on.'
+    fi
+    return 0
+}
+
+settings_update_now() {
+    local rc
+    ui_say 'Checking for a newer launcher...'
+    selfupdate_launcher
+    rc=$?
+    if [ "$rc" -eq "$SOA_UPDATE_RESTART" ]; then
+        ui_tick 'The launcher was updated. It will use the new version next time you open it.'
+    else
+        ui_tick 'Launcher check finished.'
+    fi
+    ui_say 'Updating your AIs...'
+    tools_update_now
+}

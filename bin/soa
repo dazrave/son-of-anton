@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Son of Anton: a friendly launcher for AI helpers that work in your brain
+# (a folder of notes kept in git). Thin: reads options, then hands to lib/.
+set -o pipefail
+
+if [ -z "${BASH_VERSINFO[0]:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] ||
+    { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 3 ]; }; then
+    echo 'Son of Anton needs a newer bash (version 4.3 or later).' >&2
+    exit 1
+fi
+
+SOA_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+export SOA_ROOT
+SOA_ORIGINAL_ARGS=("$@")
+
+soa_usage() {
+    cat <<'EOF'
+Son of Anton: opens a calm menu to start an AI chat in your brain.
+
+Usage: soa [option]
+
+  (no option)    open the menu
+  --no-update    skip the update check this time
+  --selftest     check this copy works, then exit
+  --version      show which version this is
+  --help         show this help
+EOF
+}
+
+# shellcheck source=lib/load.sh
+source "$SOA_ROOT/lib/load.sh" || { echo 'Son of Anton could not load its files.' >&2; exit 1; }
+# shellcheck source=lib/selftest.sh
+source "$SOA_ROOT/lib/selftest.sh" || exit 1
+soa_load_libs || { echo 'Son of Anton could not load its files.' >&2; exit 1; }
+ui_init
+
+no_update=0
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) soa_usage; exit 0 ;;
+        --selftest) soa_selftest; exit $? ;;
+        --version) printf 'son of anton %s\n' "$(soa_version)"; exit 0 ;;
+        --no-update) no_update=1 ;;
+        *) printf 'Unknown option: %s\n\n' "$arg" >&2; soa_usage >&2; exit 2 ;;
+    esac
+done
+
+if [ "$no_update" = 0 ] && [ -z "${SOA_UPDATED_FROM:-}" ]; then
+    old_version="$(soa_version)"
+    SOA_NOTICE="$(selfupdate_launcher)"
+    if [ $? -eq "$SOA_UPDATE_RESTART" ]; then
+        SOA_UPDATED_FROM="$old_version" exec "$SOA_ROOT/bin/soa" "${SOA_ORIGINAL_ARGS[@]}"
+    fi
+fi
+if [ -n "${SOA_UPDATED_FROM:-}" ]; then
+    SOA_NOTICE="$(ui_tick "Updated to the newest version (now on $(soa_version)).")"
+    unset SOA_UPDATED_FROM
+fi
+
+if ! [ -t 0 ] && [ "${SOA_INPUT:-}" != pipe ]; then
+    [ -n "${SOA_NOTICE:-}" ] && printf '%s\n' "$SOA_NOTICE"
+    echo 'Son of Anton is ready. Open it in a terminal window to see the menu.'
+    exit 0
+fi
+
+soa_start "$no_update"
