@@ -83,6 +83,60 @@ launch
 [ $(( $(date +%s) - start )) -lt 5 ] && t_ok || t_bad 'waited for the lock'
 wait "$holder"
 
+t_case 'a broken version is never switched to, even briefly'
+push_change lib/menu.sh 'if then fi (' 'broken again'
+git -C "$installed" config core.hooksPath "$T_TMP/hooks"
+mkdir -p "$T_TMP/hooks"
+printf '#!/bin/sh\necho switched >>"%s"\n' "$T_TMP/switched" >"$T_TMP/hooks/post-merge"
+chmod +x "$T_TMP/hooks/post-merge"
+launch
+[ ! -e "$T_TMP/switched" ] && t_ok || t_bad 'it switched before checking'
+git -C "$seed" revert --no-edit HEAD >/dev/null && git -C "$seed" push -q origin main
+launch
+git -C "$installed" config --unset core.hooksPath
+
+t_case 'an ignored file that the update would overwrite stops the update'
+printf 'local.txt\n' >"$seed/.gitignore"
+git -C "$seed" add .gitignore && git -C "$seed" commit -q -m 'ignore' && git -C "$seed" push -q origin main
+launch
+printf 'mine, keep me\n' >"$installed/local.txt"
+before="$(git -C "$installed" rev-parse HEAD)"
+git -C "$seed" rm -q .gitignore
+printf 'from the update\n' >"$seed/local.txt"
+git -C "$seed" add local.txt && git -C "$seed" commit -q -m 'track it' && git -C "$seed" push -q origin main
+launch
+assert_eq "$(cat "$installed/local.txt")|$(git -C "$installed" rev-parse HEAD)" "mine, keep me|$before"
+t_case 'and says why plainly'
+assert_contains "$T_OUT" 'some files in the installed copy are in the way'
+rm -f "$installed/local.txt"
+launch
+
+t_case 'a failed roll-back pauses updates and says so'
+good="$(git -C "$installed" rev-parse HEAD)"
+# Passes its check in a plain folder, fails once installed (a .git exists).
+printf 'if [ -e "$SOA_ROOT/.git" ]; then _selftest_config() { return 1; }; fi\n' >>"$seed/lib/selftest.sh"
+git -C "$seed" add -A && git -C "$seed" commit -q -m 'fails only installed' && git -C "$seed" push -q origin main
+mkdir -p "$T_TMP/badgit"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = reset ] && exit 1; done\nexec /usr/bin/git "$@"\n' >"$T_TMP/badgit/git"
+chmod +x "$T_TMP/badgit/git"
+PATH="$T_TMP/badgit:$PATH" launch
+assert_contains "$T_OUT" 'Updates are paused'
+t_case 'the paused state is recorded'
+assert_file "$HOME/.local/state/son-of-anton/updates-paused"
+t_case 'it does not pretend to be on the old version'
+[ "$(git -C "$installed" rev-parse HEAD)" != "$good" ] && t_ok || t_bad 'HEAD moved back'
+t_case 'later launches do not try to update again'
+git -C "$installed" reset -q --keep "$good"
+launch
+assert_eq "$(git -C "$installed" rev-parse HEAD)" "$good"
+t_case 'and keep saying updates are paused'
+assert_contains "$T_OUT" 'Updates are paused'
+
+t_case 'a working roll-back keeps the old version'
+rm -f "$HOME/.local/state/son-of-anton/updates-paused"
+launch
+assert_eq "$(git -C "$installed" rev-parse HEAD)|$(cat "$HOME/.local/state/son-of-anton/bad-update")" "$good|$(git -C "$seed" rev-parse HEAD)"
+
 # ---- AI tools
 # shellcheck source=lib/load.sh
 source "$SOA_ROOT/lib/load.sh"

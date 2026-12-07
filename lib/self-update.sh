@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Keeps the launcher and the AI tools current.
-# Launcher: fast-forward only, under a lock, 20 s network limit, offline is
-# silent. The new version must pass `bin/soa --selftest` or it is rolled back.
+# Launcher: under a lock, 20 s network limit, offline is silent. A new
+# version is checked BEFORE switching (exported to a temporary folder, its
+# `bin/soa --selftest` run there), then fast-forwarded without overwriting
+# any untracked or ignored file. If the switched copy still fails its check
+# it is rolled back, and if even that fails, updates pause and we say so.
 # AI tools: at most once a day, in the background, never blocking the menu.
 
 SOA_NET_TIMEOUT="${SOA_NET_TIMEOUT:-20}"
@@ -10,10 +13,40 @@ SOA_UPDATE_RESTART=10
 _git_root() { git -C "$SOA_ROOT" "$@"; }
 
 _selfupdate_bad_file() { printf '%s/bad-update\n' "$(state_dir)"; }
+_selfupdate_paused_file() { printf '%s/updates-paused\n' "$(state_dir)"; }
+
+# Run a copy's self-check without any test-only settings leaking in.
+_selftest_at() { timeout 60 env -u SOA_PROVIDERS_DIR -u SOA_EXTRA_LIB "$1/bin/soa" --selftest >/dev/null 2>&1; }
+
+_selfupdate_mark_bad() { mkdir -p "$(state_dir)" && printf '%s\n' "$1" >"$(_selfupdate_bad_file)"; }
+
+# Check commit NEW in a temporary folder before touching the installed copy.
+_selfupdate_candidate_ok() {
+    local new="$1" tmp rc=1
+    tmp="$(mktemp -d)" || return 1
+    if _git_root archive "$new" | tar -x -C "$tmp" 2>/dev/null && _selftest_at "$tmp"; then rc=0; fi
+    rm -rf "$tmp"
+    return "$rc"
+}
+
+_selfupdate_rollback() {
+    local old="$1" new="$2"
+    if _git_root reset --quiet --keep "$old" >/dev/null 2>&1 && [ "$(_git_root rev-parse HEAD 2>/dev/null)" = "$old" ]; then
+        _selfupdate_mark_bad "$new"
+        ui_warn 'Update skipped: the new version did not pass its self-check.'
+        return 0
+    fi
+    mkdir -p "$(state_dir)" && : >"$(_selfupdate_paused_file)"
+    ui_warn 'The launcher could not go back to the version that worked. Updates are paused. Please run the Son of Anton installer again.'
+}
 
 # Status SOA_UPDATE_RESTART means "updated, restart into the new version".
 _selfupdate_locked() {
     local old new
+    if [ -f "$(_selfupdate_paused_file)" ]; then
+        ui_warn 'Updates are paused after a problem. Please run the Son of Anton installer again.'
+        return 0
+    fi
     _git_root rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || return 0
     timeout "$SOA_NET_TIMEOUT" git -C "$SOA_ROOT" fetch --quiet >/dev/null 2>&1 || return 0
     [ "$(_git_root rev-list --count 'HEAD..@{u}' 2>/dev/null)" -gt 0 ] 2>/dev/null || return 0
@@ -23,14 +56,17 @@ _selfupdate_locked() {
         ui_warn 'Update skipped: the installed copy has been edited by hand.'
         return 0
     fi
-    old="$(_git_root rev-parse HEAD)"
-    _git_root merge --ff-only --quiet '@{u}' >/dev/null 2>&1 || { ui_warn 'Update skipped: could not apply it safely.'; return 0; }
-    if ! timeout 60 "$SOA_ROOT/bin/soa" --selftest >/dev/null 2>&1; then
-        _git_root reset --quiet --keep "$old"
-        mkdir -p "$(state_dir)" && printf '%s\n' "$new" >"$(_selfupdate_bad_file)"
+    if ! _selfupdate_candidate_ok "$new"; then
+        _selfupdate_mark_bad "$new"
         ui_warn 'Update skipped: the new version did not pass its self-check.'
         return 0
     fi
+    old="$(_git_root rev-parse HEAD)"
+    if ! _git_root merge --ff-only --no-overwrite-ignore --quiet '@{u}' >/dev/null 2>&1; then
+        ui_warn 'Update skipped: some files in the installed copy are in the way.'
+        return 0
+    fi
+    _selftest_at "$SOA_ROOT" || { _selfupdate_rollback "$old" "$new"; return 0; }
     return "$SOA_UPDATE_RESTART"
 }
 

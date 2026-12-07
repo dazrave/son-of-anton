@@ -13,14 +13,23 @@ _selftest_syntax() {
     done
 }
 
+# Every provider has every required function; commands are only built for
+# AIs that are available, and only for what they say they can do.
 _selftest_providers() {
-    local id fn
+    local id fn action cap chat
     [ "${#PROVIDER_IDS[@]}" -gt 0 ] || { _selftest_fail 'no AI files found'; return 1; }
     for id in "${PROVIDER_IDS[@]}"; do
         for fn in "${SOA_PROVIDER_FUNCS[@]}"; do
             provider_has "$id" "$fn" || { _selftest_fail "$id is missing $fn"; return 1; }
         done
-        provider_call "$id" command new ask '' /tmp '' '' || { _selftest_fail "$id cannot build a chat"; return 1; }
+        provider_available "$id" || continue
+        for action in new carry_on resume one_shot; do
+            cap="$action"; [ "$cap" = resume ] && cap=older_chats
+            provider_can "$id" "$cap" || continue
+            chat=''; [ "$action" = resume ] && chat='00000000-0000-4000-8000-000000000000'
+            provider_call "$id" command "$action" ask '' /tmp "$chat" 'check' >/dev/null 2>&1 ||
+                { _selftest_fail "$id cannot build a $action command"; return 1; }
+        done
     done
 }
 
@@ -30,7 +39,7 @@ _selftest_config() {
     (
         export SOA_CONFIG_DIR="$dir/config" SOA_STATE_DIR="$dir/state"
         config_set BRAIN_NAME 'self check' && [ "$(config_get BRAIN_NAME)" = 'self check' ] &&
-            history_add 1 claude '' solo '' '' && [ -n "$(history_last)" ] &&
+            history_add 1 claude '' solo '' '' >/dev/null && [ -n "$(history_last)" ] &&
             ui_menu 'check' '1|One|' </dev/null >/dev/null 2>&1
         [ "$UI_CHOICE" = 0 ]
     ) || rc=1
