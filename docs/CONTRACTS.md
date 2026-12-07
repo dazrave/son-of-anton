@@ -8,8 +8,16 @@ than editing core files. Everything here is tested in `tests/`.
 
 - bash 4.3 or later (`bin/soa` refuses older). Pure bash UI; no `gum`.
 - Commands are **bash arrays end to end**. No `eval`, no `bash -c "$string"`,
-  no command strings in config. The one place text is produced for another
-  program to run is `cmd_to_text` (for an AI lead), and it quotes every word.
+  no command strings in config. A lead AI hands work to a builder by running
+  `soa build ...` (section 7.1), never a command line made from text.
+- No value from a person or a file can become a flag: options come first,
+  then `--`, then prompts and ids; chat ids must look like a uuid, models
+  must be in the provider's `models` list, folders must be absolute.
+- Needs `jq` (JSON is decoded with it, never with sed or grep). When it is
+  missing: "A helper called jq is missing. Please run the Son of Anton
+  installer again."
+- Git commits in this repo carry no trailers (no `Co-Authored-By`, no
+  session links).
 - Config and `brain.conf` are parsed as `KEY=value`, never `source`d.
 - Functions under ~50 lines; files 200-400 lines typical.
 - Wording shown to people: plain English, short lines, one question at a
@@ -24,16 +32,20 @@ than editing core files. Everything here is tested in `tests/`.
   lock busy, `124` time limit hit.
 - Tests: `tests/test_<area>*.sh`, sourcing `tests/helpers.sh`; throwaway
   `HOME`; stub AIs in `tests/stubs/` (`claude`, `codex`) log `BIN=`, `CWD=`,
-  one `ARG=` per argument, then `END` to `$STUB_LOG`. Never start a real AI,
+  one `ARG=` per argument, then `END` to `$STUB_LOG`. `t_sandbox` points
+  `SOA_PROVIDERS_DIR` at copies of the two core providers and
+  `SOA_EXTRA_LIB` at `tests/fixtures/lanes.sh` (stand-in lane functions that
+  print `FIXTURE ...`), so core tests never depend on lane files or the real
+  provider list. Lane tests may unset both to test their own files. Never start a real AI,
   never run a real installer, never touch the network. `bash -n` and
   `shellcheck` clean (`tests/run.sh` runs both).
 
 ## 2. Loading and file ownership
 
 `lib/load.sh` sources, in order: `config state ui ui-input ui-intro
-providers sessions chats remote self-update setup menu`, then `stubs.sh`,
-then each lane file **if it exists**: `setup-ai setup-github brain projects
-pair setup-shortcut`. Lane files therefore replace the "coming soon" stubs
+providers sessions builder chats remote self-update setup menu`, then
+`stubs.sh`, then each lane file **if it exists**: `setup-ai setup-github
+brain projects pair setup-shortcut`, then (tests only) `SOA_EXTRA_LIB`. Lane files therefore replace the "coming soon" stubs
 by defining the same function names. Lanes never edit `stubs.sh`; the
 integrator deletes each stub after its lane merges. `lib/selftest.sh` is
 loaded by `bin/soa` only.
@@ -64,7 +76,7 @@ per binary.
 |---|---|---|
 | `label` | | Prints the short name, e.g. `Claude`. |
 | `about` | | Prints one line, e.g. `Claude Code by Anthropic`. |
-| `caps` | | Prints the supported capabilities, space separated, from: `new carry_on older_chats one_shot careful remote`. Only list what was verified. The menu hides what is missing. |
+| `caps` | | Prints the supported capabilities, space separated, from: `new carry_on older_chats one_shot careful remote`. Only list what was verified. The menu hides what is missing. `careful` only if the interactive `ask` setting truly asks before edits; without it `careful_ok` warns before starting. `older_chats` covers the `resume` action. |
 | `process_names` | | Prints process names (`/proc/*/comm`) the tool runs as; used by `ai_active_in`. |
 | `installed` | | Status 0 if the command is on `PATH`. No output. |
 | `install` | | Installs with the vendor's official method. Interactive output allowed. Status 0 on success. |
@@ -72,19 +84,20 @@ per binary.
 | `sign_in` | | Starts the vendor's sign-in (may open a browser). Status 0 on success. |
 | `update` | | Updates the tool. Status 0 on success. Called with a 300 s limit. |
 | `models` | | Prints `id\|Label\|note` lines. First line is the default. An empty id means "no model flag" (the account's usual model). |
-| `builder_model` | | Prints the cheaper model id used for one-shot builders. |
-| `careful_args` | `MODE USE` | Sets `SOA_ARGS` (array). `MODE` = `ask`\|`go`; `USE` = `new`\|`resume`\|`carry_on`\|`one_shot`. Status 1 on anything else. |
+| `builder_model` | | Prints the cheaper model id used for builder steps. |
+| `careful_args` | `MODE USE` | Sets `SOA_ARGS` (array). `MODE` = `ask`\|`go`; `USE` = `new`\|`resume`\|`carry_on`\|`one_shot`. Status 1 on anything else. `ask` must be the strictest setting that is verified to work for that use. |
+| `careful_note` | `MODE USE` | Prints ONE plain sentence saying honestly what the AI may do without asking with those settings. Shown in Settings -> Careful mode and before every builder start. Where asking before edits could not be verified, the sentence must not claim it. In `go` + `one_shot` it must say nothing confines the builder. |
 | `command` | `ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [EXTRA_DIR...]` | Sets `SOA_CMD` (array, first word is the executable) and `SOA_CMD_CWD` (folder to run in). See 3.3. |
 | `new_chat_id` | | Prints an id to pass as `CHAT_ID` for a new chat if the tool lets the caller choose one; prints an empty line if the tool picks its own. |
-| `list_chats` | `DIR` | Prints `id<TAB>epoch<TAB>title`, newest first, for chats the tool kept for `DIR`. Titles: one line, no tab or `\|`, at most 60 characters. |
-| `chat_since` | `DIR EPOCH` | Prints the id of the newest chat in `DIR` changed at or after `EPOCH` (empty if none). Lets the launcher learn ids the tool chose. |
+| `list_chats` | `DIR` | Prints `id<TAB>epoch<TAB>title`, newest first, for chats the tool kept for `DIR`. Ids must pass `chat_id_ok`; titles are decoded with `jq`: one line, no tab or `\|`, at most 60 characters. |
+| `chat_since` | `DIR EPOCH` | Prints the id of the chat in `DIR` changed at or after `EPOCH` **only when exactly one qualifies** (use `only_chat_since`); otherwise nothing. Never guess. |
 
 Optional:
 
 | Function | Arguments | Does |
 |---|---|---|
 | `remote_args` | `NAME` | Only with capability `remote`. Sets `SOA_ARGS` to the flags that let a phone follow the chat. |
-| `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. |
+| `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
 
 ### 3.2 `command` actions
 
@@ -96,10 +109,19 @@ Optional:
 | `one_shot` | non-interactive run that exits when done | ignored | **required**; `-` = read the instructions from standard input |
 
 `CAREFUL` is `ask` or `go`. `MODEL` may be empty. `EXTRA_DIR`s are extra
-folders the AI may use (amendment A4); empty strings are skipped. Bad input
-(unknown action, careful mode, missing id or prompt) = status 1, message on
-stderr. Every argument containing spaces, quotes, `$`, `&`, `;`, `*` stays
-one array element (tested).
+folders the AI may use (amendment A4); empty strings are skipped. Every
+provider starts `command` with `provider_check_command ID ACTION CAREFUL
+MODEL CWD CHAT_ID PROMPT [DIRS]`, which refuses (status 1, plain message on
+stderr): an unknown careful mode; a model not in `models`; a `CWD` or
+`EXTRA_DIR` that is not absolute or holds a line break; a `CHAT_ID` that is
+not a uuid; `resume` without an id ("No saved chat was chosen."); `one_shot`
+without instructions ("A builder step needs instructions."); an action the
+AI's `caps` lack. Options go first, then anything in the global array
+`SOA_EXTRA_OPTS` (callers set it, e.g. phone-remote flags), then `--`, then
+the id and/or prompt. Every argument containing spaces, quotes, `$`, `&`,
+`;`, `*` stays one array element; a prompt such as
+`--dangerously-skip-permissions` stays a prompt (tested for every action of
+both providers).
 
 ### 3.3 Verified argument sets (wave 1)
 
@@ -108,39 +130,53 @@ Checked against `claude --help` 2.1.339, `codex --help`, `codex resume
 docs (code.claude.com setup / permission-modes / model-config pages; the
 openai/codex README).
 
-Parser checks without starting a chat: every Codex argument set above was
-run through the real parser with `-V` appended (clap rejects unknown or
-invalid arguments first; `codex exec` rejects `--ask-for-approval`, which is
-why it is absent there). For Claude, `--permission-mode default|manual|
-acceptEdits` were run with `--version` (an invalid mode is rejected); Claude
-does not reject unknown flags that way, so its other flags rest on
-`claude --help` and the docs.
+Parser checks without starting a chat: every Codex argument set below was
+run through the real parser with `-V` appended (clap checks every argument
+first; `codex exec` rejects `--ask-for-approval`, which is why it is absent
+there). After `--`, codex takes `--dangerously-bypass-approvals-and-sandbox`
+as prompt text (a signed-out `codex exec` showed it as the user message with
+`approval: on-request, sandbox: workspace-write`). For Claude, with a
+signed-out `HOME`, each layout below (with `--` and a dangerous-looking
+prompt after it) reached "Not logged in" instead of a parse error, `--add-dir`
+stops at `--`, and `claude -p` with no prompt reads standard input. An
+invalid `--permission-mode` is rejected.
 
 Careful mode (`careful_args MODE USE`):
 
 | AI | `ask` + `new`/`resume`/`carry_on` | `ask` + `one_shot` | `go` (any use) |
 |---|---|---|---|
 | claude | `(--permission-mode default)` | `(--permission-mode acceptEdits)` | `(--dangerously-skip-permissions)` |
-| codex | `(--sandbox workspace-write --ask-for-approval on-request)` | `(--sandbox workspace-write)` | `(--dangerously-bypass-approvals-and-sandbox)` |
+| codex | `(--sandbox read-only --ask-for-approval on-request)` | `(--sandbox workspace-write)` | `(--dangerously-bypass-approvals-and-sandbox)` |
 
-Notes: Claude's `default` mode asks before edits, commands and network
-use (the docs call it Manual; the CLI also accepts `manual`). In `-p` mode
-nobody can answer a question, so `ask` one-shots use `acceptEdits`: file
-edits inside the working folder go ahead, anything else that would ask is
-refused. `codex exec` never stops to ask, so its `ask` is the sandbox only.
+Why: Claude's `default` mode asks before edits and commands (docs:
+permission modes; "Manual"). Codex's docs ("Agent approvals & security")
+say read-only + on-request "requires approval to make edits, run commands,
+or access network"; workspace-write + on-request (the "Auto" preset) edits
+inside the folder without asking, so it is not used for `ask`. Neither was
+exercised in a real chat (no real chats in tests): both rest on the vendor
+docs. A builder (`-p` / `exec`) cannot ask anyone, so `ask` builders get
+the narrowest setting that still lets them work, and `careful_note` says so.
 
-Commands (`SOA_CMD`; `[ ]` = only when given):
+`careful_note MODE USE` (exact text is the provider's; summary):
+
+| AI | `ask` chat | `ask` builder | `go` chat | `go` builder |
+|---|---|---|---|---|
+| claude | reads freely, asks before changing a file or running a command | changes files and makes folders in the project without asking; anything else is refused | acts without asking anywhere the account reaches | "Nothing confines the builder ..." |
+| codex | reads and runs read-only commands freely, asks before changing a file or using the internet | changes files and runs commands in the project (and temp folders) without asking; nothing else, no internet | acts without asking, outside its safe area | "Nothing confines the builder ..." |
+
+Commands (`SOA_CMD`; `[ ]` = only when given; `X...` = `SOA_EXTRA_OPTS`):
 
 | AI | new | carry_on | resume | one_shot |
 |---|---|---|---|---|
-| claude | `claude [--model M] [--session-id ID] CAREFUL... [PROMPT] [--add-dir D]...` | `claude --continue [--model M] CAREFUL... [PROMPT] [--add-dir D]...` | `claude --resume ID [--model M] CAREFUL... [PROMPT] [--add-dir D]...` | `claude -p [--model M] CAREFUL... [PROMPT] [--add-dir D]...` (no PROMPT when `-`: it reads stdin) |
-| codex | `codex [--model M] CAREFUL... --cd CWD [--add-dir D]... [PROMPT]` | `codex resume --last [--model M] CAREFUL... --cd CWD [--add-dir D]... [PROMPT]` | `codex resume [--model M] CAREFUL... --cd CWD [--add-dir D]... ID [PROMPT]` | `codex exec [--model M] CAREFUL... --cd CWD [--add-dir D]... PROMPT` (`-` reads stdin) |
+| claude | `claude [--model M] [--session-id ID] CAREFUL... [--add-dir D]... X... [-- PROMPT]` | `claude --continue [--model M] CAREFUL... [--add-dir D]... X... [-- PROMPT]` | `claude --resume ID [--model M] CAREFUL... [--add-dir D]... X... [-- PROMPT]` | `claude -p [--model M] CAREFUL... X... [-- PROMPT]` (nothing after the options when `-`: it reads stdin) |
+| codex | `codex [--model M] CAREFUL... --cd CWD X... -- [PROMPT]` | `codex resume --last [--model M] CAREFUL... --cd CWD X... -- [PROMPT]` | `codex resume [--model M] CAREFUL... --cd CWD X... -- ID [PROMPT]` | `codex exec [--model M] CAREFUL... --cd CWD X... -- PROMPT` (`-` reads stdin) |
 
 `SOA_CMD_CWD` is always `CWD`. Claude has no folder flag, so the caller
-runs the command from `SOA_CMD_CWD` (`session_run`, `ai_run_one_shot` and
-`cmd_to_text` all do). Claude's prompt goes before `--add-dir` because
-`--add-dir` takes several values. Phone remote (claude only):
-`remote_args NAME` -> `(--remote-control NAME)`, appended last.
+runs the command from `SOA_CMD_CWD` (`session_run` does). Codex extra
+folders are checked but not passed: in `ask` it may read anywhere and asks
+before any write; in `go` nothing is fenced. Phone remote (claude only):
+`remote_args NAME` -> `(--remote-control NAME)`, placed by `session_build`
+through `SOA_EXTRA_OPTS`.
 
 Sign-in checks: `claude auth status` and `codex login status` both exit 0
 only when signed in (checked signed in and signed out). Install: Claude's
@@ -152,21 +188,24 @@ Past chats: Claude keeps `~/.claude/projects/<DIR with every
 non-alphanumeric changed to ->/<id>.jsonl` (honours `CLAUDE_CONFIG_DIR`).
 Codex keeps `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` whose first line
 is `session_meta` with `payload.id` and `payload.cwd` (honours `CODEX_HOME`;
-looks back 90 days).
+looks back 90 days). Both are read with `jq`; folder names with `"`, `\`,
+spaces and unusual JSON spacing are tested.
 
 ### 3.4 Dispatcher (`lib/providers.sh`)
 
 | Function | Does |
 |---|---|
-| `providers_load` | Sources `providers/*.sh`; fills `PROVIDER_IDS` and `SOA_AI_PROCESS_NAMES`. |
+| `providers_load` | Sources `$SOA_PROVIDERS_DIR` (default `providers/`)`/*.sh`; fills `PROVIDER_IDS` and `SOA_AI_PROCESS_NAMES`. |
 | `provider_known ID` | Status 0 if loaded. |
 | `provider_has ID FN` | Status 0 if `prov_ID_FN` exists. |
-| `provider_call ID FN [ARGS...]` | Calls it; status 2 if unknown AI or missing function. |
-| `provider_can ID CAP` | Status 0 if `CAP` is in `caps`. |
-| `providers_installed` | Prints ids of installed AIs. |
-| `providers_ready` | Prints ids installed **and** signed in (the only AIs menus offer). |
-| `provider_check_command ACTION CAREFUL CHAT_ID PROMPT` | Shared validation for `command`. |
-| `file_mtime FILE`, `new_uuid`, `json_str LINE KEY`, `short_title TEXT` | Helpers for provider files. |
+| `provider_available ID` | Status 0 unless `available` exists and fails. |
+| `provider_call ID FN [ARGS...]` | Calls it; status 2 if unknown AI or missing function; refuses gated functions for unavailable AIs (section 3.1). |
+| `provider_can ID CAP` | Status 0 if available and `CAP` is in `caps`. |
+| `provider_ready ID` | Installed and signed in. |
+| `providers_installed`, `providers_ready`, `first_ready_ai` | Print ids (ready = the only AIs menus offer). |
+| `provider_check_command ID ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [DIRS]` | Shared validation for `command` (3.2). |
+| `chat_id_ok ID`, `abs_path_ok PATH`, `provider_model_ok ID MODEL` | The checks it uses. |
+| `file_mtime FILE`, `new_uuid`, `need_jq`, `short_title TEXT`, `only_chat_since EPOCH` | Helpers for provider files (`only_chat_since` reads `id<TAB>epoch` lines and prints the id only when exactly one is at or after `EPOCH`). |
 
 ## 4. UI helpers lanes may call (`lib/ui.sh`, `lib/ui-input.sh`, `lib/ui-intro.sh`)
 
@@ -182,7 +221,7 @@ Input (all read from standard input; end of input always means back/no):
 |---|---|
 | `ui_menu TITLE ITEM...` | `ITEM` = `key\|Label\|note`, `-\|Heading\|` or `""` (blank row). Single key, no Enter. Sets `UI_CHOICE` (letters upper-case). Enter = `UI_MENU_DEFAULT` (else first key); Esc = `UI_MENU_BACK` (else `0`). Unknown keys are ignored. Status 1 at end of input (`UI_CHOICE` = back key). |
 | `ui_pick QUESTION DEFAULT_INDEX "Label\|note"...` | Numbered list (1-9, then a-z; at most 35) plus `0 Back`. Sets `UI_CHOICE` to the 1-based index, `0` for back. |
-| `ui_ask QUESTION DEFAULT` | One line into `UI_ANSWER`; Enter keeps `DEFAULT`. Status 1 at end of input. |
+| `ui_ask QUESTION DEFAULT` | One line into `UI_ANSWER`, typed key by key (backspace works); shows "(Esc = back)". Enter keeps `DEFAULT` when nothing was typed. Status 1 = Esc or end of input. |
 | `ui_confirm QUESTION y\|n` | Single key. Status 0 = yes. Enter = default, Esc and end of input = no. |
 | `ui_pause [TEXT]` | Waits for any key; never blocks at end of input. |
 | `ui_read_key` | One key into `UI_KEY` (`ENTER`, `ESC`, `SEQ` for arrows, or the character). |
@@ -211,9 +250,9 @@ on read (the default is used).
 
 | Key | Default | Values |
 |---|---|---|
-| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path |
+| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path, no tab or line break (checked on read and write) |
 | `BRAIN_NAME` | `my brain` | any one line |
-| `PROJECTS_HOME` | `~/Work` | absolute path |
+| `PROJECTS_HOME` | `~/Work` | absolute path, no tab or line break (checked on read and write) |
 | `DEFAULT_AI` | empty | provider id |
 | `CAREFUL` | `ask` | `ask` \| `go` (go only via Settings, after a plain warning and a yes) |
 | `PHONE_REMOTE` | `off` | `on` \| `off` |
@@ -222,7 +261,7 @@ on read (the default is used).
 | Function | Does |
 |---|---|
 | `config_get KEY` | value or default. |
-| `config_set KEY VALUE` | validates (known key, no line breaks, enums), writes a new file and moves it into place. Status 1 if refused. |
+| `config_set KEY VALUE` | validates (known key, no line breaks, enums, absolute folders), then does the whole read-change-write under lock `config`, writing a new file and moving it into place. Status 1 if refused, 75 if the lock stayed busy for 10 s. |
 | `config_dir`, `config_file`, `projects_tsv` | paths. |
 | `brain_dir` | the brain folder (`BRAIN_DIR` or the default). |
 | `slug_ok TEXT` | `[a-z0-9-]+`. |
@@ -239,11 +278,13 @@ State folder: `${SOA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/son-of-anton}`
 | Function | Does |
 |---|---|
 | `state_dir` | path. |
-| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME` (`flock`, or a lock folder where `flock` is missing). Status of `CMD`, or 75 if still busy after the wait. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding). |
+| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME` (`flock`, or a lock folder where `flock` is missing). Status of `CMD`, or 75 if still busy after the wait. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `builder` (one builder at a time). |
 | `chat_register PID DIR AI` / `chat_unregister PID` / `chat_reap` | records of chats this launcher started (`running/<pid>` = `DIR<TAB>AI`). `session_run` does this for you. |
 | `ai_active_in DIR` | status 0 if a recorded live chat, or any process named in `SOA_AI_PROCESS_NAMES`, has its working folder at or below `DIR`. Lane 2b must not pull a brain while this is true. |
 | `path_inside PATH ROOT` | equal or below (not just a shared prefix). |
-| `run_limited SECONDS CMD [ARGS...]` | like `timeout` but works for shell functions; 124 when time ran out. |
+| `run_limited SECONDS CMD [ARGS...]` | like `timeout` but works for shell functions; the command runs in its own process group with no keyboard; on time-out the whole group gets TERM, then KILL after 2 s, and is reaped. 124 when time ran out. |
+| `resolve_path PATH` | absolute path with links resolved, even when the end does not exist yet. |
+| `brain_subdir_check REL` | absolute path of brain folder `REL`, or **status 2** ("no safe folder") when `REL` is absolute, has `.`/`..` parts, is the brain itself, or leads outside the brain once links are resolved (dangling links included). |
 
 ## 7. Chats and history (`lib/sessions.sh`, `lib/chats.sh`)
 
@@ -251,28 +292,49 @@ History file `state_dir/history.tsv`, one chat per line, tab separated, no
 header:
 
 ```
-started(epoch)  ai  project  role  chat_id  model
+entry_id  started(epoch)  brain  ai  project  role  chat_id  model
 ```
 
-`project` is a slug or empty (a plain brain chat); `role` is `solo`, `lead`
-or `builder`; `chat_id` empty = not known yet; `model` empty = usual model.
+`entry_id` is a unique uuid per line; `brain` is the brain's full path with
+links resolved (`brain_canonical`); `project` is a slug or empty (a plain
+brain chat); `role` is `solo`, `lead` or `builder`; `chat_id` empty = not
+known yet; `model` empty = usual model. All writes happen under lock
+`history`.
 
 | Function | Does |
 |---|---|
-| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends after checking every field. Status 1 if refused. |
-| `history_last [AI] [PROJECT]` | newest matching line; `PROJECT` = `-` means "no project". |
-| `history_set_chat_id STARTED AI CHAT_ID` | fills in an id learned after the chat. |
+| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain added) after checking every field; prints the new entry id. Status 1 if refused. |
+| `history_last [AI] [PROJECT]` | newest matching line **for the current brain only**; `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. |
+| `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` literally (no expansion of the value). |
-| `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags when on. |
-| `session_run` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing), records it while it runs, returns its status. Ctrl-C reaches the AI, not the launcher. |
-| `session_after AI STARTED CHAT_ID` | saves an id found with `chat_since`, then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
+| `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. |
+| `session_run [STDIN_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. |
+| `session_after AI ENTRY_ID STARTED CHAT_ID` | saves an id found with `chat_since` (only when exactly one fits), then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
 | `changed_files_since DIR EPOCH` | count, ignoring `.git`. |
 | `choose_ai CAP` | "Which AI?" over ready AIs that have `CAP`; skipped when only one; `DEFAULT_AI` is the Enter choice. Sets `SOA_AI`; status 1 = back or none ready (it says so). |
 | `choose_model AI` | "Which model?"; Enter = first. Sets `SOA_MODEL`; status 1 = back. |
 | `careful_ok AI` | in `ask` mode, warns and asks before starting an AI without `careful`. |
-| `ai_one_shot_build AI MODEL PROJECT_DIR INSTRUCTIONS` | builder command (A5): runs in `PROJECT_DIR`, **no extra folders**, `INSTRUCTIONS` is the plan text or `-` (stdin). Status 1 if the AI lacks `one_shot`. |
-| `cmd_to_text [STDIN_FILE]` | prints `cd <dir> && <cmd> [< file]`, every word `printf %q`-quoted (bash syntax), for a lead AI to run in its shell. |
-| `ai_run_one_shot [STDIN_FILE]` | runs the builder directly. |
+| `builder_confirm AI` | shows the AI's `careful_note CAREFUL one_shot`; in `ask` mode needs a yes (status 1 = no). Lane 2c calls it before every pair-up start. |
+| `ai_one_shot_build AI MODEL PROJECT_DIR INSTRUCTIONS` (`lib/builder.sh`) | builder command (A5): runs in `PROJECT_DIR`, **no extra folders**, saved careful setting, `INSTRUCTIONS` is the plan text or `-` (stdin). Status 1 if the AI lacks `one_shot`. |
+
+### 7.1 `soa build` (`lib/builder.sh`)
+
+```
+soa build --ai ID --project SLUG-OR-FULL-PATH --plan FILE [--model ID]
+```
+
+The only way a lead AI starts a builder. It checks: the AI is known,
+available, ready and has `one_shot`; the model (default `builder_model`) is
+in `models`; the plan is a readable file (relative paths from the current
+folder); the project is a full path to an existing folder, or a slug passed
+to `project_path SLUG` (lane 2c). Then it prints `Careful mode: <careful_note
+CAREFUL one_shot>`, takes lock `builder` (if busy: "Another builder is still
+working; waiting for it to finish.", up to `SOA_BUILD_WAIT`, default 900 s),
+runs the builder in the project folder with no extra folders and the saved
+careful setting, the plan on standard input, records history role `builder`
+(with the project slug when given), and exits with the builder's status.
+Other exits: 2 bad input (plain message), 74 brain busy, 75 another builder
+still working after the wait ("Try again when it has finished.").
 
 Menu items 1-3 (`chat_new`, `chat_carry_on`, `chat_older`) are wave 1.
 Carry on reopens the **last brain chat this launcher started** (history,
@@ -284,12 +346,13 @@ and offers the AI's latest chat in the brain, again asking first.
 
 | Function | Does |
 |---|---|
-| `selfupdate_launcher` | under lock `install` (no wait): if the installed copy tracks an upstream, `git fetch` with a 20 s limit (`SOA_NET_TIMEOUT`); offline = silent. Fast-forward only, and only if the copy has no local edits. Then runs the new `bin/soa --selftest`; on failure `git reset --keep` back, remembers the bad commit (not retried), says "Update skipped". Status `SOA_UPDATE_RESTART` (10) = updated; `bin/soa` then restarts itself. |
+| `selfupdate_launcher` | under lock `install` (no wait): if the installed copy tracks an upstream, `git fetch` with a 20 s limit (`SOA_NET_TIMEOUT`); offline = silent. Skips if the copy has local edits. **Before switching**, the new commit is exported (`git archive \| tar`) to a temporary folder and its `bin/soa --selftest` run there; failure = bad commit remembered (not retried), "Update skipped". Then `merge --ff-only --no-overwrite-ignore` (an untracked or ignored file in the way = "Update skipped: some files in the installed copy are in the way."). Then the installed copy's own selftest; on failure `reset --keep` back, checking its status **and** that HEAD is the old commit. If that roll-back fails: a `updates-paused` marker in the state folder, "Updates are paused ... Please run the Son of Anton installer again.", and no further update attempts. Status `SOA_UPDATE_RESTART` (10) = updated; `bin/soa` then restarts itself. |
 | `soa_version` | short commit id. |
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
-| `soa_selftest` | syntax of every file, every provider function present, config/history/menu round trip in a throwaway folder. |
+| `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built only for available providers and only for declared capabilities, config/history/menu round trip in a throwaway folder. |
 
-`bin/soa` options: `--help`, `--selftest`, `--version`, `--no-update`.
+`bin/soa` options: `--help`, `--selftest`, `--version`, `--no-update`, and
+the subcommand `build` (7.1).
 Without a terminal (and without `SOA_INPUT=pipe`, which tests use to feed
 keys) it updates, then prints how to open it and exits 0.
 
@@ -330,8 +393,9 @@ every question; no jargon on screen; no `eval`; no personal data.
 Files: `providers/gemini.sh`, `providers/grok.sh`, `lib/setup-ai.sh`.
 
 Functions:
-- every function in section 3.1 for `gemini` and `grok`, plus `available`
-  where the official CLI cannot be confirmed.
+- every function in section 3.1 for `gemini` and `grok` (including
+  `careful_note`), plus `available` where the official CLI cannot be
+  confirmed.
 - `setup_ai_add` -> 0 if an AI became ready, 1 otherwise.
 - `setup_ai_first_run` -> 0 if an AI is ready afterwards, 1 if "not now".
 
@@ -343,7 +407,15 @@ Acceptance cases:
 3. Each new provider's `command` builds exact arrays for all four actions,
    with spaces, quotes, `$`, `&`, `;` in folders and prompts kept intact.
 4. A provider whose official CLI could not be confirmed reports
-   `available` = 1 and is shown as "not available yet", never installed.
+   `available` = 1 and is shown as "not available yet", never installed;
+   `provider_call` refuses its install/sign-in/command with the plain
+   message (section 3.1).
+4a. `careful_note` gives one honest sentence for every mode and use; `caps`
+   includes `careful` only if interactive `ask` is verified to ask before
+   edits (otherwise `careful_ok` warns).
+4b. `command` starts with `provider_check_command` and uses the
+   options-then-`--` layout: leading-dash prompts, ids, folders and models
+   are tested for all four actions.
 5. Add an AI lists every provider with its state: ready / installed but
    not signed in / not installed / not available yet.
 6. Choosing a not-installed AI says what will be installed, asks, runs
@@ -364,15 +436,19 @@ Functions:
   steps: 0 / `SOA_BACK` / 1).
 - `setup_github_settings`, `brain_settings`, `brain_save_notes` (0/1).
 - `brain_update_at_launch` (always returns 0; prints only warnings).
-- `brain_conf_get KEY` -> relative folder for `NOTES_DIR TOPICS_DIR
+- `brain_conf_get KEY` -> **absolute** folder for `NOTES_DIR TOPICS_DIR
   INCIDENTS_DIR DEVICES_DIR PROJECTS_DIR MEMORY_DIR` (status 1 for other
-  keys). Lane 2c depends on this exact name.
+  keys; **status 2 = no safe folder**, and every caller must refuse to
+  write). Both `brain.conf` values and the defaults go through
+  `brain_subdir_check`. Lane 2c depends on this exact name.
 
 Acceptance cases:
 1. `brain_conf_get` returns the defaults with no `brain.conf`.
 2. `brain.conf` is parsed, never sourced (a `$(...)` value is not run).
 3. Values that are absolute, contain `..`, or resolve (through symlinks)
-   outside the brain are rejected and the default is used.
+   outside the brain are rejected and the default is used; if the default
+   is unsafe too (e.g. `devices` is a link leading out), status 2 and
+   nothing is written there (tested for Save my notes and scaffolding).
 4. Values with spaces work.
 5. Link an existing GitHub repo (stub `gh repo list`, or a pasted address):
    cloned into `PROJECTS_HOME`, `BRAIN_DIR` and `BRAIN_NAME` set.
@@ -386,7 +462,8 @@ Acceptance cases:
 10. Launch update: uses the branch's configured upstream; no remote, no
     commits, or detached HEAD = nothing done, nothing alarming said.
 11. Fast-forward only, with `--no-overwrite-ignore`, under `soa_with_lock
-    brain`, 20 s network limit, offline silent.
+    brain` **held across the `ai_active_in` check and the pull**, 20 s
+    network limit, offline silent.
 12. No pull while `ai_active_in "$(brain_dir)"` is true (tested with a
     recorded chat and with a process named `claude`).
 13. Plain warnings for: behind, half-finished merge or rebase, notes not
@@ -419,10 +496,12 @@ project, common; `solo.md` stays core).
 Functions:
 - `projects_menu` (menu item 4), `projects_add`, `pair_menu` (item 5): 0/1.
 - `project_brief SLUG` prints the opening brief for a project chat.
+- `project_path SLUG` prints the absolute local folder of a project (from
+  `projects.tsv`); status 1 if unknown. `soa build` calls it.
 
 Acceptance cases:
 1. Projects are listed from `PROJECTS_DIR/<slug>/README.md` in the brain
-   (`brain_conf_get PROJECTS_DIR`); the header (`name`, `repo`, `summary`,
+   (`brain_conf_get PROJECTS_DIR`; status 2 = refuse to write there); the header (`name`, `repo`, `summary`,
    `status`) is parsed, never sourced.
 2. Slugs must match `slug_ok`; `projects.tsv` fields pass `tsv_field_ok`;
    paths with spaces and quotes work.
@@ -443,12 +522,12 @@ Acceptance cases:
 8. Pair up: asks who leads (`choose_ai new`) and who builds
    (`choose_ai one_shot`; the same AI twice is allowed), then the project.
 9. The lead brief names `handoff/PLAN-<slug>.md` and
-   `handoff/REVIEW-<slug>.md` in the brain and carries the builder command
-   from `ai_one_shot_build BUILDER "$(provider_call BUILDER builder_model)"
-   "$project_dir" -` + `cmd_to_text "$brain/handoff/PLAN-<slug>.md"`.
+   `handoff/REVIEW-<slug>.md` in the brain and tells the lead to run exactly
+   `soa build --ai BUILDER --project <slug> --plan handoff/PLAN-<slug>.md`
+   (no raw AI commands). Before starting, `builder_confirm BUILDER`.
 10. The builder runs in the project folder with no extra folders, one at a
-    time; the lead reads the real diff and writes the review; repeat until
-    signed off. History: lead role `lead`.
+    time (`soa build`); the lead reads the real diff and writes the review;
+    repeat until signed off. History: lead role `lead`, builder `builder`.
 11. Claude-leads/Codex-builds and Codex-leads/Claude-builds both produce
     correct commands (the Claude/Claude case is proven in
     `tests/test_pair_proof.sh`).
@@ -464,8 +543,8 @@ Functions:
 
 Acceptance cases:
 1. `install.sh` is safe to re-run: second run changes nothing and says so.
-2. Says what it will install (git, curl, GitHub CLI, Node when an npm-based
-   AI needs it) before installing, using the system package manager; tested
+2. Says what it will install (git, curl, jq, GitHub CLI, Node when an
+   npm-based AI needs it) before installing, using the system package manager; tested
    with stub package managers.
 3. Clones the launcher to `~/.local/share/son-of-anton` (plain clone) and
    links `~/.local/bin/soa` to `bin/soa`; an existing different file there is
@@ -486,3 +565,5 @@ Acceptance cases:
    expected output and checks.
 9. No personal names (beyond credits), emails, IPs, hostnames or private
    paths anywhere (grep test).
+10. `install.sh` installs `jq` and a second run checks it is present.
+11. No commit trailers in this repo.
