@@ -42,6 +42,14 @@ setup_ai_first_run() { echo CALLED; }
 out="$(setup_wizard_ai_step)"
 assert_contains "$out" 'Claude is ready.'
 
+t_case 'settings: careful mode explains what each AI may do'
+out="$(printf '0' | settings_careful)"
+assert_contains "$out" 'Claude chats: Claude can read your files without asking, but asks before'
+t_case 'settings: careful mode explains builders too'
+assert_contains "$out" 'Codex builders: The builder can change files and run commands'
+t_case 'settings: choosing go shows what go allows'
+assert_contains "$(printf '2n' | settings_careful)" 'Nothing confines the builder'
+
 t_case 'settings: careful mode go needs a clear yes'
 printf '2n' | settings_careful >/dev/null
 assert_eq "$(config_get CAREFUL)" 'ask'
@@ -87,6 +95,6 @@ assert_eq "$missing" ''
 
 t_case 'settings items reach the lane screens'
 out="$(printf '1370' | settings_menu)"
-assert_contains "$out" 'Adding an AI from here is coming soon.'
+assert_contains "$out" 'FIXTURE add an AI'
 
 t_finish

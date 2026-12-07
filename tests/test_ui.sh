@@ -73,6 +73,21 @@ t_case 'ask end of input is back'
 : | { ui_ask 'Your name?' 'friend' >/dev/null; printf '%s' "$?"; } >"$T_TMP/o"
 assert_eq "$(cat "$T_TMP/o")" '1'
 
+t_case 'ask: Esc goes back at once'
+printf 'Sa\033' | { ui_ask 'Your name?' 'friend' >/dev/null; printf '%s' "$?"; } >"$T_TMP/o"
+assert_eq "$(cat "$T_TMP/o")" '1'
+
+t_case 'ask shows how to go back'
+assert_contains "$(printf '\n' | ui_ask 'Your name?' 'friend')" 'Esc = back'
+
+t_case 'ask: backspace removes a letter'
+printf 'Sax\177m\n' | { ui_ask 'Your name?' '' >/dev/null; printf '%s' "$UI_ANSWER"; } >"$T_TMP/o"
+assert_eq "$(cat "$T_TMP/o")" 'Sam'
+
+t_case 'ask keeps spaces and quotes'
+printf "it's \"a\" b\n" | { ui_ask 'Q?' '' >/dev/null; printf '%s' "$UI_ANSWER"; } >"$T_TMP/o"
+assert_eq "$(cat "$T_TMP/o")" "it's \"a\" b"
+
 t_case 'confirm y is yes'
 printf 'y' | ui_confirm 'Go?' n >/dev/null
 assert_rc $? 0

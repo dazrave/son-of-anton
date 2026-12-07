@@ -95,14 +95,26 @@ ui_pick() {
     return "$rc"
 }
 
-# ui_ask QUESTION DEFAULT -> UI_ANSWER. Returns 1 at end of input.
+# ui_ask QUESTION DEFAULT -> UI_ANSWER. Typed one key at a time so Esc can
+# go back at once. Enter keeps DEFAULT when nothing was typed. Status 1 =
+# back (Esc or end of input).
 ui_ask() {
-    local question="$1" def="${2:-}" line
+    local question="$1" def="${2:-}" line=''
     printf '  %s%s%s' "$UI_BRIGHT" "$question" "$UI_RESET"
     [ -n "$def" ] && printf ' %s(Enter = %s)%s' "$UI_DIM" "$def" "$UI_RESET"
+    printf '\n  %s(Esc = back)%s' "$UI_DIM" "$UI_RESET"
     _ui_prompt_line
-    if ! IFS= read -r line; then UI_ANSWER="$def"; printf '\n'; return 1; fi
-    line="${line%$'\r'}"
+    while :; do
+        if ! ui_read_key; then UI_ANSWER="$def"; printf '\n'; return 1; fi
+        case "$UI_KEY" in
+            ENTER) break ;;
+            ESC) UI_ANSWER="$def"; printf '\n'; return 1 ;;
+            SEQ|$'\r') ;;
+            $'\177'|$'\b') [ -n "$line" ] && { line="${line%?}"; printf '\b \b'; } ;;
+            *) line+="$UI_KEY"; printf '%s' "$UI_KEY" ;;
+        esac
+    done
+    printf '\n'
     UI_ANSWER="${line:-$def}"
     return 0
 }

@@ -1,19 +1,14 @@
 # Son of Anton
 
-A friendly, self-updating launcher for AI helpers such as Claude Code and Codex.
-It opens a calm menu, then starts the AI inside your **brain**: a folder of notes
-kept in git, so every chat starts with your house rules and leaves notes behind.
+A friendly launcher for AI helpers such as Claude Code and Codex. It opens a
+calm menu, then starts the AI inside your **brain**: a folder of notes that
+keeps your house rules, so every chat starts well and leaves notes behind.
 
-This is an early version. The full guide (installing on Windows, Linux and
-macOS, linking a brain, adding projects) is on its way.
+This is an early test version. A one-click installer for Windows, Linux and
+macOS, with a step-by-step guide, is on its way. Until then, please wait for
+that guide rather than installing this by hand.
 
-For now, from a terminal:
-
-```
-git clone https://github.com/dazrave/son-of-anton ~/.local/share/son-of-anton
-~/.local/share/son-of-anton/bin/soa
-```
-
-Checks: `bash tests/run.sh`. Developer notes: `docs/CONTRACTS.md`.
+For developers: run `bash tests/run.sh` to check everything, and see
+`docs/CONTRACTS.md` for how the pieces fit together.
 
 MIT licence.

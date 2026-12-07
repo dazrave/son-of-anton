@@ -86,16 +86,30 @@ settings_projects_home() {
     config_set PROJECTS_HOME "$dir" && ui_tick "Projects will be kept in $dir"
 }
 
+# What each ready AI may do without asking in MODE, for chats and builders.
+_careful_notes() {
+    local mode="$1" id label
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        label="$(provider_call "$id" label)"
+        ui_note "$label chats: $(provider_call "$id" careful_note "$mode" new)"
+        provider_can "$id" one_shot && ui_note "$label builders: $(provider_call "$id" careful_note "$mode" one_shot)"
+    done < <(providers_ready)
+    return 0
+}
+
 settings_careful() {
     ui_say 'Careful mode decides whether the AI asks before it changes files or runs commands.'
+    _careful_notes "$(config_get CAREFUL)"
     ui_menu 'Careful mode' \
         '1|Ask first|the AI asks before acting (safest)' \
         '2|Just go|no questions: it acts on its own' \
         '' '0|Back|' || return 0
     case "$UI_CHOICE" in
-        1) config_set CAREFUL ask && ui_tick 'The AI will ask before acting.' ;;
+        1) config_set CAREFUL ask && ui_tick 'The AI will ask before acting.' && _careful_notes ask ;;
         2)
             ui_warn 'In this mode the AI can change or delete files and run commands without checking with you.'
+            _careful_notes go
             ui_confirm 'Turn off the questions?' n || return 0
             config_set CAREFUL go && ui_tick 'The AI will act without asking.' ;;
     esac
