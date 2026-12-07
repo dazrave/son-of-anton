@@ -99,3 +99,22 @@ ai_active_in() {
     _recorded_chat_in "$root" && return 0
     _ai_process_in "$root"
 }
+
+# run_limited SECONDS COMMAND [ARGS...]: like `timeout`, but also works for
+# shell functions. Returns 124 when the time ran out.
+run_limited() {
+    local secs="$1" pid watcher rc
+    shift
+    ( "$@" ) &
+    pid=$!
+    ( exec 2>/dev/null; sleep "$secs"; kill "$pid" ) &
+    watcher=$!
+    { wait "$pid"; rc=$?; } 2>/dev/null
+    if kill -0 "$watcher" 2>/dev/null; then
+        pkill -P "$watcher" 2>/dev/null
+        { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+    else
+        rc=124
+    fi
+    return "$rc"
+}

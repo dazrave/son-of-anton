@@ -47,7 +47,7 @@ t_case 'unregister clears it'
 chat_unregister "$live"
 ai_active_in "$brain"
 assert_rc $? 1
-kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+{ kill "$live"; wait "$live"; } 2>/dev/null
 
 t_case 'a dead recorded chat is ignored and tidied'
 chat_register 999999 "$brain" claude
@@ -63,7 +63,7 @@ proc=$!
 sleep 0.3
 ai_active_in "$brain"
 assert_rc $? 0
-kill "$proc" 2>/dev/null; wait "$proc" 2>/dev/null
+{ kill "$proc"; wait "$proc"; } 2>/dev/null
 
 t_case 'a folder whose name only starts the same does not count'
 mkdir -p "$brain-other"
@@ -72,6 +72,17 @@ proc=$!
 sleep 0.3
 ai_active_in "$brain"
 assert_rc $? 1
-kill "$proc" 2>/dev/null; wait "$proc" 2>/dev/null
+{ kill "$proc"; wait "$proc"; } 2>/dev/null
+
+t_case 'run_limited runs shell functions'
+f_ok() { return 7; }
+run_limited 5 f_ok
+assert_rc $? 7
+
+t_case 'run_limited stops a command that runs too long'
+start=$(date +%s)
+run_limited 1 sleep 10
+rc=$?
+[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 4 ] && t_ok || t_bad "rc=$rc"
 
 t_finish

@@ -3,7 +3,7 @@
 # Input (menus, questions) lives in ui-input.sh; the intro in ui-intro.sh.
 # Every helper has a plain fallback for NO_COLOR, dumb terminals and ASCII.
 
-UI_INNER=60
+UI_INNER=64
 UI_COLOR=0
 UI_UNICODE=0
 
@@ -111,7 +111,7 @@ ui_banner() {
     ui_box_top
     printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
     ui_box_bottom
-    printf '  %*s%s%s%s\n' $(( (UI_INNER - 10) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
+    printf '  %*s%s%s%s\n' $(( (UI_INNER + 2 - 12) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
 }
 
 ui_say()  { printf '  %s%s%s\n' "$UI_BRIGHT" "$1" "$UI_RESET"; }

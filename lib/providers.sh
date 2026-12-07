@@ -92,6 +92,7 @@ json_str() {
 short_title() {
     local t="$1"
     t="${t//\\n/ }"
+    t="${t//[|$'\t']/ }"
     [ "${#t}" -gt 60 ] && t="${t:0:57}..."
     printf '%s' "${t:-(no title)}"
 }

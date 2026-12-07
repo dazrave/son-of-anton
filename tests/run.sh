@@ -34,9 +34,9 @@ for t in "$ROOT"/tests/test_*.sh; do
     [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
     out="$(bash "$t" 2>&1)"
     rc=$?
-    printf '%s\n' "$out" | grep -v '^ok ' || true
-    p="$(printf '%s\n' "$out" | grep -c '^ok ')"
-    f="$(printf '%s\n' "$out" | grep -c '^FAIL ')"
+    printf '%s\n' "$out" | grep -av '^ok ' || true
+    p="$(printf '%s\n' "$out" | grep -ac '^ok ')"
+    f="$(printf '%s\n' "$out" | grep -ac '^FAIL ')"
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }

@@ -98,3 +98,14 @@ brain_dir() {
     [ -n "$dir" ] || dir="$(config_get PROJECTS_HOME)/brain"
     printf '%s\n' "$dir"
 }
+
+# tsv_split LINE -> TSV_FIELDS array. Keeps empty fields (read would drop them).
+tsv_split() {
+    local rest="$1"
+    TSV_FIELDS=()
+    while [[ "$rest" == *$'\t'* ]]; do
+        TSV_FIELDS+=("${rest%%$'\t'*}")
+        rest="${rest#*$'\t'}"
+    done
+    TSV_FIELDS+=("$rest")
+}
