@@ -10,7 +10,7 @@ SOA_CMD_CWD=''
 SOA_EXTRA_OPTS=()
 
 SOA_PROVIDER_FUNCS=(label about caps process_names installed install signed_in sign_in
-    update models builder_model careful_args careful_note command new_chat_id list_chats chat_since)
+    update models opinion_model careful_args careful_note command new_chat_id list_chats chat_since)
 
 # Functions refused (with a plain message) for an AI that is not available yet.
 SOA_GATED_FUNCS=' install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args '
@@ -64,7 +64,7 @@ provider_call() {
     "prov_${id}_${fn}" "$@"
 }
 
-# provider_can ID CAPABILITY: new carry_on older_chats one_shot careful remote
+# provider_can ID CAPABILITY: new carry_on older_chats second_opinion careful remote
 provider_can() {
     local caps
     provider_available "$1" || return 1
@@ -134,7 +134,9 @@ provider_check_command() {
     case "$action" in
         new|carry_on) ;;
         resume) [ -n "$chat_id" ] || { _bad 'No saved chat was chosen.'; return 1; } ;;
-        one_shot) [ -n "$prompt" ] || { _bad 'A builder step needs instructions.'; return 1; } ;;
+        second_opinion)
+            [ -n "$prompt" ] || { _bad 'A second opinion needs a question.'; return 1; }
+            for dir in "$@"; do [ -z "$dir" ] || { _bad 'A second opinion works in one folder only.'; return 1; }; done ;;
         *) _bad "Unknown action: $action"; return 1 ;;
     esac
     local cap="$action"

@@ -45,10 +45,10 @@ assert_contains "$out" 'Claude is ready.'
 t_case 'settings: careful mode explains what each AI may do'
 out="$(printf '0' | settings_careful)"
 assert_contains "$out" 'Claude chats: Claude can read your files without asking, but asks before'
-t_case 'settings: careful mode explains builders too'
-assert_contains "$out" 'Codex builders: The builder can change files and run commands'
+t_case 'settings: careful mode explains second opinions too'
+assert_contains "$out" 'Codex second opinions: As the second opinion Codex can read files'
 t_case 'settings: choosing go shows what go allows'
-assert_contains "$(printf '2n' | settings_careful)" 'Nothing confines the builder'
+assert_contains "$(printf '2n' | settings_careful)" 'Claude chats: Claude acts without asking'
 
 t_case 'settings: careful mode go needs a clear yes'
 printf '2n' | settings_careful >/dev/null

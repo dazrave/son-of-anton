@@ -44,7 +44,7 @@ menu_show() {
         '2|Carry on|pick up the last chat' \
         '3|Older chats|open any earlier chat' \
         '4|Work on a project|the AI reads up first' \
-        '5|Pair up|one AI plans, another builds' \
+        '5|Pair up|a second AI double-checks the work' \
         '' \
         'S|Settings|' \
         '0|Close|'

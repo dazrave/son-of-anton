@@ -5,10 +5,11 @@
 # History file (state dir, history.tsv), one chat per line, tab separated:
 #   entry_id started(epoch) brain ai project role chat_id model
 # entry_id is unique per line; brain is the brain's full path with links
-# resolved; project is a slug or empty; role is solo, lead or builder;
+# resolved; project is a slug or empty; role is solo, pair (the main AI in
+# a pair-up) or second (a second opinion);
 # chat_id and model may be empty (not known yet / the AI's usual model).
 
-SOA_ROLES=(solo lead builder)
+SOA_ROLES=(solo pair second)
 SOA_BRAIN_LOCK_WAIT="${SOA_BRAIN_LOCK_WAIT:-30}"
 
 history_file() { printf '%s/history.tsv\n' "$(state_dir)"; }
@@ -100,23 +101,24 @@ session_build() {
 # Inside the chat's own process: record it while holding the brain lock (so
 # a brain update never pulls between its check and this record), then start.
 _session_child() {
-    local ai="$1" stdin_file="$2"
+    local ai="$1" stdin_file="$2" stdout_file="$3"
     if ! soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" chat_register "$BASHPID" "$SOA_CMD_CWD" "$ai"; then
         ui_warn 'Your brain is being updated just now. Please try again in a moment.'
         exit 75
     fi
     cd "$SOA_CMD_CWD" || exit 1
-    if [ -n "$stdin_file" ]; then exec "${SOA_CMD[@]}" <"$stdin_file"; fi
+    [ -z "$stdin_file" ] || exec <"$stdin_file"
+    [ -z "$stdout_file" ] || exec >"$stdout_file"
     exec "${SOA_CMD[@]}"
 }
 
-# session_run [STDIN_FILE]: run SOA_CMD from SOA_CMD_CWD in the foreground
-# and return its status (75 = not started, the brain was busy).
+# session_run [STDIN_FILE] [STDOUT_FILE]: run SOA_CMD from SOA_CMD_CWD in the
+# foreground and return its status (75 = not started, the brain was busy).
 session_run() {
     local rc
     mkdir -p "$SOA_CMD_CWD" || { ui_warn "Could not open the folder $SOA_CMD_CWD"; return 1; }
     trap ':' INT
-    ( _session_child "${SOA_CMD[0]}" "${1:-}" )
+    ( _session_child "${SOA_CMD[0]}" "${1:-}" "${2:-}" )
     rc=$?
     trap - INT
     chat_reap
@@ -168,13 +170,11 @@ session_after() {
     esac
 }
 
-# builder_confirm AI: before a pair or builder start, say what the builder
-# may do without asking; in ask mode a clear yes is needed. For lane 2c.
-builder_confirm() {
-    local careful note
+# pair_notes MAIN SECOND: before a pair-up starts, say plainly what each AI
+# may do without asking. For lane 2c's pair_menu.
+pair_notes() {
+    local careful
     careful="$(config_get CAREFUL)"
-    note="$(provider_call "$1" careful_note "$careful" one_shot)" || return 1
-    ui_note "$note"
-    [ "$careful" = go ] && return 0
-    ui_confirm 'Let the builder work like this?' n
+    ui_note "$(provider_call "$1" label): $(provider_call "$1" careful_note "$careful" new)" || return 1
+    ui_note "$(provider_call "$2" careful_note "$careful" second_opinion)" || return 1
 }

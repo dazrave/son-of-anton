@@ -23,7 +23,7 @@ _selftest_providers() {
             provider_has "$id" "$fn" || { _selftest_fail "$id is missing $fn"; return 1; }
         done
         provider_available "$id" || continue
-        for action in new carry_on resume one_shot; do
+        for action in new carry_on resume second_opinion; do
             cap="$action"; [ "$cap" = resume ] && cap=older_chats
             provider_can "$id" "$cap" || continue
             chat=''; [ "$action" = resume ] && chat='00000000-0000-4000-8000-000000000000'

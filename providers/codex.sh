@@ -6,7 +6,7 @@
 
 prov_codex_label() { printf 'Codex\n'; }
 prov_codex_about() { printf 'Codex by OpenAI\n'; }
-prov_codex_caps() { printf 'new carry_on older_chats one_shot careful\n'; }
+prov_codex_caps() { printf 'new carry_on older_chats second_opinion careful\n'; }
 prov_codex_process_names() { printf 'codex\n'; }
 
 prov_codex_installed() { command -v codex >/dev/null 2>&1; }
@@ -26,26 +26,27 @@ prov_codex_models() {
         'gpt-6.2-astra|GPT-6.2 Astra|most capable, slower' \
         'gpt-6-luna|GPT-6 Luna|quick and cheap'
 }
-prov_codex_builder_model() { printf 'gpt-6-luna\n'; }
+# Second opinions use the usual Codex model.
+prov_codex_opinion_model() { printf '\n'; }
 
-# prov_codex_careful_args ask|go new|resume|carry_on|one_shot -> SOA_ARGS
+# prov_codex_careful_args ask|go new|resume|carry_on|second_opinion -> SOA_ARGS
 # Chats in ask mode use the read-only safe area: every change needs a yes.
-# `codex exec` cannot ask anyone, so a builder gets the project as its
-# writable safe area instead (it refuses --ask-for-approval).
+# A second opinion (`codex exec`, which never stops to ask) always uses the
+# read-only safe area, in either mode; outside a git folder it would refuse
+# to start, hence --skip-git-repo-check (safe: nothing can be written).
 prov_codex_careful_args() {
     case "$1:$2" in
         ask:new|ask:resume|ask:carry_on) SOA_ARGS=(--sandbox read-only --ask-for-approval on-request) ;;
-        ask:one_shot) SOA_ARGS=(--sandbox workspace-write) ;;
-        go:new|go:resume|go:carry_on|go:one_shot) SOA_ARGS=(--dangerously-bypass-approvals-and-sandbox) ;;
+        go:new|go:resume|go:carry_on) SOA_ARGS=(--dangerously-bypass-approvals-and-sandbox) ;;
+        ask:second_opinion|go:second_opinion) SOA_ARGS=(--sandbox read-only --skip-git-repo-check) ;;
         *) SOA_ARGS=(); return 1 ;;
     esac
 }
 
 prov_codex_careful_note() {
     case "$1:$2" in
-        ask:one_shot) printf '%s\n' 'The builder can change files and run commands in the project folder (and temporary folders) without asking; it cannot change anything else or use the internet.' ;;
+        ask:second_opinion|go:second_opinion) printf '%s\n' 'As the second opinion Codex can read files and run commands that only read; it cannot change files or use the internet.' ;;
         ask:*) printf '%s\n' 'Codex can read files and run commands that only read without asking, but asks before it changes a file or uses the internet.' ;;
-        go:one_shot) printf '%s\n' 'Nothing confines the builder: it can change any file your account can reach, run any command and use the internet, without asking.' ;;
         go:*) printf '%s\n' 'Codex acts without asking and outside its safe area: it can change any file your account can reach, run any command and use the internet.' ;;
         *) return 1 ;;
     esac
@@ -62,7 +63,7 @@ prov_codex_command() {
     case "$action" in
         carry_on) SOA_CMD+=(resume --last) ;;
         resume) SOA_CMD+=(resume) ;;
-        one_shot) SOA_CMD+=(exec) ;;
+        second_opinion) SOA_CMD+=(exec) ;;
     esac
     [ -n "$model" ] && SOA_CMD+=(--model "$model")
     use="$action"

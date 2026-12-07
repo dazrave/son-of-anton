@@ -19,13 +19,15 @@ Son of Anton: opens a calm menu to start an AI chat in your brain.
 
 Usage: soa [option]
 
-  (no option)    open the menu
-  build ...      hand a plan to a builder AI (used by a lead AI):
-                 soa build --ai ID --project NAME-OR-FULL-PATH --plan FILE
-  --no-update    skip the update check this time
-  --selftest     check this copy works, then exit
-  --version      show which version this is
-  --help         show this help
+  (no option)      open the menu
+  --no-update      skip the update check this time
+  --selftest       check this copy works, then exit
+  --version        show which version this is
+  --help           show this help
+
+  second-opinion   used by the main AI in a pair-up: a second AI reads and
+                   answers, but never changes files.
+                   soa second-opinion --ai ID [--project NAME-OR-FULL-PATH] --ask FILE
 EOF
 }
 
@@ -36,9 +38,9 @@ source "$SOA_ROOT/lib/selftest.sh" || exit 1
 soa_load_libs || { echo 'Son of Anton could not load its files.' >&2; exit 1; }
 ui_init
 
-if [ "${1:-}" = build ]; then
+if [ "${1:-}" = second-opinion ]; then
     shift
-    soa_build_main "$@"
+    soa_opinion_main "$@"
     exit $?
 fi
 

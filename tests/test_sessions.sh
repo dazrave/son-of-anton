@@ -26,7 +26,7 @@ t_case 'history line holds entry, start, brain, ai, project, role, chat, model'
 assert_eq "$(history_last | cut -f2-)" $'100\t'"$brain"$'\tclaude\t\tsolo\t'"$U1"$'\topus'
 
 t_case 'history last picks the newest start'
-history_add 300 codex website lead '' '' >/dev/null
+history_add 300 codex website pair '' '' >/dev/null
 e3="$(history_add 200 codex '' solo '' '')"
 assert_eq "$(history_last | cut -f2)" '300'
 
@@ -182,10 +182,18 @@ touch "$brain/notes/a.md" "$brain/notes/b.md"
 out="$(session_after claude '' "$start" "$U1")"
 assert_contains "$out" 'notes changed'
 
-t_case 'builder confirm shows the note and needs a yes in ask mode'
-out="$(printf 'n' | builder_confirm claude)"; rc=$?
-[ "$rc" -eq 1 ] && [[ "$out" == *'without asking'* ]] && t_ok || t_bad "$rc $out"
-t_case 'builder confirm yes'
-printf 'y' | builder_confirm claude >/dev/null; assert_rc $? 0
+t_case 'pair notes say what the main AI may do'
+out="$(pair_notes claude codex)"
+assert_contains "$out" 'Claude: Claude can read your files without asking'
+t_case 'pair notes say the second AI cannot change files'
+assert_contains "$out" 'Codex can read files and run commands that only read; it cannot change files'
+t_case 'running with input and output files feeds one and fills the other'
+printf 'question\n' >"$T_TMP/q"
+printf '#!/usr/bin/env bash\nprintf "answer to %%s\\n" "$(cat)"\n' >"$T_TMP/bin/claude"
+chmod +x "$T_TMP/bin/claude"
+session_build new claude '' '' ''
+session_run "$T_TMP/q" "$T_TMP/answer" >/dev/null
+assert_eq "$(cat "$T_TMP/answer")" 'answer to question'
+rm -f "$T_TMP/bin/claude"
 
 t_finish

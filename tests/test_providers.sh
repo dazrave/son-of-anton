@@ -43,8 +43,8 @@ provider_can claude teleport; assert_rc $? 1
 
 t_case 'first model is the default and means no model flag'
 assert_eq "$(provider_call claude models | head -n1 | cut -d'|' -f1)" ''
-t_case 'builder model for claude'
-assert_eq "$(provider_call claude builder_model)" 'sonnet'
+t_case 'second opinions use the usual model'
+assert_eq "$(provider_call claude opinion_model)/$(provider_call codex opinion_model)" '/'
 
 # ---- Careful mode: exact argument sets
 check_args() { provider_call "$1" careful_args "$2" "$3"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$4"; }
@@ -54,11 +54,15 @@ for use in new resume carry_on; do
     t_case "codex ask $use uses the read-only safe area with questions"
     check_args codex ask "$use" '--sandbox|read-only|--ask-for-approval|on-request'
 done
-t_case 'claude ask builder'
-check_args claude ask one_shot '--permission-mode|acceptEdits'
-t_case 'codex ask builder'
-check_args codex ask one_shot '--sandbox|workspace-write'
-for use in new resume carry_on one_shot; do
+for mode in ask go; do
+    t_case "claude second opinion is read-only in $mode mode"
+    check_args claude "$mode" second_opinion '--permission-mode|plan|--restricted|--tools|Read,Grep,Glob|--strict-mcp-config'
+    t_case "codex second opinion is read-only in $mode mode"
+    check_args codex "$mode" second_opinion '--sandbox|read-only|--skip-git-repo-check'
+done
+t_case 'the old builder setting is gone'
+provider_call claude careful_args ask one_shot; assert_rc $? 1
+for use in new resume carry_on; do
     t_case "claude go $use"; check_args claude go "$use" '--dangerously-skip-permissions'
     t_case "codex go $use"; check_args codex go "$use" '--dangerously-bypass-approvals-and-sandbox'
 done
@@ -68,17 +72,19 @@ provider_call claude careful_args wild new; assert_rc $? 1
 # ---- Careful notes: one honest sentence for every mode and use
 for id in claude codex; do
     for mode in ask go; do
-        for use in new resume carry_on one_shot; do
+        for use in new resume carry_on second_opinion; do
             t_case "$id $mode $use has a careful note"
             note="$(provider_call "$id" careful_note "$mode" "$use")"
             [ -n "$note" ] && [ "$(printf '%s\n' "$note" | wc -l)" -eq 1 ] && t_ok || t_bad "[$note]"
         done
     done
 done
-t_case 'builder note in ask mode says it changes files without asking'
-assert_contains "$(provider_call claude careful_note ask one_shot)" 'without asking'
-t_case 'builder note in go mode says nothing confines it'
-assert_contains "$(provider_call codex careful_note go one_shot)" 'Nothing confines the builder'
+for id in claude codex; do
+    for mode in ask go; do
+        t_case "$id second opinion note says it cannot change files ($mode)"
+        assert_contains "$(provider_call "$id" careful_note "$mode" second_opinion)" 'cannot change files'
+    done
+done
 
 # ---- Commands
 weird="$T_TMP/it's a \"dir\" \$(x) & ; * \\ back"
@@ -98,12 +104,17 @@ assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--continue|--dangerously-skip-perm
 t_case 'claude resume by id'
 provider_call claude command resume ask sonnet "$T_TMP" "$U1" ''
 assert_eq "$(joined "${SOA_CMD[@]}")" "claude|--resume|$U1|--model|sonnet|--permission-mode|default"
-t_case 'claude builder'
-provider_call claude command one_shot ask sonnet "$weird" '' 'Read the plan'
-assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|acceptEdits|--|Read the plan'
-t_case 'claude builder reading standard input'
-provider_call claude command one_shot ask sonnet "$weird" '' -
-assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|acceptEdits'
+t_case 'claude second opinion'
+provider_call claude command second_opinion go sonnet "$weird" '' 'Check the plan'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--model|sonnet|--permission-mode|plan|--restricted|--tools|Read,Grep,Glob|--strict-mcp-config|--|Check the plan'
+t_case 'claude second opinion reading standard input'
+provider_call claude command second_opinion ask '' "$weird" '' -
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|-p|--permission-mode|plan|--restricted|--tools|Read,Grep,Glob|--strict-mcp-config'
+for id in claude codex; do
+    t_case "$id second opinion cannot be given extra folders"
+    provider_call "$id" command second_opinion ask '' "$weird" '' - "$T_TMP" 2>/dev/null
+    assert_rc $? 1
+done
 t_case 'extra options go before the --'
 SOA_EXTRA_OPTS=(--remote-control 'my phone')
 provider_call claude command new ask '' "$T_TMP" '' 'hi'
@@ -119,14 +130,14 @@ assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--last|--sandbox|read-only|-
 t_case 'codex resume by id'
 provider_call codex command resume go '' "$T_TMP" "$U2" ''
 assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--dangerously-bypass-approvals-and-sandbox|--cd|$T_TMP|--|$U2"
-t_case 'codex builder'
-provider_call codex command one_shot ask gpt-6-luna "$weird" '' 'Build it'
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|--sandbox|workspace-write|--cd|$weird|--|Build it"
+t_case 'codex second opinion'
+provider_call codex command second_opinion go gpt-6-luna "$weird" '' -
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|--sandbox|read-only|--skip-git-repo-check|--cd|$weird|--|-"
 
 # ---- Nothing a person or a file supplies can become a flag
 danger=(--dangerously-skip-permissions --dangerously-bypass-approvals-and-sandbox -p --add-dir=/)
 for id in claude codex; do
-    for action in new carry_on resume one_shot; do
+    for action in new carry_on resume second_opinion; do
         for bad in "${danger[@]}"; do
             t_case "$id $action: prompt $bad stays a prompt after --"
             cid=''; [ "$action" = resume ] && cid="$U1"
@@ -154,8 +165,8 @@ done
 
 t_case 'resume without an id is refused in plain words'
 assert_contains "$(provider_call claude command resume ask '' "$T_TMP" '' '' 2>&1)" 'No saved chat was chosen.'
-t_case 'builder without instructions is refused in plain words'
-assert_contains "$(provider_call codex command one_shot ask '' "$T_TMP" '' '' 2>&1)" 'A builder step needs instructions.'
+t_case 'second opinion without a question is refused in plain words'
+assert_contains "$(provider_call codex command second_opinion ask '' "$T_TMP" '' '' 2>&1)" 'A second opinion needs a question.'
 
 t_case 'claude new chat id looks like a uuid'
 chat_id_ok "$(provider_call claude new_chat_id)"; assert_rc $? 0
@@ -175,7 +186,7 @@ prov_later_signed_in() { return 0; }
 prov_later_sign_in() { echo SIGNED; }
 prov_later_update() { echo UPDATED; }
 prov_later_models() { printf '|Usual|\n'; }
-prov_later_builder_model() { printf '\n'; }
+prov_later_opinion_model() { printf '\n'; }
 prov_later_careful_args() { SOA_ARGS=(); }
 prov_later_careful_note() { echo note; }
 prov_later_command() { SOA_CMD=(later); }

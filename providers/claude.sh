@@ -5,7 +5,7 @@
 
 prov_claude_label() { printf 'Claude\n'; }
 prov_claude_about() { printf 'Claude Code by Anthropic\n'; }
-prov_claude_caps() { printf 'new carry_on older_chats one_shot careful remote\n'; }
+prov_claude_caps() { printf 'new carry_on older_chats second_opinion careful remote\n'; }
 prov_claude_process_names() { printf 'claude\n'; }
 
 prov_claude_installed() { command -v claude >/dev/null 2>&1; }
@@ -40,15 +40,20 @@ prov_claude_models() {
         'haiku|Haiku|quickest and cheapest' \
         'fable|Fable|hardest, longest tasks'
 }
-prov_claude_builder_model() { printf 'sonnet\n'; }
+# Second opinions use the account's usual model.
+prov_claude_opinion_model() { printf '\n'; }
 
-# prov_claude_careful_args ask|go new|resume|carry_on|one_shot -> SOA_ARGS
+# prov_claude_careful_args ask|go new|resume|carry_on|second_opinion -> SOA_ARGS
 # "default" is the docs' Manual mode: asks before edits and commands.
+# A second opinion is read-only in either mode: plan mode, restricted mode
+# (no command-running tools, no settings-file hooks), only the Read, Grep
+# and Glob tools, and no MCP servers. All four are in `claude --help`.
 prov_claude_careful_args() {
     case "$1:$2" in
         ask:new|ask:resume|ask:carry_on) SOA_ARGS=(--permission-mode default) ;;
-        ask:one_shot) SOA_ARGS=(--permission-mode acceptEdits) ;;
-        go:new|go:resume|go:carry_on|go:one_shot) SOA_ARGS=(--dangerously-skip-permissions) ;;
+        go:new|go:resume|go:carry_on) SOA_ARGS=(--dangerously-skip-permissions) ;;
+        ask:second_opinion|go:second_opinion)
+            SOA_ARGS=(--permission-mode plan --restricted --tools 'Read,Grep,Glob' --strict-mcp-config) ;;
         *) SOA_ARGS=(); return 1 ;;
     esac
 }
@@ -56,9 +61,8 @@ prov_claude_careful_args() {
 # One plain sentence: what Claude may do without asking.
 prov_claude_careful_note() {
     case "$1:$2" in
-        ask:one_shot) printf '%s\n' 'The builder can change files and make folders in the project folder without asking; anything else that would need your yes is refused.' ;;
+        ask:second_opinion|go:second_opinion) printf '%s\n' 'As the second opinion Claude can only read files; it cannot change files or run commands.' ;;
         ask:*) printf '%s\n' 'Claude can read your files without asking, but asks before it changes a file or runs a command.' ;;
-        go:one_shot) printf '%s\n' 'Nothing confines the builder: it can change any file your account can reach and run any command, without asking.' ;;
         go:*) printf '%s\n' 'Claude acts without asking: it can change any file your account can reach and run any command.' ;;
         *) return 1 ;;
     esac
@@ -75,7 +79,7 @@ prov_claude_command() {
     case "$action" in
         carry_on) SOA_CMD+=(--continue) ;;
         resume) SOA_CMD+=(--resume "$chat_id") ;;
-        one_shot) SOA_CMD+=(-p) ;;
+        second_opinion) SOA_CMD+=(-p) ;;
     esac
     [ -n "$model" ] && SOA_CMD+=(--model "$model")
     [ "$action" = new ] && [ -n "$chat_id" ] && SOA_CMD+=(--session-id "$chat_id")

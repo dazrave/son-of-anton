@@ -86,14 +86,14 @@ settings_projects_home() {
     config_set PROJECTS_HOME "$dir" && ui_tick "Projects will be kept in $dir"
 }
 
-# What each ready AI may do without asking in MODE, for chats and builders.
+# What each ready AI may do without asking in MODE, in chats and as a second opinion.
 _careful_notes() {
     local mode="$1" id label
     while IFS= read -r id; do
         [ -n "$id" ] || continue
         label="$(provider_call "$id" label)"
         ui_note "$label chats: $(provider_call "$id" careful_note "$mode" new)"
-        provider_can "$id" one_shot && ui_note "$label builders: $(provider_call "$id" careful_note "$mode" one_shot)"
+        provider_can "$id" second_opinion && ui_note "$label second opinions: $(provider_call "$id" careful_note "$mode" second_opinion)"
     done < <(providers_ready)
     return 0
 }
