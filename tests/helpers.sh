@@ -41,8 +41,21 @@ t_only_stubs() {
     export PATH="$T_TMP/bin:/usr/local/bin:/usr/bin:/bin"
     rm -f "$T_TMP/bin/claude" "$T_TMP/bin/codex"
     for keep in "$@"; do
-        if [ "$keep" = nojq ]; then rm -f "$T_TMP/bin/jq"; else ln -sf "$TESTS_DIR/stubs/$keep" "$T_TMP/bin/$keep"; fi
+        if [ "$keep" = nojq ]; then _t_hide_jq; else ln -sf "$TESTS_DIR/stubs/$keep" "$T_TMP/bin/$keep"; fi
     done
+}
+
+# Replace the system folders on PATH with links to every tool except jq.
+_t_hide_jq() {
+    local dir f
+    rm -f "$T_TMP/bin/jq"
+    mkdir -p "$T_TMP/sys"
+    for dir in /usr/local/bin /usr/bin /bin; do
+        for f in "$dir"/*; do
+            [ "${f##*/}" = jq ] || [ -e "$T_TMP/sys/${f##*/}" ] || [ -L "$T_TMP/sys/${f##*/}" ] || ln -s "$f" "$T_TMP/sys/${f##*/}"
+        done
+    done
+    export PATH="$T_TMP/bin:$T_TMP/sys"
 }
 
 t_case() { T_NAME="$1"; }
@@ -93,6 +106,6 @@ t_stub_log() { cat "$STUB_LOG"; }
 
 t_finish() {
     t_cleanup
-    printf '%s: %d passed, %d failed\n' "$(basename "$0")" "$T_PASS" "$T_FAIL"
+    printf '%s: %d passed, %d failed\n' "${0##*/}" "$T_PASS" "$T_FAIL"
     [ "$T_FAIL" -eq 0 ]
 }
