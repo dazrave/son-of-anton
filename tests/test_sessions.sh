@@ -1,59 +1,81 @@
 #!/usr/bin/env bash
-# History file, briefs, building and running a chat in the brain folder.
+# History (per brain, unique entries, locked writes), briefs, building and
+# running a chat in the brain folder, and the chat-start vs brain-update race.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 t_load
 ui_init
+exec </dev/null
+
+U1=11111111-2222-4333-8444-555555555555
+U2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+brain="$HOME/Work/my brain"
+config_set BRAIN_DIR "$brain"
+mkdir -p "$brain"
 
 t_case 'history starts empty'
 assert_eq "$(history_last)" ''
 
-t_case 'history add and read back'
-history_add 100 claude '' solo id-1 opus
-assert_eq "$(history_last)" $'100\tclaude\t\tsolo\tid-1\topus'
+t_case 'history add prints a unique entry id'
+e1="$(history_add 100 claude '' solo "$U1" opus)"
+e2="$(history_add 100 claude '' solo "$U1" opus)"
+[ -n "$e1" ] && [ "$e1" != "$e2" ] && t_ok || t_bad "$e1 / $e2"
+
+t_case 'history line holds entry, start, brain, ai, project, role, chat, model'
+assert_eq "$(history_last | cut -f2-)" $'100\t'"$brain"$'\tclaude\t\tsolo\t'"$U1"$'\topus'
 
 t_case 'history last picks the newest start'
-history_add 300 codex website lead '' ''
-history_add 200 claude '' solo id-2 ''
-assert_eq "$(history_last | cut -f1)" '300'
+history_add 300 codex website lead '' '' >/dev/null
+e3="$(history_add 200 codex '' solo '' '')"
+assert_eq "$(history_last | cut -f2)" '300'
 
-t_case 'history last can filter by AI'
-assert_eq "$(history_last claude | cut -f5)" 'id-2'
+t_case 'history last can filter by AI and "no project"'
+assert_eq "$(history_last codex - | cut -f2)" '200'
 
 t_case 'history rejects a tab in a field'
 history_add 400 claude $'we\tird' solo '' '' 2>/dev/null
 assert_rc $? 1
-
 t_case 'history rejects a bad project slug'
 history_add 400 claude 'Bad Name' solo '' '' 2>/dev/null
 assert_rc $? 1
-
 t_case 'history rejects an unknown role'
 history_add 400 claude '' boss '' '' 2>/dev/null
 assert_rc $? 1
 
-t_case 'history fills in a chat id found later'
-history_set_chat_id 300 codex found-9
-assert_eq "$(history_last codex | cut -f5)" 'found-9'
-
+t_case 'filling in a chat id uses the entry id, even with equal start times'
+history_set_chat_id "$e3" "$U2"
+assert_eq "$(history_last codex - | cut -f7)" "$U2"
 t_case 'filling in does not touch other lines'
-assert_eq "$(grep -c . "$(history_file)")" '3'
+assert_eq "$(awk -F '\t' -v e="$e1" '$1 == e { print $7 }' "$(history_file)")" "$U1"
+
+t_case 'another brain has its own history'
+config_set BRAIN_DIR "$HOME/Work/other brain"
+assert_eq "$(history_last)" ''
+t_case 'a link to the same brain shares its history'
+ln -s "$brain" "$HOME/Work/brain-link"
+config_set BRAIN_DIR "$HOME/Work/brain-link"
+assert_eq "$(history_last | cut -f2)" '300'
+config_set BRAIN_DIR "$brain"
+
+t_case 'two writers at once lose nothing'
+before="$(grep -c . "$(history_file)")"
+for i in $(seq 1 20); do history_add "$((500 + i))" claude '' solo '' '' >/dev/null & done
+wait
+assert_eq "$(grep -c . "$(history_file)")" "$((before + 20))"
+t_case 'and every entry id is unique'
+assert_eq "$(cut -f1 "$(history_file)" | sort | uniq -d | wc -l)" '0'
 
 t_case 'brief fills placeholders literally'
 printf 'Hello {{NAME}}, brain at {{DIR}}. {{NAME}} again.\n' >"$T_TMP/b.md"
 assert_eq "$(brief_render "$T_TMP/b.md" 'NAME=a $(b) & c' "DIR=/x y")" 'Hello a $(b) & c, brain at /x y. a $(b) & c again.'
-
 t_case 'solo brief exists and names the brain'
 out="$(brief_render "$SOA_ROOT/briefs/solo.md" BRAIN_NAME=Zed "BRAIN_DIR=$T_TMP" AI_NAME=Claude TODAY=2026-01-01)"
 assert_contains "$out" 'Zed'
 
-brain="$HOME/Work/my brain"
-config_set BRAIN_DIR "$brain"
-
 t_case 'building a chat uses the brain folder and careful mode'
-session_build new claude opus 'id-x' 'hi'
-assert_eq "$SOA_CMD_CWD|${SOA_CMD[*]}" "$brain|claude --model opus --session-id id-x --permission-mode default hi"
+session_build new claude opus "$U1" 'hi'
+assert_eq "$SOA_CMD_CWD|${SOA_CMD[*]}" "$brain|claude --model opus --session-id $U1 --permission-mode default -- hi"
 
 t_case 'go mode is used once chosen'
 config_set CAREFUL go
@@ -61,27 +83,23 @@ session_build new claude '' '' ''
 assert_eq "${SOA_CMD[*]}" 'claude --dangerously-skip-permissions'
 config_set CAREFUL ask
 
-t_case 'phone remote adds the remote flag for AIs that support it'
+t_case 'phone remote flags go before the prompt'
 config_set PHONE_REMOTE on
-session_build new claude '' '' ''
-assert_contains "${SOA_CMD[*]}" '--remote-control'
-
+session_build new claude '' '' 'hi'
+assert_eq "${SOA_CMD[*]:1:3}|${SOA_CMD[-2]}|${SOA_CMD[-1]}" '--permission-mode default --remote-control|--|hi'
 t_case 'phone remote is left out for AIs without it'
 session_build new codex '' '' ''
 assert_not_contains "${SOA_CMD[*]}" 'remote'
 config_set PHONE_REMOTE off
 
-t_case 'running a chat starts in the brain folder (created if missing)'
+t_case 'running a chat starts in the brain folder'
 session_build new claude sonnet '' 'go on'
 session_run >/dev/null
 assert_contains "$(t_stub_log)" "CWD=$brain"
-
 t_case 'the prompt arrives as one argument'
 assert_contains "$(t_stub_log)" 'ARG=go on'
-
 t_case 'no running-chat record is left behind'
-left="$(find "$(state_dir)/running" -type f 2>/dev/null | wc -l)"
-assert_eq "$left" '0'
+assert_eq "$(find "$(state_dir)/running" -type f 2>/dev/null | wc -l)" '0'
 
 t_case 'the chat is recorded while it runs'
 cat >"$T_TMP/bin/claude" <<'EOF'
@@ -100,20 +118,74 @@ t_case 'the exit status of the AI is passed back'
 STUB_CHAT_RC=4 session_run >/dev/null
 assert_rc $? 4
 
-t_case 'after a Codex chat its new id is found and saved'
+# ---- Chat start vs brain update (item 7)
+t_case 'a chat waits while the brain is being updated, then starts'
 : >"$STUB_LOG"
-history_add 500 codex '' solo '' ''
+( soa_with_lock brain 5 bash -c 'sleep 1.5; date +%s%N >"$1"' _ "$T_TMP/pull-done" ) &
+holder=$!
+sleep 0.3
+session_build new claude '' '' ''
+session_run >/dev/null
+wait "$holder"
+started_ns="$(date +%s%N)"
+[ -s "$T_TMP/pull-done" ] && grep -q 'BIN=claude' "$STUB_LOG" && [ "$(cat "$T_TMP/pull-done")" -le "$started_ns" ] && t_ok || t_bad 'started during the update'
+
+t_case 'if the brain stays busy the chat is not started'
+: >"$STUB_LOG"
+( soa_with_lock brain 5 sleep 3 ) &
+holder=$!
+sleep 0.3
+session_build new claude '' '' ''
+out="$(SOA_BRAIN_LOCK_WAIT=1 session_run 2>&1)"
+rc=$?
+wait "$holder"
+[ "$rc" -eq 75 ] && [ ! -s "$STUB_LOG" ] && t_ok || t_bad "rc=$rc log=$(cat "$STUB_LOG")"
+t_case 'and says why in plain words'
+assert_contains "$out" 'Your brain is being updated just now.'
+
+t_case 'an update holding the brain lock sees a starting chat'
+SOA_BRAIN_LOCK_WAIT=5
+cat >"$T_TMP/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+sleep 2
+EOF
+chmod +x "$T_TMP/bin/claude"
+session_build new claude '' '' ''
+session_run >/dev/null &
+runner=$!
+sleep 0.5
+soa_with_lock brain 5 ai_active_in "$brain"
+assert_rc $? 0
+wait "$runner"
+rm -f "$T_TMP/bin/claude"
+
+# ---- After a chat
+t_case 'after a Codex chat its new id is found and saved'
+entry="$(history_add "$(date +%s)" codex '' solo '' '')"
 session_build new codex '' '' ''
-STUB_CODEX_SESSION_ID=cx-77 session_run >/dev/null
-session_after codex 500 '' >/dev/null
-assert_eq "$(history_last codex | cut -f5)" 'cx-77'
+STUB_CODEX_SESSION_ID="$U2" session_run >/dev/null
+session_after codex "$entry" 0 '' >/dev/null
+assert_eq "$(awk -F '\t' -v e="$entry" '$1 == e { print $7 }' "$(history_file)")" "$U2"
+
+t_case 'when two chats could match, the id stays unknown'
+sdir="$HOME/.codex/sessions/2026/01/03"
+mkdir -p "$sdir"
+jq -nc --arg cwd "$brain" --arg id "$U1" '{type:"session_meta",payload:{id:$id,cwd:$cwd}}' >"$sdir/rollout-x.jsonl"
+entry="$(history_add "$(date +%s)" codex '' solo '' '')"
+session_after codex "$entry" 0 '' >/dev/null
+assert_eq "$(awk -F '\t' -v e="$entry" '$1 == e { print $7 }' "$(history_file)")" ''
 
 t_case 'after a chat the summary counts changed notes'
 mkdir -p "$brain/notes"
-history_add 600 claude '' solo id-6 ''
 start=$(( $(date +%s) - 5 ))
 touch "$brain/notes/a.md" "$brain/notes/b.md"
-out="$(session_after claude "$start" id-6)"
-assert_contains "$out" '2 notes'
+out="$(session_after claude '' "$start" "$U1")"
+assert_contains "$out" 'notes changed'
+
+t_case 'builder confirm shows the note and needs a yes in ask mode'
+out="$(printf 'n' | builder_confirm claude)"; rc=$?
+[ "$rc" -eq 1 ] && [[ "$out" == *'without asking'* ]] && t_ok || t_bad "$rc $out"
+t_case 'builder confirm yes'
+printf 'y' | builder_confirm claude >/dev/null; assert_rc $? 0
 
 t_finish

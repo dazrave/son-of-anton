@@ -15,7 +15,7 @@ menu_last_time() {
     last="$(history_last)"
     [ -n "$last" ] || return 0
     tsv_split "$last"
-    started="${TSV_FIELDS[0]}" ai="${TSV_FIELDS[1]}" project="${TSV_FIELDS[2]}"
+    started="${TSV_FIELDS[1]}" ai="${TSV_FIELDS[3]}" project="${TSV_FIELDS[4]}"
     provider_known "$ai" || return 0
     label="$(provider_call "$ai" label)"
     printf 'Last time: %s %s %s%s\n' "$label" "$G_DOT" "${project:+$project $G_DOT }" "$(ui_ago "$started")"

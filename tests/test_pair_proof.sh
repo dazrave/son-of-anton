@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Amendment A5 proof (wave 1): Claude leads and Claude builds, with stubs.
-# The lead is an interactive chat in the brain; it runs the builder as a
-# one-shot command whose text the launcher gives it. The builder works in the
-# project folder only, on the cheaper builder model.
+# Amendment A5 proof, end to end with stubs: a lead chat in the brain writes
+# a plan, runs `soa build`, checks the builder's changes and writes a review.
+# The builder works in the project folder only, on the builder model, reads
+# the plan on standard input, and only one builder runs at a time.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -14,90 +14,110 @@ brain="$HOME/Work/brain"
 project="$HOME/Work/my site's \"code\" & more"
 mkdir -p "$brain/handoff" "$project"
 git -C "$project" init -q
-printf 'Make the title bigger.\n' >"$brain/handoff/PLAN-my-site.md"
+config_set BRAIN_DIR "$brain"
+ln -s "$SOA_ROOT/bin/soa" "$T_TMP/bin/soa"
+export SOA_TEST_PROJECT="$project"
 
-# A builder stub that edits the project, as a real builder would.
+# One stub plays both parts: without -p it is the lead, with -p the builder.
 cat >"$T_TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
+case "$1" in auth|--version|update) exit 0 ;; esac
 { echo "BIN=claude"; echo "CWD=$PWD"; for a in "$@"; do printf 'ARG=%s\n' "$a"; done; echo END; } >>"$STUB_LOG"
 if [ "$1" = -p ]; then
-    [ -t 0 ] || { printf 'STDIN=' ; cat; } >>"$STUB_LOG"
+    printf 'START %s\n' "$(date +%s%N)" >>"$STUB_LOG.times"
+    printf 'STDIN=%s\n' "$(cat)" >>"$STUB_LOG"
     printf '<h1>Big</h1>\n' >index.html
+    sleep "${STUB_BUILD_SECS:-0}"
+    printf 'END %s\n' "$(date +%s%N)" >>"$STUB_LOG.times"
+    exit "${STUB_BUILD_RC:-0}"
 fi
-exit 0
+# The lead: plan, hand over, check, review.
+printf 'Make the title bigger.\n' >handoff/PLAN-my-site.md
+soa build --ai claude --project "$SOA_TEST_PROJECT" --plan handoff/PLAN-my-site.md >handoff/build-output.txt 2>&1
+printf '%s\n' "$?" >handoff/build-status.txt
+{ echo '# Review'; git -C "$SOA_TEST_PROJECT" status --porcelain; } >handoff/REVIEW-my-site.md
 EOF
 chmod +x "$T_TMP/bin/claude"
 
-plan="$(cat "$brain/handoff/PLAN-my-site.md")"
-
-t_case 'builder command uses one-shot mode, the builder model and edit-only careful mode'
-ai_one_shot_build claude "$(provider_call claude builder_model)" "$project" "$plan"
-assert_eq "${SOA_CMD[*]}" 'claude -p --model sonnet --permission-mode acceptEdits Make the title bigger.'
-
-t_case 'builder runs in the project folder'
-assert_eq "$SOA_CMD_CWD" "$project"
-
-t_case 'builder gets no extra folders (write access is the project only)'
-assert_not_contains "${SOA_CMD[*]}" '--add-dir'
-
-text="$(cmd_to_text)"
-
-t_case 'the command text for the lead starts by moving into the project'
-assert_contains "$text" 'cd '
-
-t_case 'the lead brief can carry the builder command'
-session_build new claude opus "$(provider_call claude new_chat_id)" "Plan, then run: $text"
-assert_eq "$SOA_CMD_CWD" "$brain"
-
 t_case 'the lead chat starts in the brain'
+session_build new claude opus "$(provider_call claude new_chat_id)" 'Lead this.'
+history_add "$(date +%s)" claude my-site lead '' opus >/dev/null
 session_run >/dev/null
 assert_contains "$(t_stub_log)" "CWD=$brain"
 
-t_case 'running the text exactly as the lead would reaches the project'
-: >"$STUB_LOG"
-( cd "$brain" && bash -c "$text" )
+t_case 'the lead wrote a plan in the brain'
+assert_file "$brain/handoff/PLAN-my-site.md"
+t_case 'soa build finished with the builder status'
+assert_eq "$(cat "$brain/handoff/build-status.txt")" '0'
+t_case 'the builder ran in the project folder'
 assert_contains "$(t_stub_log)" "CWD=$project"
-
-t_case 'the instructions arrive as one argument, unharmed'
-assert_contains "$(t_stub_log)" 'ARG=Make the title bigger.'
-
-t_case 'a plan written later can be fed in from its file'
-: >"$STUB_LOG"
-ai_one_shot_build claude sonnet "$project" -
-assert_eq "${SOA_CMD[*]}" 'claude -p --model sonnet --permission-mode acceptEdits'
-t_case 'the text form reads the plan file on standard input'
-text2="$(cmd_to_text "$brain/handoff/PLAN-my-site.md")"
-( cd "$brain" && bash -c "$text2" )
+t_case 'the builder used builder mode, the builder model and the saved careful setting'
+assert_contains "$(tr '\n' ' ' <"$STUB_LOG")" 'ARG=-p ARG=--model ARG=sonnet ARG=--permission-mode ARG=acceptEdits END'
+t_case 'the builder got no extra folders'
+assert_eq "$(grep -c 'ARG=--add-dir' "$STUB_LOG")" '0'
+t_case 'the plan arrived on standard input'
 assert_contains "$(t_stub_log)" 'STDIN=Make the title bigger.'
-t_case 'codex reads the plan from standard input with -'
-ai_one_shot_build codex gpt-6-luna "$project" -
-assert_eq "${SOA_CMD[-1]}" '-'
-t_case 'running directly with a plan file feeds it in'
+t_case 'soa build told the lead what the builder may do'
+assert_contains "$(cat "$brain/handoff/build-output.txt")" 'Careful mode: The builder can change files'
+t_case 'the lead saw the change and wrote its review'
+assert_contains "$(cat "$brain/handoff/REVIEW-my-site.md")" 'index.html'
+t_case 'the builder did not touch the brain beyond the lead files'
+assert_eq "$(find "$brain" -type f ! -path '*/handoff/*' | wc -l)" '0'
+t_case 'history records the lead step and a builder step'
+assert_eq "$(cut -f6 "$(history_file)" | sort | tr '\n' ' ')" 'builder lead '
+
+# ---- soa build on its own
+cd "$brain" || exit 1
+t_case 'the builder status is passed back'
+STUB_BUILD_RC=3 soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md >/dev/null 2>&1
+assert_rc $? 3
+t_case 'a project name is found through project_path'
 : >"$STUB_LOG"
-ai_one_shot_build claude sonnet "$project" -
-ai_run_one_shot "$brain/handoff/PLAN-my-site.md"
-assert_contains "$(t_stub_log)" 'STDIN=Make the title bigger.'
-
-t_case 'the builder changed the project'
-assert_contains "$(git -C "$project" status --porcelain)" 'index.html'
-
-t_case 'the builder did not touch the brain'
-assert_eq "$(find "$brain" -newer "$brain/handoff/PLAN-my-site.md" -type f | wc -l)" '0'
-
-t_case 'running the builder directly gives the same result'
-: >"$STUB_LOG"
-rm -f "$project/index.html"
-ai_one_shot_build claude sonnet "$project" "$plan"
-ai_run_one_shot >/dev/null
+SOA_FIXTURE_PROJECT="$project" soa build --ai claude --project fixture-site --plan handoff/PLAN-my-site.md >/dev/null 2>&1
 assert_contains "$(t_stub_log)" "CWD=$project"
+t_case 'an unknown project name is refused plainly'
+out="$(soa build --ai claude --project nowhere --plan handoff/PLAN-my-site.md 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && [[ "$out" == *'I do not know a project called nowhere'* ]] && t_ok || t_bad "$rc $out"
+t_case 'a missing plan is refused'
+soa build --ai claude --project "$project" --plan nope.md >/dev/null 2>&1; assert_rc $? 2
+t_case 'a model that is not offered is refused'
+soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md --model --dangerously-skip-permissions >/dev/null 2>&1
+assert_rc $? 2
+t_case 'a relative project folder is refused'
+soa build --ai claude --project ../x --plan handoff/PLAN-my-site.md >/dev/null 2>&1; assert_rc $? 2
+t_case 'an unknown option is refused'
+soa build --ai claude --yolo 1 >/dev/null 2>&1; assert_rc $? 2
+t_case 'go mode says nothing confines the builder'
+config_set CAREFUL go
+out="$(soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md 2>&1)"
+assert_contains "$out" 'Nothing confines the builder'
+t_case 'and the builder skips questions'
+assert_contains "$(t_stub_log)" 'ARG=--dangerously-skip-permissions'
+config_set CAREFUL ask
 
 t_case 'codex can build too'
-ai_one_shot_build codex "$(provider_call codex builder_model)" "$project" "$plan"
-assert_eq "${SOA_CMD[*]}" "codex exec --model gpt-6-luna --sandbox workspace-write --cd $project Make the title bigger."
+: >"$STUB_LOG"
+soa build --ai codex --project "$project" --plan handoff/PLAN-my-site.md >/dev/null 2>&1
+assert_contains "$(tr '\n' ' ' <"$STUB_LOG")" 'ARG=exec ARG=--model ARG=gpt-6-luna ARG=--sandbox ARG=workspace-write ARG=--cd'
 
-t_case 'go mode builder skips questions'
-config_set CAREFUL go
-ai_one_shot_build claude sonnet "$project" "$plan"
-assert_contains "${SOA_CMD[*]}" '--dangerously-skip-permissions'
+t_case 'two builds at once run one after the other'
+: >"$STUB_LOG.times"
+STUB_BUILD_SECS=1 soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md >"$T_TMP/b1" 2>&1 &
+p1=$!
+STUB_BUILD_SECS=1 soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md >"$T_TMP/b2" 2>&1 &
+p2=$!
+wait "$p1"; r1=$?; wait "$p2"; r2=$?
+mapfile -t times < <(awk '{ print $2 }' "$STUB_LOG.times")
+[ "$r1$r2" = 00 ] && [ "${#times[@]}" -eq 4 ] && [ "${times[1]}" -le "${times[2]}" ] && t_ok || t_bad "$r1 $r2 $(cat "$STUB_LOG.times")"
+t_case 'the waiting one says why'
+assert_contains "$(cat "$T_TMP/b1" "$T_TMP/b2")" 'Another builder is still working'
+
+t_case 'a builder still busy after the wait gives up plainly'
+STUB_BUILD_SECS=3 soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md >/dev/null 2>&1 &
+p1=$!
+sleep 0.5
+out="$(SOA_BUILD_WAIT=1 soa build --ai claude --project "$project" --plan handoff/PLAN-my-site.md 2>&1)"; rc=$?
+wait "$p1"
+[ "$rc" -eq 75 ] && [[ "$out" == *'Try again when it has finished'* ]] && t_ok || t_bad "$rc $out"
 
 t_finish

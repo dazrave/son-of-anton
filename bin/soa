@@ -20,6 +20,8 @@ Son of Anton: opens a calm menu to start an AI chat in your brain.
 Usage: soa [option]
 
   (no option)    open the menu
+  build ...      hand a plan to a builder AI (used by a lead AI):
+                 soa build --ai ID --project NAME-OR-FULL-PATH --plan FILE
   --no-update    skip the update check this time
   --selftest     check this copy works, then exit
   --version      show which version this is
@@ -33,6 +35,12 @@ source "$SOA_ROOT/lib/load.sh" || { echo 'Son of Anton could not load its files.
 source "$SOA_ROOT/lib/selftest.sh" || exit 1
 soa_load_libs || { echo 'Son of Anton could not load its files.' >&2; exit 1; }
 ui_init
+
+if [ "${1:-}" = build ]; then
+    shift
+    soa_build_main "$@"
+    exit $?
+fi
 
 no_update=0
 for arg in "$@"; do

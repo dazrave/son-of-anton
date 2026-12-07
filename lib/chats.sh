@@ -59,13 +59,14 @@ _solo_brief() {
 
 # _chat_go ACTION AI MODEL CHAT_ID PROMPT: record, run, summarise.
 _chat_go() {
-    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started
+    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started entry
     started="$(date +%s)"
     session_build "$action" "$ai" "$model" "$chat_id" "$prompt" || { ui_warn 'Could not start that chat.'; return 1; }
-    history_add "$started" "$ai" '' solo "$chat_id" "$model" || true
+    entry="$(history_add "$started" "$ai" '' solo "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."
     session_run
-    session_after "$ai" "$started" "$chat_id"
+    [ $? -eq 75 ] && return 0
+    session_after "$ai" "$entry" "$started" "$chat_id"
 }
 
 # 1  New chat
@@ -76,7 +77,7 @@ chat_new() {
     _chat_go new "$SOA_AI" "$SOA_MODEL" "$(provider_call "$SOA_AI" new_chat_id)" "$(_solo_brief "$SOA_AI")"
 }
 
-_ai_ready() { provider_known "$1" && provider_call "$1" installed && provider_call "$1" signed_in >/dev/null 2>&1; }
+_ai_ready() { provider_known "$1" && provider_ready "$1"; }
 
 # 2  Carry on: reopen the chat the launcher last started in the brain,
 # naming it first. Never opens a different chat without saying so.
@@ -93,7 +94,7 @@ chat_carry_on() {
         return 0
     fi
     tsv_split "$last"
-    started="${TSV_FIELDS[0]}" ai="${TSV_FIELDS[1]}" chat_id="${TSV_FIELDS[4]}" model="${TSV_FIELDS[5]}"
+    started="${TSV_FIELDS[1]}" ai="${TSV_FIELDS[3]}" chat_id="${TSV_FIELDS[6]}" model="${TSV_FIELDS[7]}"
     _ai_ready "$ai" || { ui_warn 'The AI from your last chat is not ready on this computer.'; return 0; }
     label="$(provider_call "$ai" label)"
     if [ -n "$chat_id" ]; then

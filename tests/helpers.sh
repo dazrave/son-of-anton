@@ -10,6 +10,8 @@ T_PASS=0
 T_FAIL=0
 T_NAME=''
 
+T_JQ="$(command -v jq || true)"
+
 t_sandbox() {
     T_TMP="$(mktemp -d "${TMPDIR:-/tmp}/soa-test.XXXXXX")"
     export HOME="$T_TMP/home"
@@ -19,6 +21,13 @@ t_sandbox() {
     export SOA_FAST=1 NO_COLOR=1 SOA_INPUT=pipe LC_ALL=C.UTF-8
     export STUB_LOG="$T_TMP/stub.log"
     export PATH="$T_TMP/bin:$TESTS_DIR/stubs:/usr/local/bin:/usr/bin:/bin"
+    [ -n "$T_JQ" ] && ln -sf "$T_JQ" "$T_TMP/bin/jq"
+    # Core tests use their own copies of the providers and lane stubs, so
+    # files added by later lanes cannot change what these tests see.
+    mkdir -p "$T_TMP/providers"
+    cp "$SOA_ROOT/providers/claude.sh" "$SOA_ROOT/providers/codex.sh" "$T_TMP/providers/"
+    export SOA_PROVIDERS_DIR="$T_TMP/providers"
+    export SOA_EXTRA_LIB="$TESTS_DIR/fixtures/lanes.sh"
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
     export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
     : >"$STUB_LOG"
@@ -26,11 +35,14 @@ t_sandbox() {
 
 t_cleanup() { [ -n "${T_TMP:-}" ] && rm -rf "$T_TMP"; }
 
-# Remove a stub from PATH by shadowing it with nothing: copy the stubs we keep.
+# Keep only the named stub AIs on PATH (jq stays unless "nojq" is given).
 t_only_stubs() {
     local keep
     export PATH="$T_TMP/bin:/usr/local/bin:/usr/bin:/bin"
-    for keep in "$@"; do ln -sf "$TESTS_DIR/stubs/$keep" "$T_TMP/bin/$keep"; done
+    rm -f "$T_TMP/bin/claude" "$T_TMP/bin/codex"
+    for keep in "$@"; do
+        if [ "$keep" = nojq ]; then rm -f "$T_TMP/bin/jq"; else ln -sf "$TESTS_DIR/stubs/$keep" "$T_TMP/bin/$keep"; fi
+    done
 }
 
 t_case() { T_NAME="$1"; }

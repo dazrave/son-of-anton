@@ -109,10 +109,11 @@ assert_contains "$(t_stub_log)" $'ARG=resume\nARG=--last'
 t_case 'older chats lists and resumes the picked chat'
 cdir="$HOME/.claude/projects/${brain//[^A-Za-z0-9]/-}"
 mkdir -p "$cdir"
-printf '{"type":"user","message":{"role":"user","content":"Old idea"}}\n' >"$cdir/old-1.jsonl"
+OLD=12345678-1234-4234-8234-123456789abc
+printf '{"type":"user","message":{"role":"user","content":"Old idea"}}\n' >"$cdir/$OLD.jsonl"
 : >"$STUB_LOG"
 t_run_keys '311x0'
-assert_eq "$(arg_after --resume)" 'old-1'
+assert_eq "$(arg_after --resume)" "$OLD"
 
 t_case 'older chats shows the chat title'
 assert_contains "$T_OUT" 'Old idea'
@@ -131,11 +132,11 @@ sed -i '/^CAREFUL=/d' "$cfg"
 # ---- 4, 5 and Settings
 t_case 'work on a project reaches its screen'
 t_run_keys '4x0'
-assert_contains "$T_OUT" 'coming soon'
+assert_contains "$T_OUT" 'FIXTURE projects'
 
 t_case 'pair up reaches its screen'
 t_run_keys '5x0'
-assert_contains "$T_OUT" 'coming soon'
+assert_contains "$T_OUT" 'FIXTURE pair'
 
 t_case 'settings opens and goes back'
 t_run_keys 's00'

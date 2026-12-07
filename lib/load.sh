@@ -6,7 +6,7 @@
 
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
-SOA_CORE_LIBS=(config state ui ui-input ui-intro providers sessions chats remote self-update setup menu)
+SOA_CORE_LIBS=(config state ui ui-input ui-intro providers sessions builder chats remote self-update setup menu)
 SOA_LANE_LIBS=(setup-ai setup-github brain projects pair setup-shortcut)
 
 soa_load_libs() {
@@ -23,5 +23,10 @@ soa_load_libs() {
             source "$SOA_ROOT/lib/$name.sh" || return 1
         fi
     done
+    # For tests only: a file of stand-in lane functions, loaded last.
+    if [ -n "${SOA_EXTRA_LIB:-}" ] && [ -f "$SOA_EXTRA_LIB" ]; then
+        # shellcheck source=/dev/null
+        source "$SOA_EXTRA_LIB" || return 1
+    fi
     providers_load
 }
