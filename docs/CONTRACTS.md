@@ -108,6 +108,14 @@ Checked against `claude --help` 2.1.339, `codex --help`, `codex resume
 docs (code.claude.com setup / permission-modes / model-config pages; the
 openai/codex README).
 
+Parser checks without starting a chat: every Codex argument set above was
+run through the real parser with `-V` appended (clap rejects unknown or
+invalid arguments first; `codex exec` rejects `--ask-for-approval`, which is
+why it is absent there). For Claude, `--permission-mode default|manual|
+acceptEdits` were run with `--version` (an invalid mode is rejected); Claude
+does not reject unknown flags that way, so its other flags rest on
+`claude --help` and the docs.
+
 Careful mode (`careful_args MODE USE`):
 
 | AI | `ask` + `new`/`resume`/`carry_on` | `ask` + `one_shot` | `go` (any use) |
