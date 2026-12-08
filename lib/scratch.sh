@@ -153,18 +153,27 @@ _scratch_lock_drop() {
     SCRATCH_LOCK_FD=''
 }
 
-# _scratch_cwd_scan: SCRATCH_CWD_LIST = the current folder of every process
-# we can see. Time-limited. Status 1 on a timeout, an error or an empty scan.
+# _scratch_cwd_scan: SCRATCH_CWD_LIST = the current folder of every one of this
+# user's processes, one per line. Time-limited. The scan may exit 0 or 1 (a
+# process can vanish mid-scan, or one of ours may have an unreadable link);
+# any other status, a timeout, an empty result, or a result that lacks a line
+# for the process doing the checking (which is certainly alive and readable)
+# means the scan cannot be trusted: status 1.
 _scratch_cwd_scan() {
-    local out rc
+    local out rc uid self="$BASHPID" path target seen=0
     SCRATCH_CWD_LIST=''
     [ -d /proc/self ] || return 1
-    out="$(timeout "${SCRATCH_SCAN_WAIT:-5}" find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -printf "%l\n" 2>/dev/null)"
+    uid="$(id -u)"
+    [[ "$uid" =~ ^[0-9]+$ ]] || return 1
+    out="$(timeout "${SCRATCH_SCAN_WAIT:-5}" find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -user "$uid" -printf '%p\t%l\n' 2>/dev/null)"
     rc=$?
-    [ "$rc" -lt 124 ] || return 1
-    # This very process always has a current folder; none means a failed scan.
+    [ "$rc" -le 1 ] || return 1
     [ -n "$out" ] || return 1
-    SCRATCH_CWD_LIST="$out"
+    while IFS=$'\t' read -r path target; do
+        [ "$path" = "/proc/$self/cwd" ] && seen=1
+        SCRATCH_CWD_LIST+="$target"$'\n'
+    done <<<"$out"
+    [ "$seen" = 1 ]
 }
 
 # scratch_scan_begin / scratch_scan_end: a planning pass scans once and every

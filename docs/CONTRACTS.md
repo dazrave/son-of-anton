@@ -814,12 +814,16 @@ written. The chat's lock lives outside the folder in `scratch/.locks/<name>.lock
 of the root; root is not a link; child is a real folder (not a link) whose
 resolved parent equals the resolved root and whose name matches
 `^[0-9]{8}-[0-9]{6}-[0-9]+$`; it holds `.soa-scratch` as a regular file owned
-by this user; no chat holds the folder (each chat and each second opinion sharing it keeps a shared lock, tidy needs the exclusive lock without waiting); the scan of running programs is time-limited and a failure counts as in use; no process of this
+by this user; no chat holds the folder (each chat and each second opinion sharing it keeps a shared lock, tidy needs the exclusive lock without waiting); the scan of running programs is time-limited, may exit 0 or 1, must list the checking process itself, and anything else counts as in use; no process of this
 user has its current folder inside; no mount point lies inside; removal runs
 under the `tidy` lock, stepping into the checked root and removing `./NAME` so the path is never looked up twice; nothing outside
 the root (a project, the brain, `/tmp`, a worktree) is ever deleted. The
 checks need `flock` and `/proc`; without them no folder is made and none is
 cleared.
+
+**What the scan can miss.** The per-folder lock is the main protection and the
+scan of running programs is the second. A process of the same person whose
+current-folder link cannot be read is ignored by the scan; this is accepted.
 
 **Config keys** (parsed, never sourced): `TIDY` = `ask` (default), `auto` or
 `off`; anything else counts as `ask`. `SCRATCH_CAP_GB`, a whole number above

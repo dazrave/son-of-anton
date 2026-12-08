@@ -442,6 +442,53 @@ stamp_case linkfile
 t_case 'item 1: a folder at the stamp name is not written into, and the folder is not cleared'
 stamp_case dir
 
+# The scan of running programs: lines are "path<TAB>target", it may exit 0 or 1,
+# and the checking process itself must appear in it.
+fake_scan() {
+    printf '%s\n' "$2" >"$T_TMP/scan.out"
+    printf '#!/usr/bin/env bash\ncat "%s/scan.out"\nexit %s\n' "$T_TMP" "$1" >"$T_TMP/bin/find"
+    chmod +x "$T_TMP/bin/find"
+    hash -r
+}
+unfake_scan() { rm -f "$T_TMP/bin/find" "$T_TMP/scan.out"; hash -r; }
+self_line="/proc/$$/cwd"$'\t'"$HOME"
+other_line="/proc/999999/cwd"$'\t'"/somewhere/else"
+inside_line="/proc/999998/cwd"$'\t'"$root/$N1/sub"
+
+t_case 'scan: output with our own line that exits 1 is trusted, and nothing inside means not in use'
+mkws "$N1"
+fake_scan 1 "$self_line"$'\n'"$other_line"
+scratch_check "$root/$N1"; rc=$?
+unfake_scan
+assert_rc "$rc" 0
+t_case 'scan: a trusted scan that exits 1 still finds a process inside the folder'
+fake_scan 1 "$self_line"$'\n'"$inside_line"
+scratch_check "$root/$N1"; rc=$?; why="$SCRATCH_WHY"
+unfake_scan
+if [ "$rc" -ne 0 ] && [ "$why" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$why"; fi
+t_case 'scan: output without our own line is not trusted, so the folder is in use'
+fake_scan 1 "$other_line"
+scratch_check "$root/$N1"; rc=$?; why="$SCRATCH_WHY"
+unfake_scan
+if [ "$rc" -ne 0 ] && [ "$why" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$why"; fi
+t_case 'scan: an exit status of 2 with full output means in use'
+fake_scan 2 "$self_line"$'\n'"$other_line"
+scratch_check "$root/$N1"; rc=$?; why="$SCRATCH_WHY"
+unfake_scan
+if [ "$rc" -ne 0 ] && [ "$why" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$why"; fi
+t_case 'scan: the real scan sees a program sitting inside a folder and lists our own process'
+mkdir -p "$root/$N1/sub"
+( cd "$root/$N1/sub" && exec sleep 60 ) &
+T_HOLDERS+=("$!")
+sleeper=$!
+cwd_is_set() { [ "$(readlink "/proc/$sleeper/cwd")" = "$root/$N1/sub" ]; }
+t_wait_for cwd_is_set
+_scratch_cwd_scan; rc=$?
+case "$SCRATCH_CWD_LIST" in *"$root/$N1/sub"*) seen=yes ;; *) seen=no ;; esac
+release_holders
+if [ "$rc" -eq 0 ] && [ "$seen" = yes ]; then t_ok; else t_bad "rc=$rc seen=$seen"; fi
+clear_ws
+
 t_case 'item 6: a stalled scan of running programs counts as in use and returns promptly'
 mkws "$N1"
 printf '#!/usr/bin/env bash\nexec sleep 30\n' >"$T_TMP/bin/find"
