@@ -403,7 +403,7 @@ project_brief() {
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/project.md" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
-        "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
+        "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part"
 }
 

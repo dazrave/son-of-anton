@@ -56,7 +56,7 @@ _solo_brief() {
     local TALK_BLOCK='' NAME_BLOCK=''
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
-    brief_render "$SOA_ROOT/briefs/solo.md" "BRAIN_NAME=$(config_get BRAIN_NAME)" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
+    brief_render "$SOA_ROOT/briefs/solo.md" "BRAIN_NAME=$(brain_name)" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
         "BRAIN_DIR=$(brain_dir)" "AI_NAME=$(provider_call "$1" label)" "TODAY=$(date +%Y-%m-%d)"
 }
 

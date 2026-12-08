@@ -196,12 +196,14 @@ tidy_menu() {
 
 # ---- what else is using space (report only) --------------------------------
 
-# Extra git worktrees of the listed projects, with sizes.
-_tidy_worktrees() {
-    local slug dir line path first n=0 kb
-    [ -f "$(projects_tsv)" ] || return 0
+# Extra git worktrees of the projects in one list file (TIDY_SEEN stops a
+# project listed in two brains being counted twice; TIDY_WT_N counts lines).
+_tidy_worktrees_in() {
+    local slug dir line path first kb
     while IFS=$'\t' read -r slug dir || [ -n "$slug" ]; do
         [ -d "$dir" ] || continue
+        [ -z "${TIDY_SEEN[$dir]:-}" ] || continue
+        TIDY_SEEN[$dir]=1
         first=1
         while IFS= read -r line; do
             case "$line" in worktree\ *) ;; *) continue ;; esac
@@ -209,10 +211,21 @@ _tidy_worktrees() {
             if [ "$first" = 1 ]; then first=0; continue; fi
             kb="$(timeout "$TIDY_PROBE_WAIT" du -sk --one-file-system -- "$path" 2>/dev/null | cut -f1)"
             ui_note "  $slug: $path ($(size_human "$kb"))"
-            n=$((n + 1))
+            TIDY_WT_N=$((TIDY_WT_N + 1))
         done < <(timeout "$TIDY_PROBE_WAIT" git -C "$dir" worktree list --porcelain 2>/dev/null)
-    done <"$(projects_tsv)"
-    [ "$n" -gt 0 ] || ui_note '  None found.'
+    done <"$1"
+}
+
+# Extra git worktrees of the listed projects (of every brain), with sizes.
+_tidy_worktrees() {
+    local file
+    local -a files=()
+    declare -gA TIDY_SEEN=()
+    TIDY_WT_N=0
+    mapfile -t files < <(brains_project_files)
+    [ "${#files[@]}" -gt 0 ] || return 0
+    for file in "${files[@]}"; do _tidy_worktrees_in "$file"; done
+    [ "$TIDY_WT_N" -gt 0 ] || ui_note '  None found.'
 }
 
 # Your own items in /tmp that are over 7 days old.

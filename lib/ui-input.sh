@@ -28,6 +28,8 @@ _ui_prompt_line() { printf '\n  %s>%s ' "$UI_LIT" "$UI_RESET"; }
 # ui_menu TITLE ITEM...  where ITEM is "key|Label|note", "-|Heading|" or "".
 # Sets UI_CHOICE to the key (upper case for letters). UI_MENU_DEFAULT is
 # the Enter key (first item when unset); UI_MENU_BACK the Esc key (0).
+# UI_MENU_TAB=1 makes the Tab key answer "TAB" (the main menu uses it to go to
+# the next brain); UI_MENU_HINT is one plain line shown under the box.
 ui_menu() {
     local title="$1" item key label note first='' keys=' '
     shift
@@ -45,6 +47,7 @@ ui_menu() {
         fi
     done
     ui_box_bottom
+    [ -z "${UI_MENU_HINT:-}" ] || ui_note "$UI_MENU_HINT"
     _ui_menu_read "$keys" "${UI_MENU_DEFAULT:-$first}" "${UI_MENU_BACK:-0}"
 }
 
@@ -57,6 +60,7 @@ _ui_menu_read() {
             ENTER) UI_CHOICE="$def" ;;
             ESC) UI_CHOICE="$back" ;;
             SEQ) continue ;;
+            $'\t') [ "${UI_MENU_TAB:-0}" = 1 ] || continue; UI_CHOICE=TAB; break ;;
             *) UI_CHOICE="${UI_KEY^^}" ;;
         esac
         [[ "$keys" == *" $UI_CHOICE "* ]] && break
