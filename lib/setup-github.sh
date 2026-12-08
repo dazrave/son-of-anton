@@ -422,14 +422,14 @@ _brain_offer_github() {
 
 # A GitHub address is already set up: say whether the notes are really there.
 _brain_copy_status() {
-    local dir="$1" sha
+    local dir="$1" trusted="${2:-}" sha
     sha="$(git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'A GitHub address is set up, but nothing is saved in your brain yet.'; return 1; }
     if ! _brain_dest_resolve "$dir"; then _brain_explain_no_dest; return 1; fi
     _brain_dest_state "$dir" "$sha"
     if [ "$BRAIN_DEST_STATE" = same ]; then ui_tick "Everything is already at $BRAIN_DEST_URL"; return 0; fi
     ui_warn "Set to send to: $BRAIN_DEST_URL, but your notes are not all there yet."
     ui_confirm 'Review and send them now?' y || return 1
-    _brain_offer_send "$dir" ''
+    _brain_offer_send "$dir" '' "$trusted"
     [ "$BRAIN_SENT" -eq 1 ]
 }
 
@@ -452,11 +452,30 @@ brain_make_online_copy() {
     _brain_create_online "$dir" "$name"
 }
 
+# A folder name that is already a brain on the list is never a dead end: offer
+# to use that brain. 0 = it was used (this window and the usual brain moved to it).
+_brain_use_listed() {
+    local dest i
+    [ -n "$1" ] || return 1
+    dest="$(config_get PROJECTS_HOME)/$1"
+    [ -d "$dest" ] || return 1
+    brains_read
+    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
+        _brains_same_dir "${BRAINS_DIR[i]}" "$dest" || continue
+        ui_say "That is a brain you already have: ${BRAINS_NAME[i]}"
+        ui_confirm 'Use it?' y || return 1
+        brains_switch "${BRAINS_ID[i]}" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
+        return 0
+    done
+    return 1
+}
+
 _brain_make_new() {
     local name
     while :; do
         ui_ask 'What should the brain folder be called?' "${BRAINS_SUGGEST:-my-brain}" || return 1
         name="$(_brain_clean_name "$UI_ANSWER")"
+        _brain_use_listed "$name" && return 0
         _brain_new_dest "$name" && break
     done
     _brain_make_in "$BRAIN_DEST" "$name" || return 1

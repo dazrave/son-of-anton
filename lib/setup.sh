@@ -8,7 +8,7 @@ SOA_BACK=10
 SOA_WIZARD_STEPS=(
     'setup_git_name_step|Your name'
     'setup_github_step|GitHub'
-    'brain_link_step|Your brain'
+    'brain_setup_step|Your brain'
     'name_setup_step|What to call it'
     'talk_setup_step|How your AI talks'
     'setup_wizard_ai_step|Your first AI'

@@ -76,6 +76,55 @@ _brains_switch_and_say() {
     return 0
 }
 
+# ---- setup: resume, never start the brain step over ------------------------------
+
+# Send the saves that are left, or offer the online copy when there is none yet.
+_brains_finish_online() {
+    local dir="$1" name="$2" trusted=''
+    # The one first version this launcher made from its own starter files needs
+    # no extra warning (the private scan still runs), as when it was just made.
+    if [ "$(git -C "$dir" rev-list --count HEAD 2>/dev/null)" = 1 ] &&
+        [ "$(git -C "$dir" log -1 --format=%s 2>/dev/null)" = 'Start my brain' ]; then
+        trusted="$(git -C "$dir" rev-parse --verify -q HEAD)"
+    fi
+    if [ -n "$(git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir" "$trusted"; return 0; fi
+    if ! _gh_signed_in; then
+        ui_note 'To keep a copy on GitHub later: Settings, Brain, Make a private copy on GitHub.'
+        return 0
+    fi
+    ui_confirm 'Keep a private copy of this brain on GitHub?' y || return 0
+    _brain_create_online "$dir" "$(_brain_clean_name "${dir##*/}")" "$trusted"
+    return 0
+}
+
+# The setup step for the brain. When the usual brain is already a real brain
+# (this launcher's own marks and its own git folder) it is never started over:
+# keep it and carry on with what had not finished, or add a different one
+# (all or nothing; this one stays on the list).
+brain_setup_step() {
+    local dir name
+    dir="$(brain_root)" || { brain_link_step; return $?; }
+    name="$(brain_name)" || { brain_link_step; return $?; }
+    if [ ! -d "$dir" ]; then
+        [ "$dir" = "$(config_get PROJECTS_HOME)/brain" ] || ui_warn "I cannot find your brain folder: $dir"
+        brain_link_step; return $?
+    fi
+    _brains_looks_like_brain "$dir" || { brain_link_step; return $?; }
+    ui_say "Your brain is already set up: $name, in $dir."
+    while :; do
+        printf '\n'
+        UI_MENU_DEFAULT=1 ui_menu 'Your brain' \
+            '1|Keep it and carry on|' \
+            '2|Choose a different one|this one stays on your list' \
+            '' '0|Back|' || return "$SOA_BACK"
+        case "$UI_CHOICE" in
+            1) _brains_finish_online "$dir" "$name"; return 0 ;;
+            2) brains_add && return 0 ;;
+            0) return "$SOA_BACK" ;;
+        esac
+    done
+}
+
 # ---- Settings, Brain ----------------------------------------------------------
 
 brain_settings() {

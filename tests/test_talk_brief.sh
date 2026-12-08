@@ -339,7 +339,7 @@ assert_eq "$rc-$(printf '%s' "$out" | grep -c 'Your brain is not set up yet')" '
 
 # The wizard runs it straight after the brain step, and the real step is the one in the list.
 t_case 'wizard: the step sits right after the name step, which follows the brain step'
-assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | sed -n 3,5p | cut -d'|' -f1 | tr '\n' ' ')" 'brain_link_step name_setup_step talk_setup_step '
+assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | sed -n 3,5p | cut -d'|' -f1 | tr '\n' ' ')" 'brain_setup_step name_setup_step talk_setup_step '
 
 # Input that ends while the step is showing must not trap the wizard in a loop.
 t_stub_wizard_steps name_setup_step talk_setup_step
