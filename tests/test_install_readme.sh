@@ -159,4 +159,18 @@ assert_contains "$text" 'paid Google key, or a business licence'
 t_case 'Antigravity is for free and personal accounts'
 assert_contains "$text" "Google's tool for free and personal Google accounts"
 
+t_case 'the helper section keeps the installer file when it fails'
+assert_contains "$text" '--yes --no-start && rm -f "$SOA_INSTALLER"'
+t_case 'it tells the helper to repeat the download after a restart'
+assert_contains "$text" 'repeat the download step'
+t_case 'Arch is described as community-maintained, not GitHub-owned'
+assert_contains "$text" "Arch's community-maintained package"
+t_case 'the Windows shortcut is described as made after first-time setup'
+assert_contains "$text" 'after this first-time setup finishes'
+t_case 'the old wrong claim is gone'
+assert_not_contains "$text" 'On Windows the setup made it already'
+t_case 'the health check command is documented and real'
+assert_contains "$text" 'install.sh --check'
+grep -q -- '--check' "$SOA_ROOT/install.sh" && t_ok || t_bad 'install.sh has no --check'
+
 t_finish

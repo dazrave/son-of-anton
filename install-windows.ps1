@@ -82,6 +82,27 @@ function Get-Saved {
     return $saved
 }
 
+# Only one setup at a time: hold setup.lock open with no sharing.
+$script:LockStream = $null
+function Enter-SetupLock {
+    New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
+    try {
+        $script:LockStream = [IO.File]::Open((Join-Path $StateDir 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch {
+        Stop-Setup 'Another Son of Anton setup window is already running. Finish or close it, then run this again.'
+    }
+}
+
+function Exit-SetupLock { if ($script:LockStream) { $script:LockStream.Dispose(); $script:LockStream = $null } }
+
+# Put TEMP in place of TARGET in one step. An existing file is swapped with
+# File.Replace (the old one is never deleted first); Move is used only when
+# there is nothing there yet.
+function Move-IntoPlace([string]$Temp, [string]$Target) {
+    if (Test-Path -LiteralPath $Target) { [IO.File]::Replace($Temp, $Target, [NullString]::Value) }
+    else { [IO.File]::Move($Temp, $Target) }
+}
+
 function Save-Value([string]$Key, [string]$Value) {
     if ($DryRun) { Dry "remember $Key=$Value in $StateFile"; return }
     New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
@@ -89,10 +110,14 @@ function Save-Value([string]$Key, [string]$Value) {
     if (Test-Path -LiteralPath $StateFile) {
         $kept = @(Get-Content -LiteralPath $StateFile | Where-Object { $_ -notmatch "^$Key=" })
     }
-    # Write a new file, then move it over the old one (never a half-written state file).
-    $temp = "$StateFile.tmp"
-    Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
-    Move-Item -LiteralPath $temp -Destination $StateFile -Force -ErrorAction Stop
+    $temp = "$StateFile.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
+        Move-IntoPlace $temp $StateFile
+    } catch {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
 
 function Test-Done([hashtable]$Saved, [string]$Stage) { return ($Saved['done'] -split ',') -contains $Stage }
@@ -105,6 +130,15 @@ function Save-Done([string]$Stage) {
 }
 
 # ---- looking at WSL ----------------------------------------------------------
+
+# Run a program attached to this window (so questions and passwords work) and
+# return ONLY its exit code, as one number. Output goes to the screen, never
+# into what this function returns.
+function Invoke-Native([string]$Program, [string[]]$ProgramArgs) {
+    $quoted = ($ProgramArgs | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' '
+    $p = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -Wait -PassThru -ErrorAction Stop
+    return [int]$p.ExitCode
+}
 
 # Run wsl.exe and capture what it says (it prints UTF-16, so drop the NULs).
 function Invoke-WslCapture([string[]]$WslArgs) {
@@ -159,8 +193,10 @@ function Invoke-Checks {
 
 # ---- stage 2: the WSL feature (the only one that elevates) -----------------------
 
-# 0 = fine, 3010 = fine but Windows must restart, anything else = failed.
-function Resolve-FeatureExit([int]$Code) {
+# 0 = fine, 3010 = fine but Windows must restart, anything else (including
+# nothing at all, which is what a cancelled prompt leaves) = failed.
+function Resolve-FeatureExit($Code) {
+    if ($null -eq $Code -or $Code -isnot [int]) { return 'fail' }
     if ($Code -eq 0) { return 'ok' }
     if ($Code -eq 3010 -or $Code -eq -2147023278) { return 'restart' }
     return 'fail'
@@ -170,27 +206,46 @@ function Get-BootStamp {
     try { return (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') } catch { return 'unknown' }
 }
 
+# Has a restart been asked for and not happened yet? Checked on every run,
+# before any stage is skipped.
+function Assert-NoPendingRestart {
+    $saved = Get-Saved
+    if (-not $saved['restart-after']) { return }
+    if ((Get-BootStamp) -eq $saved['restart-after']) {
+        Stop-Setup 'Windows still needs a restart to finish switching on WSL. Please restart, then run this again.'
+    }
+    Save-Value 'restart-after' ''
+}
+
 function Stop-ForRestart {
     Save-Value 'restart-after' (Get-BootStamp)
     Say ''
     Warn 'WSL is switched on, but Windows needs to restart first.'
     Say 'Please restart your PC, then run this setup again. It carries on where it stopped.'
+    Exit-SetupLock
     exit 0
 }
 
-function Invoke-WslFeature {
-    $saved = Get-Saved
-    if ($saved['restart-after'] -and (Get-BootStamp) -eq $saved['restart-after']) {
-        Stop-Setup 'Windows still needs a restart to finish switching on WSL. Please restart, then run this again.'
+# The one elevated step. Returns the exit code, or stops with "cancelled".
+function Start-ElevatedWsl {
+    try {
+        $p = Start-Process -FilePath 'wsl.exe' -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    } catch {
+        Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on. Run this again and choose Yes when Windows asks.'
     }
+    if ($null -eq $p) { Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on.' }
+    return $p.ExitCode
+}
+
+function Invoke-WslFeature {
     if (Test-WslReady) { Ok 'WSL is already switched on.'; return }
     Say 'WSL (Windows Subsystem for Linux) lets Windows run Linux programs. It is not on yet.'
     Say 'Windows will ask for your permission once, to switch it on.'
     if (-not (Confirm-Step 'Switch on WSL now?' $true)) { Stop-Setup 'OK. Run this again whenever you want to continue.' }
     if ($DryRun) { Dry 'run as administrator (the only elevated step): wsl.exe --install --no-distribution'; return }
-    $p = Start-Process -FilePath 'wsl.exe' -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru
-    $result = Resolve-FeatureExit $p.ExitCode
-    if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $($p.ExitCode)). Try the steps at https://aka.ms/wsl, then run this again." }
+    $code = Start-ElevatedWsl
+    $result = Resolve-FeatureExit $code
+    if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $code). Try the steps at https://aka.ms/wsl, then run this again." }
     if ($result -eq 'restart' -or -not (Test-WslReady)) { Stop-ForRestart }
     Ok 'WSL is switched on.'
 }
@@ -201,10 +256,10 @@ function Invoke-UbuntuInstall {
     if (Test-DistroInstalled) { Ok "$Distro is already installed."; return }
     Say "Installing $Distro (a free Linux, about 1 GB). This can take a few minutes."
     if ($DryRun) { Dry "wsl.exe --install -d $Distro --no-launch"; Dry "wsl.exe -d $Distro --exec true   (first start, as you)"; return }
-    & wsl.exe --install -d $Distro --no-launch
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Installing $Distro did not work (code $LASTEXITCODE). Run this again, or see https://aka.ms/wsl." }
+    $code = Invoke-Native 'wsl.exe' @('--install', '-d', $Distro, '--no-launch')
+    if ($code -ne 0) { Stop-Setup "Installing $Distro did not work (code $code). Run this again, or see https://aka.ms/wsl." }
     Say "Starting $Distro for the first time. If it asks for a user name and password, pick ones you will remember."
-    & wsl.exe -d $Distro --exec true
+    [void](Invoke-Native 'wsl.exe' @('-d', $Distro, '--exec', 'true'))
     if (-not (Test-DistroInstalled)) { Stop-Setup "$Distro did not start. Please run this again." }
     Ok "$Distro is installed."
 }
@@ -258,10 +313,12 @@ function Set-WslConfDefaultUser([string]$Text, [string]$User) {
     return (($out -join "`n") + "`n")
 }
 
-# Run a command as root inside Ubuntu; true when it succeeded.
+# Run a command as root inside Ubuntu. Returns exactly one Boolean, whatever
+# the command prints (that goes to the screen).
 function Invoke-AsRoot([string[]]$CommandArgs) {
-    & wsl.exe -d $Distro -u root --exec @CommandArgs
-    return ($LASTEXITCODE -eq 0)
+    $result = @(Invoke-Native 'wsl.exe' (@('-d', $Distro, '-u', 'root', '--exec') + $CommandArgs))
+    $code = $result[$result.Count - 1]
+    return [bool]($code -is [int] -and $code -eq 0)
 }
 
 function Test-LinuxAccount([string]$Name) {
@@ -275,13 +332,45 @@ function Test-LinuxPassword([string]$Name) {
     return ($r.Code -eq 0 -and $r.Text -match "^$([regex]::Escape($Name))\s+P\b")
 }
 
+function Test-LinuxSudo([string]$Name) {
+    $r = Invoke-WslCapture (@('-d', $Distro, '-u', 'root', '--exec', 'id', '-nG', $Name))
+    return ($r.Code -eq 0 -and (($r.Text -split '\s+') -contains 'sudo'))
+}
+
+# /etc/wsl.conf as text. '' when there is no such file; STOPS when it exists
+# but cannot be read (a read failure is never treated as "no file"). It is
+# read as base64 so every character comes through unharmed.
+function Read-WslConf {
+    $exists = Invoke-WslCapture @('-d', $Distro, '-u', 'root', '--exec', 'test', '-e', '/etc/wsl.conf')
+    if ($exists.Code -eq 1) { return '' }
+    if ($exists.Code -ne 0) { Stop-Setup "Could not look at /etc/wsl.conf inside $Distro (code $($exists.Code)). Nothing was changed." }
+    $r = Invoke-WslCapture @('-d', $Distro, '-u', 'root', '--exec', 'base64', '-w0', '/etc/wsl.conf')
+    if ($r.Code -ne 0) { Stop-Setup 'Could not read /etc/wsl.conf. Nothing was changed.' }
+    return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.Text))
+}
+
+# The shell commands that replace the file safely: write a sibling file,
+# check it, keep a backup of the old one, then move it into place in one step.
+# (The user name was checked earlier: lowercase letters, digits, - and _.)
+function Get-WslConfWriteScript([string]$Text, [string]$User, [string]$Dir = '/etc') {
+    $b64 = [Convert]::ToBase64String((New-Object Text.UTF8Encoding($false)).GetBytes($Text))
+    return ('set -e; cd ' + $Dir + '; echo ' + $b64 + ' | base64 -d > wsl.conf.soa-new; ' +
+        'grep -qxF default=' + $User + ' wsl.conf.soa-new; ' +
+        'if [ -f wsl.conf ]; then cp -p wsl.conf wsl.conf.soa-backup-$(date +%s); fi; ' +
+        'mv wsl.conf.soa-new wsl.conf')
+}
+
 function Write-WslConf([string]$User) {
-    $current = Invoke-WslCapture @('-d', $Distro, '-u', 'root', '--exec', 'cat', '/etc/wsl.conf')
-    $existing = ''
-    if ($current.Code -eq 0) { $existing = $current.Text }
-    $new = Set-WslConfDefaultUser $existing $User
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($new))
-    return (Invoke-AsRoot @('sh', '-c', "echo $b64 | base64 -d > /etc/wsl.conf"))
+    $new = Set-WslConfDefaultUser (Read-WslConf) $User
+    return (Invoke-AsRoot @('sh', '-c', (Get-WslConfWriteScript $new $User)))
+}
+
+# Account, password, sudo and a non-root default: all four, or it is not accepted.
+function Confirm-LinuxUserReady([string]$Name) {
+    if (-not (Test-LinuxAccount $Name)) { return $false }
+    if (-not (Test-LinuxPassword $Name)) { return $false }
+    if (-not (Test-LinuxSudo $Name)) { return $false }
+    return ((Get-LinuxUser) -eq $Name -and (Get-LinuxUserId) -gt 0)
 }
 
 # Make (or finish making) a normal user, so a closed window half way is fine.
@@ -295,8 +384,9 @@ function New-LinuxUser {
         if (-not (Invoke-AsRoot @('passwd', $name))) { Stop-Setup 'The password was not set. Run this again to retry.' }
     }
     if (-not (Invoke-AsRoot @('usermod', '-aG', 'sudo', $name))) { Stop-Setup 'Could not give the user administrator rights inside Ubuntu.' }
-    if (-not (Write-WslConf $name)) { Stop-Setup 'Could not save the default user in /etc/wsl.conf.' }
-    & wsl.exe --terminate $Distro
+    if (-not (Write-WslConf $name)) { Stop-Setup 'Could not save the default user in /etc/wsl.conf. Your old file was kept.' }
+    [void](Invoke-Native 'wsl.exe' @('--terminate', $Distro))
+    if (-not (Confirm-LinuxUserReady $name)) { Stop-Setup "The user '$name' is not ready (password, administrator rights or default user). Run this again." }
     return $name
 }
 
@@ -312,9 +402,8 @@ function Invoke-UserCheck {
     if ($user -eq '') { Stop-Setup "Could not talk to $Distro. Please run this again." }
     if ($user -eq 'root') {
         if ($DryRun) { Dry "$Distro starts as root: would make a normal user (adduser, password, sudo group, default user in /etc/wsl.conf) and check it after a restart"; return }
-        New-LinuxUser | Out-Null
-        $user = Get-LinuxUser
-        if ($user -eq 'root' -or $user -eq '' -or (Get-LinuxUserId) -le 0) { Stop-Setup "$Distro still starts as root. Please run this again, or see https://aka.ms/wsl." }
+        $user = New-LinuxUser
+        if ($user -isnot [string] -or (Get-LinuxUser) -ne $user) { Stop-Setup "$Distro still starts as root. Please run this again, or see https://aka.ms/wsl." }
     }
     Ok "$Distro starts as the normal user '$user'."
 }
@@ -326,7 +415,7 @@ function Get-Download([string]$Url, [string]$Target) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Target) -ErrorAction Stop | Out-Null
     $part = "$Target.part"
     try { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $part -ErrorAction Stop } catch { Stop-Setup "Could not download $Url. Check your internet and run this again." }
-    Move-Item -LiteralPath $part -Destination $Target -Force -ErrorAction Stop
+    Move-IntoPlace $part $Target
 }
 
 function Get-SupportFile([string]$Relative) {
@@ -354,24 +443,24 @@ function Get-InstallScript {
 
 # ---- stage 5: install Son of Anton inside Ubuntu --------------------------------------
 
-# The real thing: the launcher folder, the soa link pointing into it, and it answers.
+# The real thing: the Linux installer's own health check on the installed
+# copy (helpers present, launcher passes its self-check, linked, updates not
+# paused). A launcher that only answers --version is NOT enough.
 function Test-LauncherInstalled {
-    $check = 'test -x ~/.local/share/son-of-anton/bin/soa && test ~/.local/bin/soa -ef ~/.local/share/son-of-anton/bin/soa && ~/.local/bin/soa --version'
-    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', $check)
-    return ($r.Code -eq 0 -and $r.Text -match 'son of anton')
+    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', 'bash ~/.local/share/son-of-anton/install.sh --check')
+    return ($r.Code -eq 0)
 }
 
 function Invoke-InstallInside {
-    if (Test-LauncherInstalled) { Ok 'Son of Anton is already installed inside Ubuntu.'; return }
+    if (Test-LauncherInstalled) { Ok 'Son of Anton is installed inside Ubuntu and healthy.'; return }
     $script = Get-InstallScript
-    Say 'Now Son of Anton installs itself inside Ubuntu. It will explain each step and ask first.'
+    Say 'Now Son of Anton installs (or repairs itself) inside Ubuntu. It will explain each step and ask first.'
     Say 'Then it opens for its first-time setup. Follow its screens.'
     if ($DryRun) { Dry "wsl.exe -d $Distro --exec bash -l <install.sh from $script> --setup-only   (uses soa --setup-only when this version has it)"; return }
     $linuxPath = (Invoke-WslCapture @('-d', $Distro, '--exec', 'wslpath', '-u', $script)).Text
     if ($linuxPath -eq '') { Stop-Setup 'Could not hand the installer to Ubuntu. Please run this again.' }
-    & wsl.exe -d $Distro --exec bash -l $linuxPath --setup-only
-    $code = $LASTEXITCODE
-    if (-not (Test-LauncherInstalled)) { Stop-Setup 'Son of Anton did not finish installing. Run this again to retry; it carries on.' }
+    $code = Invoke-Native 'wsl.exe' @('-d', $Distro, '--exec', 'bash', '-l', $linuxPath, '--setup-only')
+    if (-not (Test-LauncherInstalled)) { Stop-Setup 'Son of Anton is not healthy yet. Run this again to retry; it carries on.' }
     if ($code -ne 0) { Warn "The first-time setup ended early (code $code). You can finish it from the shortcut." }
     Ok 'Son of Anton is installed inside Ubuntu.'
 }
@@ -393,8 +482,8 @@ function Install-TerminalIfWanted {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { Say 'It can be added later from the Microsoft Store.'; return }
     if (-not (Confirm-Step 'Install Windows Terminal now?' $true)) { return }
     if ($DryRun) { Dry 'winget install --id Microsoft.WindowsTerminal -e'; return }
-    & winget.exe install --id Microsoft.WindowsTerminal -e --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Warn 'Windows Terminal could not be installed. A plain window will be used.' }
+    $wingetCode = Invoke-Native 'winget.exe' @('install', '--id', 'Microsoft.WindowsTerminal', '-e', '--accept-source-agreements', '--accept-package-agreements')
+    if ($wingetCode -ne 0) { Warn 'Windows Terminal could not be installed. A plain window will be used.' }
 }
 
 function Write-LauncherFiles([string]$Brain) {
@@ -478,6 +567,8 @@ function Invoke-Setup {
     Write-Host '  Son of Anton: setup for Windows' -ForegroundColor Green
     if ($DryRun) { Write-Host '  DRY RUN: every action is shown, nothing is changed.' -ForegroundColor Yellow }
     if ($Reset -and -not $DryRun -and (Test-Path -LiteralPath $StateFile)) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction Stop }
+    if (-not $DryRun) { Enter-SetupLock }
+    Assert-NoPendingRestart
     $saved = Get-Saved
     for ($i = 0; $i -lt $Stages.Count; $i++) {
         $stage = $Stages[$i]
@@ -494,8 +585,10 @@ if ($NoRun) { return }
 
 try {
     Invoke-Setup
+    Exit-SetupLock
     exit 0
 } catch {
+    Exit-SetupLock
     $message = "$($_.Exception.Message)"
     if ($message.StartsWith('STOP: ')) { $message = $message.Substring(6) }
     Write-Host ''

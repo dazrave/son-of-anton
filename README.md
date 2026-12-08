@@ -101,7 +101,7 @@ The same one line as Linux works in the Terminal app. It needs [Homebrew](https:
 
 ### What the installer does
 
-It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool, which comes from GitHub's own package source. Some AIs also need Node (a program that runs them). You do not need to think about that: when you add an AI that needs it, Son of Anton offers to install Node for you and asks first. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
+It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. On Debian, Ubuntu, Fedora and openSUSE the GitHub tool comes from GitHub's own package source (the installer checks that the package really comes from it). On Arch it comes from Arch's community-maintained package, and on a Mac from Homebrew. Some AIs also need Node (a program that runs them). You do not need to think about that: when you add an AI that needs it, Son of Anton offers to install Node for you and asks first. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
 
 You can run it again at any time. If everything is already in place it says `Nothing needed changing.` If something is broken (a missing file, or an update that stopped), running it again checks the installed copy, moves a broken one aside to a folder named `son-of-anton.backup-<date>` (nothing is deleted) and fetches a fresh one.
 
@@ -119,7 +119,7 @@ Five short steps, shown as `Step 1 of 5` and so on. Each one can be skipped and 
 2. **GitHub.** A website that keeps a safe copy of your notes. A browser window opens for you to sign in. Skip it if you do not want that yet.
 3. **Your brain.** Link one you already have, or make a new one. See [Your brain](#your-brain).
 4. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
-5. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows the setup made it already.
+5. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
 
 You only do this once.
 
@@ -269,9 +269,9 @@ If curl fails: check the internet (`curl -I https://github.com`). If `curl` is m
 **3. Install for real.** The person must be at the keyboard for a password.
 
 ```bash
-bash "$SOA_INSTALLER" --yes --no-start
-rm -f "$SOA_INSTALLER"
+bash "$SOA_INSTALLER" --yes --no-start && rm -f "$SOA_INSTALLER"
 ```
+The file is deleted only if the installer succeeded. If it failed, keep the file, fix the cause, then run the same command again; if you start a new shell or restart, repeat the download step above first (the variable `$SOA_INSTALLER` is gone then).
 Expect `Son of Anton is installed.` (first run) or `Nothing needed changing.` (later runs).
 On failure the message says which helper could not be installed. Fix that (for example run the package manager's update), then run the same command again.
 If it says a different file already exists at `~/.local/bin/soa`, it did not replace it. Ask the person before replacing anything.
@@ -284,7 +284,7 @@ jq --version && git --version
 ```
 Expect a path ending `.local/bin/soa`, `son of anton <short id>`, and `Self-check passed.`
 If `soa` is not found, run `export PATH="$HOME/.local/bin:$PATH"` and try again; new terminals pick it up automatically.
-`gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
+`bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (it only looks; it changes nothing). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
 
 **5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the five steps. Afterwards check:
 
@@ -303,7 +303,7 @@ Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubuserconte
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e.Count
 powershell -NoProfile -ExecutionPolicy Bypass -File $f -DryRun
 ```
-Stop if the download errors, or if the number printed on the third line is not `0` (the file is cut off or damaged). Keep the same PowerShell window so `$f` still names the file.
+Stop if the download errors, or if the number printed on the third line is not `0` (the file is cut off or damaged). Keep the same PowerShell window so `$f` still names the file. After a restart or in a new window `$f` no longer exists: repeat this download step first.
 Expect `DRY RUN:` lines, six steps (`Step 6 of 6`), and `That was a dry run. Nothing was changed.` A dry run changes nothing and reports what it found (Windows build, whether WSL and Ubuntu are present, which Linux user Ubuntu starts as).
 
 **2. Run it for real.**
@@ -311,7 +311,7 @@ Expect `DRY RUN:` lines, six steps (`Step 6 of 6`), and `That was a dry run. Not
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File $f
 ```
-Only the WSL step asks for administrator rights (a Windows prompt the person must accept). If it says to restart, the person restarts and you run the same command again. It carries on from the saved stage.
+Only the WSL step asks for administrator rights (a Windows prompt the person must accept). If it says to restart, the person restarts and you repeat the download step (step 1) and then this command, because `$f` is gone after a restart. It carries on from the saved stage.
 
 **3. Check progress at any time.**
 

@@ -39,12 +39,12 @@ t_case 'the identity check runs on every start: the checks stage is never skippe
 assert_not_contains "$(sed -n '/^\$StageProof = @{/,/^}/p' "$PS1")" "'checks'"
 t_case 'there is no -Distro parameter that the shortcut would ignore'
 assert_not_contains "$(sed -n '/^param(/,/^)/p' "$PS1")" 'Distro'
-t_case 'native results are checked (LASTEXITCODE) after the install steps'
-[ "$(grep -c 'LASTEXITCODE' "$PS1")" -ge 4 ] && t_ok || t_bad 'few checks'
+t_case 'native programs run through Invoke-Native, which returns only an exit code'
+[ "$(grep -c 'Invoke-Native ' "$PS1")" -ge 5 ] && t_ok || t_bad 'few uses'
 t_case 'file operations that must work are terminating'
 [ "$(grep -c 'ErrorAction Stop' "$PS1")" -ge 8 ] && t_ok || t_bad 'few Stop'
-t_case 'the state file is written to a temp file and moved into place'
-assert_contains "$(cat "$PS1")" 'Move-Item -LiteralPath $temp -Destination $StateFile'
+t_case 'the state file is written to a unique temp file and swapped in with File.Replace'
+assert_contains "$(cat "$PS1")" '[IO.File]::Replace($Temp, $Target, [NullString]::Value)'
 t_case 'the soa --setup-only flag is used when this version has it (install.sh decides)'
 assert_contains "$(cat "$PS1")" '--setup-only'
 t_case 'a downloaded installer is checked for its end marker before it is used'
@@ -106,7 +106,7 @@ if [ -n "$PSX" ] && [ -d /mnt/c ]; then
         [ ! -e "$work/state" ] && [ ! -e "$work/desk" ] && t_ok || t_bad "$(ls "$work")"
         # ---- the pure functions, loaded without running anything ----
         cat >"$work/harness.ps1" <<'PSH'
-param([string]$Dir)
+param([string]$Dir, [string]$LinuxDir)
 . "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st"
 "feature0=" + (Resolve-FeatureExit 0)
 "feature3010=" + (Resolve-FeatureExit 3010)
@@ -130,8 +130,102 @@ $StageProof['ubuntu'] = { $false }
 $StageProof['ubuntu'] = { $true }
 "skip-ubuntu-true-proof=" + (Test-CanSkip @{ done = 'checks,ubuntu' } 'ubuntu')
 "skip-not-done=" + (Test-CanSkip @{ done = 'checks' } 'ubuntu')
+
+# ---- second review round: status, output pollution, write path, state ----
+$c = Invoke-Native 'powershell.exe' @('-NoProfile', '-Command', 'Write-Output hello; exit 3')
+"native-code=" + $c + " type=" + $c.GetType().Name
+function Invoke-Native { Write-Output 'noise line'; Write-Output 'more noise'; return 3 }
+$r = Invoke-AsRoot @('false')
+"asroot-fail-with-output=" + $r + " type=" + $r.GetType().Name
+function Invoke-Native { Write-Output 'noise'; return 0 }
+$r = Invoke-AsRoot @('true')
+"asroot-ok-with-output=" + $r + " type=" + $r.GetType().Name
+
+# interrupted account creation: the account exists but has no password yet
+$script:calls = @(); $script:pw = 0
+function Read-LinuxUserName { 'sam' }
+function Test-LinuxAccount([string]$Name) { $true }
+function Test-LinuxPassword([string]$Name) { $script:pw++; return ($script:pw -gt 1) }
+function Test-LinuxSudo([string]$Name) { $true }
+function Get-LinuxUser { 'sam' }
+function Get-LinuxUserId { 1000 }
+function Invoke-AsRoot([string[]]$CommandArgs) { $script:calls += ($CommandArgs -join ' '); return $true }
+function Write-WslConf([string]$User) { $script:calls += 'wslconf'; return $true }
+function Invoke-Native([string]$Program, [string[]]$ProgramArgs) { $script:calls += 'terminate'; return 0 }
+$u = New-LinuxUser
+"resume-user=" + $u
+"resume-calls=" + ($script:calls -join '|')
+function Test-LinuxSudo([string]$Name) { $false }
+try { $null = New-LinuxUser; "not-ready=accepted" } catch { "not-ready=" + $_.Exception.Message }
+
+# wsl.conf: missing is not the same as unreadable
+function Invoke-WslCapture([string[]]$WslArgs) {
+    $j = $WslArgs -join ' '
+    if ($j -match ' test ') { return [pscustomobject]@{ Code = $script:testCode; Text = '' } }
+    return [pscustomobject]@{ Code = $script:catCode; Text = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("note=caf" + [char]0xE9)) }
+}
+$script:testCode = 1; $script:catCode = 0
+"conf-read-missing=[" + (Read-WslConf) + "]"
+$script:testCode = 0; $script:catCode = 5
+try { $null = Read-WslConf; "conf-read-unreadable=accepted" } catch { "conf-read-unreadable=" + $_.Exception.Message }
+$script:testCode = 4; $script:catCode = 0
+try { $null = Read-WslConf; "conf-read-test-failed=accepted" } catch { "conf-read-test-failed=" + $_.Exception.Message }
+$script:testCode = 0; $script:catCode = 0
+$t = Read-WslConf
+"conf-read-utf8-length=" + $t.Length + " last=" + [int][char]$t[$t.Length - 1]
+$text = "[user]`nnote=caf" + [char]0xE9 + "`ndefault=sam`n"
+$enc = New-Object Text.UTF8Encoding($false)
+[IO.File]::WriteAllText("$Dir\wslconf.sh", (Get-WslConfWriteScript $text 'sam' $LinuxDir) + "`n", $enc)
+[IO.File]::WriteAllText("$Dir\wslconf-bad.sh", (Get-WslConfWriteScript $text 'zed' $LinuxDir) + "`n", $enc)
+
+# state: one setup at a time; a failed replacement keeps the old state
+Enter-SetupLock
+try { Enter-SetupLock; "lock-second=allowed" } catch { "lock-second=" + $_.Exception.Message }
+Exit-SetupLock
+Enter-SetupLock; Exit-SetupLock; "lock-again=ok"
+Save-Value 'keep' 'one'
+$before = (Get-Content -LiteralPath $StateFile) -join ','
+$held = [IO.File]::Open($StateFile, 'Open', 'Read', 'Read')
+try { Save-Value 'other' 'two'; "replace-failure=not-failed" } catch { "replace-failure=failed" }
+$held.Dispose()
+"state-after-failure-same=" + ((((Get-Content -LiteralPath $StateFile) -join ',') -eq $before))
+"temp-files-left=" + @(Get-ChildItem -LiteralPath $StateDir -Filter '*.tmp').Count
+
+# pending restart is checked before any stage is skipped; a cancelled prompt is not a restart
+function Get-BootStamp { 'B1' }
+Save-Value 'restart-after' 'B1'
+try { Assert-NoPendingRestart; "pending-same-boot=passed" } catch { "pending-same-boot=" + $_.Exception.Message }
+function Get-BootStamp { 'B2' }
+Assert-NoPendingRestart
+"pending-after-boot-marker=[" + (Get-Saved)['restart-after'] + "]"
+"resolve-null=" + (Resolve-FeatureExit $null)
+function Start-Process { throw 'user said no' }
+try { $null = Start-ElevatedWsl; "elevate-cancel=accepted" } catch { "elevate-cancel=" + $_.Exception.Message }
+function Start-Process { return $null }
+try { $null = Start-ElevatedWsl; "elevate-null=accepted" } catch { "elevate-null=" + $_.Exception.Message }
+
+# a launcher that merely answers --version, with updates paused, is repaired
+$script:checks = 0; $script:ran = @()
+function Invoke-WslCapture([string[]]$WslArgs) {
+    $j = $WslArgs -join ' '
+    if ($j -match 'install.sh --check') { $script:checks++; if ($script:checks -ge 2) { return [pscustomobject]@{ Code = 0; Text = 'healthy' } }; return [pscustomobject]@{ Code = 1; Text = 'Updates are paused.' } }
+    if ($j -match '--version') { return [pscustomobject]@{ Code = 0; Text = 'son of anton abc1234' } }
+    if ($j -match 'wslpath') { return [pscustomobject]@{ Code = 0; Text = '/mnt/c/x/install.sh' } }
+    return [pscustomobject]@{ Code = 1; Text = '' }
+}
+function Get-InstallScript { 'C:\x\install.sh' }
+function Invoke-Native([string]$Program, [string[]]$ProgramArgs) { $script:ran += ($ProgramArgs -join ' '); return 0 }
+"proof-version-only=" + (Test-LauncherInstalled)
+$script:checks = 0
+Invoke-InstallInside | Out-Null
+"orchestration-ran-installer=" + (($script:ran -join '|') -match 'install.sh --setup-only')
+$script:checks = 5; $script:ran = @()
+Invoke-InstallInside | Out-Null
+"orchestration-healthy-skips=" + ($script:ran.Count -eq 0)
 PSH
-        hout="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        ldir="$(mktemp -d)"
+        hout="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness.ps1" -Dir "$winwork" -LinuxDir "$ldir" 2>&1 | tr -d '\r')"
+        printf '%s\n' "$hout" >"${SOA_HOUT_DUMP:-/dev/null}"
         t_case 'exit 3010 is recognised as success needing a restart'
         assert_contains "$hout" 'feature3010=restart'
         t_case 'exit 0 is ok and exit 1 is a failure'
@@ -166,7 +260,75 @@ assert_contains "$hout" 'feature1=fail'
         assert_contains "$hout" 'skip-ubuntu-true-proof=True'
         t_case 'resume: a stage never saved is not skipped'
         assert_contains "$hout" 'skip-not-done=False'
-        rm -rf "$work"
+
+        t_case 'Invoke-Native returns one number (the exit code) even though the program prints'
+        assert_contains "$hout" 'native-code=3 type=Int32'
+        t_case 'a failing command that prints output counts as FAILED (one Boolean False)'
+        assert_contains "$hout" 'asroot-fail-with-output=False type=Boolean'
+        t_case 'a succeeding command that prints output counts as success (one Boolean True)'
+        assert_contains "$hout" 'asroot-ok-with-output=True type=Boolean'
+        t_case 'interrupted account creation: carries on with the existing account, no second adduser'
+        assert_contains "$hout" 'resume-calls=passwd sam|usermod -aG sudo sam|wslconf|terminate'
+        t_case 'interrupted account creation: returns the name'
+        assert_contains "$hout" 'resume-user=sam'
+        t_case 'a user that is not fully ready is not accepted'
+        assert_contains "$hout" 'not-ready=STOP: The user '"'"'sam'"'"' is not ready'
+        t_case 'wsl.conf: a missing file reads as empty'
+        assert_contains "$hout" 'conf-read-missing=[]'
+        t_case 'wsl.conf: an unreadable file stops (it is not treated as missing)'
+        assert_contains "$hout" 'conf-read-unreadable=STOP: Could not read /etc/wsl.conf'
+        t_case 'wsl.conf: a failed existence check stops too'
+        assert_contains "$hout" 'conf-read-test-failed=STOP: Could not look at /etc/wsl.conf'
+        t_case 'wsl.conf: non-ASCII text survives reading (UTF-8)'
+        assert_contains "$hout" 'conf-read-utf8-length=9 last=233'
+        # the write path itself, run by a real shell on a throwaway folder
+        wd="$ldir"; printf '[boot]\nsystemd=true\n' >"$wd/wsl.conf"
+        sh "$work/wslconf.sh" >/dev/null 2>&1; wrc=$?
+        t_case 'wsl.conf write path: the script succeeds'
+        assert_rc "$wrc" 0
+        t_case 'wsl.conf write path: the new file has the default user and keeps non-ASCII bytes'
+        assert_eq "$(od -An -c "$wd/wsl.conf" | tr -d ' \n')" "$(printf '[user]\nnote=caf\303\251\ndefault=sam\n' | od -An -c | tr -d ' \n')"
+        t_case 'wsl.conf write path: the old file is kept as a backup'
+        assert_eq "$(cat "$wd"/wsl.conf.soa-backup-* | tr '\n' '|')" '[boot]|systemd=true|'
+        t_case 'wsl.conf write path: no half-written sibling file is left'
+        [ ! -e "$wd/wsl.conf.soa-new" ] && t_ok || t_bad 'temp left'
+        printf 'precious=1\n' >"$wd/wsl.conf"; rm -f "$wd"/wsl.conf.soa-backup-*
+        sh "$work/wslconf-bad.sh" >/dev/null 2>&1; wrc=$?
+        t_case 'wsl.conf write path: a file that fails its check is never moved into place'
+        [ "$wrc" -ne 0 ] && assert_eq "$(cat "$wd/wsl.conf")" 'precious=1'
+        t_case 'state: a second setup at the same time is refused'
+        assert_contains "$hout" 'lock-second=STOP: Another Son of Anton setup window is already running'
+        t_case 'state: the lock can be taken again after release'
+        assert_contains "$hout" 'lock-again=ok'
+        t_case 'state: a failed replacement is reported'
+        assert_contains "$hout" 'replace-failure=failed'
+        t_case 'state: a failed replacement keeps the previous state'
+        assert_contains "$hout" 'state-after-failure-same=True'
+        t_case 'state: a failed replacement leaves no temp file'
+        assert_contains "$hout" 'temp-files-left=0'
+        t_case 'pending restart on the same boot stops, whatever was saved as done'
+        assert_contains "$hout" 'pending-same-boot=STOP: Windows still needs a restart'
+        t_case 'after a reboot the pending marker is cleared'
+        assert_contains "$hout" 'pending-after-boot-marker=[]'
+        t_case 'a missing exit code is a failure, not a restart'
+        assert_contains "$hout" 'resolve-null=fail'
+        t_case 'cancelling the permission prompt is reported as cancelled'
+        assert_contains "$hout" 'elevate-cancel=STOP: The permission prompt was cancelled'
+        t_case 'a null result from the elevation is also reported as cancelled'
+        assert_contains "$hout" 'elevate-null=STOP: The permission prompt was cancelled'
+        t_case 'a launcher that only answers --version is not accepted as installed'
+        assert_contains "$hout" 'proof-version-only=False'
+        t_case 'rerun with paused updates runs the Linux installer (repair)'
+        assert_contains "$hout" 'orchestration-ran-installer=True'
+        t_case 'rerun with a healthy install does not run it again'
+        assert_contains "$hout" 'orchestration-healthy-skips=True'
+        t_case 'the pending-restart check runs before any stage can be skipped'
+        body="$(sed -n '/^function Invoke-Setup/,/^}/p' "$PS1")"
+        a="${body%%Assert-NoPendingRestart*}"; b="${body%%Test-CanSkip*}"
+        [ "${#a}" -lt "${#b}" ] && t_ok || t_bad 'wrong order'
+        t_case 'the setup lock is taken for real runs'
+        assert_contains "$body" 'Enter-SetupLock'
+        rm -rf "$work" "$ldir"
     fi
 fi
 
