@@ -394,13 +394,14 @@ _proj_git_facts() {
 
 # project_brief SLUG: the opening brief for a chat about that project.
 project_brief() {
-    local slug="$1" common part
+    local slug="$1" common part TALK_BLOCK=''
     slug_ok "$slug" || return 1
     _projects_root || return 2
     _project_part "$slug" || return 1
     part="$PB_PART"
     common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
-    brief_render "$SOA_ROOT/briefs/project.md" \
+    declare -F talk_block_load >/dev/null && talk_block_load
+    brief_render "$SOA_ROOT/briefs/project.md" "TALK=$TALK_BLOCK" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part"
 }

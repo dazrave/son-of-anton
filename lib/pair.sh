@@ -14,7 +14,7 @@ _pair_second_available() {
 
 # pair_brief MAIN SECOND [SLUG]: the opening brief for the main AI.
 pair_brief() {
-    local main="$1" second="$2" slug="${3:-}" name=brain part common flag=''
+    local main="$1" second="$2" slug="${3:-}" name=brain part common flag='' TALK_BLOCK=''
     common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
     part='No project was chosen. You work in the brain only.'
     if [ -n "$slug" ]; then
@@ -23,7 +23,8 @@ pair_brief() {
         name="$slug"
         flag=" --project $slug"
     fi
-    brief_render "$SOA_ROOT/briefs/pair.md" \
+    declare -F talk_block_load >/dev/null && talk_block_load
+    brief_render "$SOA_ROOT/briefs/pair.md" "TALK=$TALK_BLOCK" \
         "AI_NAME=$(provider_call "$main" label)" "SECOND_NAME=$(provider_call "$second" label)" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part" "ASK_FILE=handoff/ASK-$name.md" \
