@@ -42,7 +42,8 @@ _selftest_config() {
     dir="$(mktemp -d)" || return 1
     (
         export SOA_CONFIG_DIR="$dir/config" SOA_STATE_DIR="$dir/state"
-        config_set BRAIN_NAME 'self check' && [ "$(config_get BRAIN_NAME)" = 'self check' ] &&
+        config_set_many BRAIN_DIR "$dir/brain" BRAIN_NAME 'self check' && [ "$(brain_name)" = 'self check' ] &&
+            brains_migrate && [ "$(brains_count)" = 1 ] && [ "$(brain_name)" = 'self check' ] &&
             history_add 1 claude '' solo '' '' >/dev/null && [ -n "$(history_last)" ] &&
             ui_menu 'check' '1|One|' </dev/null >/dev/null 2>&1
         [ "$UI_CHOICE" = 0 ]

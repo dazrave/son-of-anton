@@ -100,17 +100,30 @@ ui_item() {
         "$UI_BRIGHT$label" "$gap" '' "$UI_DIM" "$note" "$UI_RESET")"
 }
 
+# A brain name that is safe to centre in a box: printable ASCII, 0 to 40
+# characters. Anything else (terminals disagree about the width of other
+# characters) goes on a plain line of its own instead.
+_ui_name_boxable() {
+    local LC_ALL=C
+    [[ "$1" =~ ^[[:print:]]{0,40}$ ]]
+}
+
 # Brain name in a box with "son of anton" beneath.
 ui_banner() {
     local name="$1" len left right
-    len=${#name}
-    left=$(( (UI_INNER - len) / 2 ))
-    right=$(( UI_INNER - len - left ))
-    [ "$left" -lt 0 ] && left=0
-    [ "$right" -lt 0 ] && right=0
-    ui_box_top
-    printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
-    ui_box_bottom
+    if _ui_name_boxable "$name"; then
+        len=${#name}
+        left=$(( (UI_INNER - len) / 2 ))
+        right=$(( UI_INNER - len - left ))
+        [ "$left" -lt 0 ] && left=0
+        [ "$right" -lt 0 ] && right=0
+        ui_box_top
+        printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
+        ui_box_bottom
+    else
+        # Not measured, centred, padded or boxed: a plain line at a fixed indent.
+        printf '    %s%s%s\n' "$UI_HOT" "$name" "$UI_RESET"
+    fi
     if name_is_custom; then
         # The person's own name goes on a plain line of its own, started at a
         # fixed indent, nothing after it: it is never measured, centred or padded.
