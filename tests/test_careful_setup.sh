@@ -125,13 +125,7 @@ chmod u+w "$cfgdir"
 config_set CAREFUL ask
 
 # ---- the wizard as a whole ------------------------------------------------------------
-setup_git_name_step() { return 0; }
-setup_github_step() { return 0; }
-brain_link_step() { return 0; }
-name_setup_step() { return 0; }
-talk_setup_step() { return 0; }
-setup_wizard_ai_step() { return 0; }
-setup_shortcut_step() { return 0; }
+t_stub_wizard_steps careful_setup_step
 t_case 'wizard: a run to the end with Enter leaves CAREFUL=ask, and says Step 7 of 8'
 config_set CAREFUL go
 out="$(printf '\n\n\n\n\n\n\n\n' | setup_wizard 2>&1)"

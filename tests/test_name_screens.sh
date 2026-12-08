@@ -126,12 +126,7 @@ config_set BRAIN_DIR "$BR"
 
 t_case 'wizard: the name step sits right after the brain step and before how your AI talks'
 assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | cut -d'|' -f1 | tr '\n' ' ')" 'setup_git_name_step setup_github_step brain_link_step name_setup_step talk_setup_step setup_wizard_ai_step careful_setup_step setup_shortcut_step '
-setup_git_name_step() { return 0; }
-setup_github_step() { return 0; }
-brain_link_step() { return 0; }
-setup_wizard_ai_step() { return 0; }
-careful_setup_step() { return 0; }
-setup_shortcut_step() { return 0; }
+t_stub_wizard_steps name_setup_step talk_setup_step
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
 t_case 'wizard: input that ends on the name step does not loop (it finishes)'

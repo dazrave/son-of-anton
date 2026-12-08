@@ -342,12 +342,7 @@ t_case 'wizard: the step sits right after the name step, which follows the brain
 assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | sed -n 3,5p | cut -d'|' -f1 | tr '\n' ' ')" 'brain_link_step name_setup_step talk_setup_step '
 
 # Input that ends while the step is showing must not trap the wizard in a loop.
-setup_git_name_step() { return 0; }
-setup_github_step() { return 0; }
-brain_link_step() { return 0; }
-setup_wizard_ai_step() { return 0; }
-careful_setup_step() { return 0; }
-setup_shortcut_step() { return 0; }
+t_stub_wizard_steps name_setup_step talk_setup_step
 config_set BRAIN_DIR "$BR"
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
