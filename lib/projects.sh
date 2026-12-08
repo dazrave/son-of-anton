@@ -484,10 +484,11 @@ _project_chat_go() {
     started="$(date +%s)"
     chat_id="$(provider_call "$ai" new_chat_id)"
     session_build new "$ai" "$model" "$chat_id" "$brief" "${dirs[@]}" || return 1
+    _chat_update_wait "$ai" || return 0
     entry="$(history_add "$started" "$ai" "$slug" "$role" "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."
     session_run
-    [ $? -eq 75 ] && return 0
+    if [ $? -eq 75 ]; then _chat_unrecord "$entry"; return 0; fi
     session_after "$ai" "$entry" "$started" "$chat_id"
 }
 

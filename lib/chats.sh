@@ -60,15 +60,45 @@ _solo_brief() {
         "BRAIN_DIR=$(brain_dir)" "AI_NAME=$(provider_call "$1" label)" "TODAY=$(date +%Y-%m-%d)"
 }
 
+_chat_unrecord_locked() {
+    local file tmp
+    file="$(history_file)"
+    [ -f "$file" ] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    SOA_H_ENTRY="$1" awk -F '\t' '$1 != ENVIRON["SOA_H_ENTRY"]' "$file" >"$tmp" && mv -f "$tmp" "$file"
+}
+
+# _chat_unrecord ENTRY_ID: take back a history line for a chat that never
+# started (the brain was busy), so Carry on cannot offer a chat that never
+# existed. Does nothing for an empty id.
+_chat_unrecord() {
+    [ -n "$1" ] || return 0
+    soa_with_lock history 10 _chat_unrecord_locked "$1"
+}
+
+# _chat_update_wait AI: an AI's files can be replaced while the background
+# update runs, and a chat started in those seconds could fail half way. So a
+# start waits (at most SOA_UPDATE_WAIT seconds, default 30) for the update to
+# finish. Status 1, with a plain line, when it is still running after that.
+_chat_update_wait() {
+    local wait_s="${SOA_UPDATE_WAIT:-30}"
+    soa_with_lock tools 0 true && return 0
+    ui_say "Your AIs are being updated just now. I will start $(provider_call "$1" label) as soon as that is done."
+    soa_with_lock tools "$wait_s" true && return 0
+    ui_warn 'The update is taking a while. Please try again in a minute.'
+    return 1
+}
+
 # _chat_go ACTION AI MODEL CHAT_ID PROMPT: record, run, summarise.
 _chat_go() {
     local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started entry
     started="$(date +%s)"
     session_build "$action" "$ai" "$model" "$chat_id" "$prompt" || return 1
+    _chat_update_wait "$ai" || return 0
     entry="$(history_add "$started" "$ai" '' solo "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."
     session_run
-    [ $? -eq 75 ] && return 0
+    if [ $? -eq 75 ]; then _chat_unrecord "$entry"; return 0; fi
     session_after "$ai" "$entry" "$started" "$chat_id"
 }
 
