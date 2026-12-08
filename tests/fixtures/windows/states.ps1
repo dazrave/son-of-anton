@@ -40,7 +40,7 @@ function Get-UptimeMs { if ($null -ne $script:uptimeMs) { return $script:uptimeM
 function Get-CimInstance { if ($script:cimBroken) { throw 'WMI is broken' } else { CimCmdlets\Get-CimInstance @args } }
 function New-State { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; $script:elevated = 0; $script:elevCode = 3010; $script:boot = 'cim:2026-01-01T10:00:00.0000000Z' }
 $script:bootN = 1
-function Restart-Windows { $script:bootN++; $script:boot = 'cim:2026-02-{0:D2}T10:00:00.0000000Z' -f $script:bootN }
+function Restart-Windows { $script:bootN++; $script:boot = 'cim:2026-02-{0:D2}{1}10:00:00.0000000Z' -f $script:bootN, 'T' }
 # one run of the first two things setup does: the restart check, then the feature stage
 function Run-Feature {
     try { Assert-NoPendingRestart; Invoke-WslFeature | Out-Null; return 'continued' }
@@ -59,7 +59,7 @@ Set-Answers @(0, 'Default Distribution: Ubuntu', $u16) @(0, 'Ubuntu', $u16)
 "A-after-restart-ready=" + (Run-Feature) + " elevated=" + $script:elevated
 "A-marker-cleared-when-ready=[" + (Get-Saved)['feature-on'] + "]"
 
-# ---- B. U1: WSL on, no Linux yet, wsl --status keeps failing: no loop ----
+# ---- WSL on, no Linux yet, wsl --status keeps failing: no loop ----
 New-State; Set-Answers $noDistro $noDistro; $script:elevCode = 0
 "B-run1=" + (Run-Feature) + " elevated=" + $script:elevated
 Restart-Windows
@@ -73,10 +73,10 @@ Restart-Windows
 "B-marker-cleared-after-two-boots=[" + (Get-Saved)['feature-on'] + "]"
 "B-asks-again-run=" + (Run-Feature) + " elevated=" + $script:elevated
 "B-marker-is-new-stamp=" + ((Get-Saved)['feature-on'] -like 'cim:*')
-# R4: marker set, Windows not restarted since (restart check bypassed)
+# marker set, Windows not restarted since (restart check bypassed)
 New-State; Set-Answers $noDistro $noDistro
 Save-Value 'feature-on' $script:boot
-try { Invoke-WslFeature; "R4-no-restart-since=continued" } catch { "R4-no-restart-since=" + $_.Exception.Message }
+try { Invoke-WslFeature; "no-restart-since=continued" } catch { "no-restart-since=" + $_.Exception.Message }
 # R-unknown: a boot time that cannot be read never stops and never asks again
 New-State; Set-Answers $noDistro $noDistro
 Save-Value 'feature-on' 'unreadable'

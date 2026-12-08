@@ -38,7 +38,9 @@ assert_eq "$(grep -c -- '-Verb RunAs' "$PS1")" 1
 t_case 'the elevated step is the WSL feature, without installing a distro'
 ELEV_BODY="$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")"
 [ "${#ELEV_BODY}" -gt 300 ] && t_ok || t_bad "the elevated-step function was not found or is too short (${#ELEV_BODY} characters)"
-assert_contains "$ELEV_BODY" "'--install --no-distribution' 'elevated'"
+assert_contains "$ELEV_BODY" "'elevated'"
+assert_contains "$ELEV_BODY" 'Get-ElevatedSwitchOnArguments'
+assert_contains "$(sed -n "/^function Get-ElevatedSwitchOnScript/,/^'@/p" "$PS1")" '--install --no-distribution'
 assert_not_contains "$ELEV_BODY" 'Distro'
 assert_contains "$(grep -B1 -- '-Verb RunAs' "$PS1")" "'elevated'"
 t_case 'Ubuntu is installed without elevation and first run is as the person'
@@ -398,7 +400,7 @@ assert_contains "$hout" 'feature1=fail'
         [ "${#a}" -lt "${#b}" ] && t_ok || t_bad 'wrong order'
         t_case 'the setup lock is taken for real runs'
         assert_contains "$body" 'Enter-SetupLock'
-        # ---- round 3: reset order, state read failure, dry-run probe ----
+        # ---- reset order, state read failure, dry-run probe ----
         cat >"$work/harness2.ps1" <<'PSH'
 param([string]$Dir)
 # the stand-in folder is one the test made inside its own work folder (never tests/stubs)

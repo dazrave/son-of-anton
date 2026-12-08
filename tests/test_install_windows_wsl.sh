@@ -47,7 +47,7 @@ assert_contains "$(tr -d '\r' <"$SETUP")" '-File "%~dp0install-windows.ps1" -Use
 t_case "the README's one-line install does not switch local files on"
 assert_not_contains "$(cat "$SOA_ROOT/README.md")" 'UseLocalFiles'
 t_case 'a restart is judged by two sources of the boot time'
-assert_contains "$CODE" 'GetTickCount64'
+assert_contains "$CODE" '[Environment]::TickCount'
 t_case 'launch.bat never hands its own full path to cmd /c inside quotes'
 assert_not_contains "$(tr -d '\r' <"$LAUNCH")" 'cmd /c "%~f0"'
 t_case 'wsl.exe is started by one resolver, by its full path in the Windows folder'
@@ -57,7 +57,7 @@ t_case 'no program is started by the bare name wsl.exe (the current folder is se
 assert_not_contains "$CODE" "-FilePath 'wsl.exe'"
 assert_not_contains "$CODE" "Invoke-Native 'wsl.exe'"
 t_case 'the elevated step uses the same wsl.exe and refuses in test mode'
-assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" '$script:WslProgram'
+assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Get-PowerShellPath'
 assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'SOA_TEST_NO_ELEVATE'
 t_case 'launch.bat starts wsl.exe and Windows Terminal by full path, with delayed expansion off'
 LB="$(tr -d '\r' <"$LAUNCH")"
@@ -66,41 +66,68 @@ assert_contains "$LB" '"%SOA_WSL_EXE%" -d Ubuntu --exec bash -lic "exec soa"'
 assert_contains "$LB" 'set "SOA_WSL_EXE=%SystemRoot%\System32\wsl.exe"'
 assert_contains "$LB" 'set "SOA_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"'
 assert_not_contains "$LB" 'where wt.exe'
-t_case 'N3/N4: no environment variable can change which wsl.exe or wt.exe is run, in the setup script or in launch.bat'
+t_case 'no environment variable can change which wsl.exe or wt.exe is run, in the setup script or in launch.bat'
 assert_not_contains "$LB" 'if not defined SOA_WSL_EXE'; assert_not_contains "$LB" 'if not defined SOA_WT_EXE'
 assert_not_contains "$CODE" 'env:SOA_WSL_EXE'; assert_not_contains "$CODE" 'env:SOA_WT_EXE'
-t_case 'N3: the setup script has one test seam, the -TestStubDir parameter, which needs the marker file and refuses any program outside that folder'
+t_case 'the setup script has one test seam, the -TestStubDir parameter, which needs the marker file and refuses any program outside that folder'
 assert_contains "$CODE" '[string]$TestStubDir'; assert_contains "$CODE" 'soa-test-stubs.marker'
 assert_contains "$CODE" 'function Assert-ProgramAllowed'
 assert_contains "$(sed -n '/^function Invoke-Native/,/^}/p' "$PS1")" 'Start-Program'
 assert_contains "$(sed -n '/^function Invoke-WslCapture/,/^}/p' "$PS1")" 'Start-Program'
-assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+assert_contains "$(sed -n '/^function Start-Program/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
 t_case 'one function starts programs: Start-Program (guarded); nothing else in the setup script starts one'
 SP_BODY="$(sed -n '/^function Start-Program/,/^}/p' "$PS1")"
 assert_contains "$SP_BODY" 'Assert-ProgramAllowed $Program'
-OUTSIDE="$(awk '/^function Start-Program/{skip=1} !skip{print} skip&&/^}/{skip=0}' "$PS1")"
-for tok in 'Start-Process' 'Process]::Start' 'ProcessStartInfo' 'Invoke-Expression' 'Invoke-Item' 'Start-Job' 'cmd /c' 'cmd.exe' 'ShellExecute' '.Invoke(' 'iex '; do
+# outside Start-Program, and outside the fixed text the elevated PowerShell runs (a here-string, never run by this script)
+OUTSIDE="$(awk '/^function Start-Program/{skip=1} /^    return @'"'"'$/{skip2=1} !skip&&!skip2{print} skip&&/^}/{skip=0} skip2&&/^'"'"'@$/{skip2=0}' "$PS1")"
+[ "${#OUTSIDE}" -gt 20000 ] && t_ok || t_bad "the scan text looks too short (${#OUTSIDE} characters), so the scan would prove nothing"
+for tok in 'Start-Process' 'Process]::Start' 'ProcessStartInfo' 'Invoke-Expression' 'Invoke-Item' 'Start-Job' 'Start-ThreadJob' 'cmd /c' 'cmd.exe' 'ShellExecute' '.Invoke(' 'iex ' '.Run(' '.Exec(' 'Win32_Process' 'Invoke-CimMethod' 'Invoke-WmiMethod' 'schtasks' 'wscript' 'cscript' 'rundll32' '.Start(' 'Add-Type' 'mshta' 'regsvr32' 'msiexec' 'ScriptBlock]::Create' 'New-ScheduledTask'; do
     assert_not_contains "$OUTSIDE" "$tok"
 done
-assert_not_contains "$(printf '%s\n' "$OUTSIDE" | grep -E '^[[:space:]]*(\$[A-Za-z_:]+ *= *)?& ' | grep -v 'StageProof\|StageActions')" '&'
-t_case 'V2: programs in /usr/sbin are run by full path, and no bare adduser/usermod is left'
+t_case 'no call operator (&, or . followed by a variable) anywhere outside the stage tables, and no dot-sourcing of anything but the folder of a test'
+assert_eq "$(printf '%s\n' "$OUTSIDE" | grep -vE '^[[:space:]]*#' | grep -E '(^|[^&])&[[:space:]]*[$"'"'"'(.{]' | grep -v 'StageProof\|StageActions' | grep -c '')" 0
+assert_eq "$(printf '%s\n' "$OUTSIDE" | grep -vE '^[[:space:]]*#' | grep -cE '(^|[;({[:space:]])\.[[:space:]]+[$"'"'"'(]')" 0
+t_case 'the elevated step: a fixed script run by an elevated PowerShell by full path, which makes its own temp folder in one call, every time'
+EL="$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")"
+assert_contains "$EL" "return @'"
+for tok in 'CreateDirectory($folder, $sec)' 'SetAccessRuleProtection($true, $false)' "'S-1-5-18'" "'S-1-5-32-544'" '$env:TEMP = $folder' '$env:TMP = $folder' '--install --no-distribution' 'ReparsePoint' 'Remove-Item -LiteralPath $folder' 'exit $code' 'AreAccessRulesProtected'; do
+    assert_contains "$EL" "$tok"
+done
+assert_not_contains "$EL" '$script:'
+assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnArguments/,/^}/p' "$PS1")" '-EncodedCommand'
+assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" "'elevated'"
+assert_not_contains "$CODE" 'Invoke-WithSafeTemp { Start-ElevatedWsl }'
+assert_not_contains "$CODE" 'function New-PrivateTempFolder { New-Item'
+t_case 'Start-Program refuses the elevated mode whenever test mode is on'
+assert_contains "$SP_BODY" "-eq 'elevated' -and \$script:StubFolder"
+t_case 'files dropped on Setup-Windows.bat set no parameter: no positional binding in the script, nothing passed on by the batch file'
+assert_contains "$CODE" 'PositionalBinding = $false'
+assert_not_contains "$(tr -d '\r' <"$SETUP")" '%*'
+t_case 'setup compiles nothing and the windows files carry no review labels or planning words'
+assert_eq "$(grep -cE '\b[A-Z][0-9]{1,2}:|\b(lane|wave|round) [0-9]' "$PS1" "$LAUNCH" "$SETUP" "$SOA_ROOT/docs/WINDOWS-VM-CHECKS.md" "$SOA_ROOT/tests/test_install_windows.sh" "$SOA_ROOT/tests/test_install_windows_wsl.sh" "$FIX"/*.ps1 | awk -F: '{s+=$2} END {print s+0}')" 0
+CT="$(sed -n '/^12\. Windows setup and awkward names/,/^### Lane 2f/p' "$SOA_ROOT/docs/CONTRACTS.md")"
+[ "${#CT}" -gt 3000 ] && t_ok || t_bad "the Windows part of the contracts file was not found (${#CT} characters)"
+assert_eq "$(printf '%s\n' "$CT" | grep -cE '\b[A-Z][0-9]{1,2}:|\b(lane|wave|round) [0-9]|\b[NVSMBUD][0-9]{1,2}\b')" 0
+t_case 'programs in /usr/sbin are run by full path, and no bare adduser/usermod is left'
 assert_contains "$CODE" "'/usr/sbin/adduser'"; assert_contains "$CODE" "'/usr/sbin/usermod'"
 assert_not_contains "$CODE" "@('adduser'"; assert_not_contains "$CODE" "@('usermod'"; assert_not_contains "$CODE" "'chpasswd'"; assert_not_contains "$CODE" "'visudo'"
-t_case 'V1: the switch-on step and the Ubuntu install run through the safe temp folder; the switch-on has a time limit'
-assert_contains "$CODE" 'Invoke-WithSafeTemp { Start-ElevatedWsl }'
+t_case 'the Ubuntu install runs through the safe temp folder; the switch-on has a 60 minute limit, a still-working line, and remembers its process'
 assert_contains "$CODE" 'Invoke-WithSafeTemp { Invoke-Native $script:WslProgram @('"'"'--install'"'"', '"'"'-d'"'"''
 assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Wait-ForOurProcess'
+assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Save-SwitchOnProcess'
+assert_contains "$CODE" '$script:ElevatedLimitMs = 60 * 60 * 1000'
+assert_contains "$(sed -n '/^function Invoke-WslFeature/,/^}/p' "$PS1")" 'Test-SwitchOnRunning'
 assert_not_contains "$(sed -n '/^function Wait-ForOurProcess/,/^}/p' "$PS1")" 'taskkill'
 assert_not_contains "$(sed -n '/^function Wait-ForOurProcess/,/^}/p' "$PS1")" 'Stop-Process'
-t_case 'V3: after the switch-on step setup always asks for a restart (no Test-WslReady shortcut) and the Ubuntu step checks for a pending restart'
+t_case 'after the switch-on step setup always asks for a restart (no Test-WslReady shortcut) and the Ubuntu step checks for a pending restart'
 assert_not_contains "$(sed -n '/^function Invoke-WslFeature/,/^}/p' "$PS1")" "-not (Test-WslReady)) { Stop-ForRestart"
 assert_contains "$CODE" 'function Stop-IfRestartStillPending'
-t_case 'V5: Setup-Windows.bat passes on the installer exit code after its pause'
+t_case 'Setup-Windows.bat passes on the installer exit code after its pause'
 assert_contains "$(tr -d '\r' <"$SETUP")" 'set "SOA_SETUP_RC=%errorlevel%"'
 assert_contains "$(tr -d '\r' <"$SETUP")" 'exit /b %SOA_SETUP_RC%'
-t_case 'N8: launch.bat quotes %ComSpec%'
+t_case 'launch.bat quotes %ComSpec%'
 assert_contains "$LB" '"%ComSpec%" /c %~nx0'
-t_case 'N7: setup and launch.bat use the same test for Windows Terminal (the Store alias path)'
+t_case 'setup and launch.bat use the same test for Windows Terminal (the Store alias path)'
 assert_not_contains "$CODE" 'Get-Command wt.exe'
 assert_contains "$(sed -n '/^function Test-StoreTerminal/,/^}/p' "$PS1")" 'Microsoft\WindowsApps\wt.exe'
 assert_contains "$LB" 'WindowsApps\wt.exe'
@@ -154,7 +181,7 @@ if [ "$probe" = 'stand-in=ok' ]; then t_ok; else
     t_finish; exit
 fi
 
-# ---- B1: the safety rules themselves (a decoy wt.exe/wsl.exe is never reachable) ----
+# ---- the safety rules themselves (a decoy wt.exe/wsl.exe is never reachable) ----
 dc="$(runps decoy.ps1)"
 t_case 'safety: a decoy wt.exe and wsl.exe on the inherited PATH are dropped when PATH is rebuilt'
 assert_contains "$dc" 'decoy-init=[]'; assert_contains "$dc" 'decoy-not-on-path=True'
@@ -174,50 +201,50 @@ t_case 'safety: a stand-in folder without its marker file, or missing, is refuse
 assert_contains "$dc" 'refuse-no-marker=REFUSED: no soa-test-stubs.marker'; assert_contains "$dc" 'refuse-no-stubs-folder=REFUSED: the stand-in wsl.exe is missing'
 assert_contains "$dc" 'stand-in-accepted=[]'
 
-# ---- S1 S2 S3 M3 M7: what is read from wsl.exe, which wsl.exe, no UAC ----
+# ---- what is read from wsl.exe, which wsl.exe, no UAC ----
 cp_fail0=$T_FAIL
 cp_="$(runps capture.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$cp_" >"${SOA_HOUT_DUMP6:-/dev/null}"
-t_case 'S2: wsl.exe is one full path in the Windows folder'
+t_case 'wsl.exe is one full path in the Windows folder'
 assert_contains "$cp_" 'resolver-full-path=True'; assert_contains "$cp_" 'resolver-is-windows-folder=True'
-t_case 'S2: a wsl.exe planted in the current folder is never chosen or started'
+t_case 'a wsl.exe planted in the current folder is never chosen or started'
 assert_contains "$cp_" 'decoy-cwd-not-chosen=True'; assert_contains "$cp_" 'decoy-cwd-resolver-still-windows-folder=True'
 assert_contains "$cp_" 'decoy-cwd-started=exe DIR\stubs\wsl.exe'
-t_case 'N3: test mode (-TestStubDir) makes the stand-in the only wsl.exe by itself; no marker, or a program outside the folder, is refused'
+t_case 'test mode (-TestStubDir) makes the stand-in the only wsl.exe by itself; no marker, or a program outside the folder, is refused'
 assert_contains "$cp_" 'test-mode-wsl-is-stand-in=True'
 assert_contains "$cp_" 'no-marker-refused=TEST MODE refused:'
 assert_contains "$cp_" 'outside-stubs-direct=True'; assert_contains "$cp_" 'outside-stubs-refused=True'; assert_contains "$cp_" 'outside-stubs-not-started=True'; assert_contains "$cp_" 'outside-stubs-native=True'
-t_case 'N4: a planted SOA_WSL_EXE or SOA_WT_EXE changes nothing in a run that is not in test mode'
+t_case 'a planted SOA_WSL_EXE or SOA_WT_EXE changes nothing in a run that is not in test mode'
 assert_contains "$cp_" 'planted-env-ignored=True'; assert_contains "$cp_" 'test-mode-restored=True'
-t_case 'S2: with no wsl.exe in the Windows folder it says so'
+t_case 'with no wsl.exe in the Windows folder it says so'
 assert_contains "$cp_" 'missing-wsl-says-so=wsl.exe was not found in the Windows folder.'
-t_case 'S3: in test mode the administrator step refuses and starts nothing'
+t_case 'in test mode the administrator step refuses and starts nothing'
 assert_contains "$cp_" 'elevate-in-test-mode=STOP: Test mode: not asking for administrator rights.'
 assert_contains "$cp_" 'elevate-started-nothing=True'
 for t in utf16 utf8; do
-    t_case "S1: a warning on standard error ($t) never reaches the user name, user id, wsl.conf or brain name"
-    assert_contains "$cp_" "s1-user-$t=[testuser]"; assert_contains "$cp_" "s1-uid-$t=[4242]"
-    assert_contains "$cp_" "s1-conf-$t=[[user]|default=sam|]"; assert_contains "$cp_" "s1-brain-$t=[My Brain]"
+    t_case "a warning on standard error ($t) never reaches the user name, user id, wsl.conf or brain name"
+    assert_contains "$cp_" "capture-user-$t=[testuser]"; assert_contains "$cp_" "capture-uid-$t=[4242]"
+    assert_contains "$cp_" "capture-conf-$t=[[user]|default=sam|]"; assert_contains "$cp_" "capture-brain-$t=[My Brain]"
 done
-t_case 'S1: a "wsl: ..." warning line on standard output is dropped too'
-assert_contains "$cp_" 's1-user-warning-on-stdout=[testuser]'; assert_contains "$cp_" 's1-uid-warning-on-stdout=[4242]'
-t_case 'S1: a failure message is taken from standard error'
-assert_contains "$cp_" 's1-note-from-stderr= (code 1: The distribution could not be started.)'
-t_case 'M3: a long wait says it is still working; a hung call is stopped at the limit'
+t_case 'a "wsl: ..." warning line on standard output is dropped too'
+assert_contains "$cp_" 'capture-user-warning-on-stdout=[testuser]'; assert_contains "$cp_" 'capture-uid-warning-on-stdout=[4242]'
+t_case 'a failure message is taken from standard error'
+assert_contains "$cp_" 'capture-note-from-stderr= (code 1: The distribution could not be started.)'
+t_case 'a long wait says it is still working; a hung call is stopped at the limit'
 assert_contains "$cp_" 'wait-code=0'; assert_contains "$cp_" 'wait-said-still-working=True'
 assert_contains "$cp_" 'timeout-code=-2 quick=True says=It did not answer in time.'
-t_case 'M7: shortcut names keep accents and symbols, drop only forbidden characters, avoid reserved names'
+t_case 'shortcut names keep accents and symbols, drop only forbidden characters, avoid reserved names'
 assert_contains "$cp_" 'name[Zo\u00e9 Brain]=Zo\u00e9 Brain'
 assert_contains "$cp_" 'name[CON]=Son of Anton'; assert_contains "$cp_" 'name[nul.txt]=Son of Anton'; assert_contains "$cp_" 'name[Com1]=Son of Anton'
 assert_contains "$cp_" 'name[COM10]=COM10'; assert_contains "$cp_" 'name[a/b:c*d?e]=abcde'; assert_contains "$cp_" 'name[Name. ]=Name'
 assert_contains "$cp_" 'name[]=Son of Anton'; assert_contains "$cp_" 'name[Aux]=Son of Anton'; assert_contains "$cp_" 'name[x120]=x80'
-t_case 'M7: the name the batch file reads stays plain ASCII'
+t_case 'the name the batch file reads stays plain ASCII'
 assert_contains "$cp_" 'batch-name-accent=Zo Brain'; assert_contains "$cp_" 'batch-name-accent-only=Son of Anton'
 assert_contains "$cp_" 'brain-shortcut-keeps-accent=True'
 
 [ "$T_FAIL" -gt "$cp_fail0" ] && { echo '--- full output of the capture harness (a check above failed) ---'; printf '%s\n' "$cp_"; echo '--- end ---'; }
 
-# ---- V1 to V4: what a real Windows 11 VM showed ----
+# ---- what a real Windows 11 VM showed ----
 vm="$(runps vm.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$vm" >"${SOA_HOUT_DUMP7:-/dev/null}"
 vm_fail0=$T_FAIL
@@ -227,41 +254,62 @@ assert_contains "$vm" 'base-notinst-list-code=1'; assert_contains "$vm" 'base-no
 t_case 'baseline: installed but not restarted, "wsl --status" exits 0 (so exit 0 is not proof), -l -v exits -1, a distro start says WSL_E_DISTRO_NOT_FOUND'
 assert_contains "$vm" 'base-unable-status-code=0'; assert_contains "$vm" 'base-unable-says=True'; assert_contains "$vm" 'base-unable-list-v-code=-1'
 assert_contains "$vm" 'base-unable-looks-ready=True'; assert_contains "$vm" 'base-unable-distro-code=-1 names-the-error=True'
-t_case 'V2: the stand-in fails a bare adduser/usermod like the real wsl.exe, and the installer makes the user by full path'
-assert_contains "$vm" 'v2-bare-adduser-fails=True'; assert_contains "$vm" 'v2-bare-usermod-fails=True'; assert_contains "$vm" 'v2-full-adduser-works=True'
-assert_contains "$vm" 'v2-new-user=zed'; assert_contains "$vm" 'v2-adduser-by-full-path=True'; assert_contains "$vm" 'v2-usermod-by-full-path=True'
-t_case 'V3: WSL answering "fine" right after the switch-on still means restart: marker saved, Ubuntu not tried, same boot says restart first'
-assert_contains "$vm" 'v3-after-switch-on=restart elevated=1'; assert_contains "$vm" 'v3-status-now-says-ready=True'
-assert_contains "$vm" 'v3-restart-marker-saved=True'; assert_contains "$vm" 'v3-feature-marker-saved=True'
-assert_contains "$vm" 'v3-rerun-same-boot=STOP: Windows still needs a restart to finish switching on WSL. Please restart, then run this again. elevated=1'
-t_case 'V3: after the restart setup carries on and does not ask for the switch-on again'
-assert_contains "$vm" 'v3-after-restart=continued elevated=1'; assert_contains "$vm" 'v3-after-restart-marker-cleared=[]'
-t_case 'V3: Ubuntu failing in the boot of the switch-on is "restart" (marker saved); after a restart or with no marker it is the plain install message'
-assert_contains "$vm" 'v3-ubuntu-same-boot=restart marker-saved=True'
-assert_contains "$vm" 'v3-ubuntu-after-restart=STOP: Installing Ubuntu did not work (code -1)'
-assert_contains "$vm" 'v3-ubuntu-later-boot=STOP: Installing Ubuntu did not work (code -1)'
-assert_contains "$vm" 'v3-ubuntu-no-marker=STOP: Installing Ubuntu did not work (code -1)'
-t_case 'V1: a space in the temp folder is detected; one without is left alone'
-assert_contains "$vm" 'v1-space-detected=True plain=False'; assert_contains "$vm" 'v1-no-space-left-alone=C:\Temp'
-t_case 'V1: the step gets a private folder with no space (real folder, not a link, access rules protected), TEMP and TMP restored, folder removed, also when the step fails'
-assert_contains "$vm" 'v1-private-folder-under-base=True'; assert_contains "$vm" 'v1-private-folder-no-space=True'; assert_contains "$vm" 'v1-tmp-too=True'
-assert_contains "$vm" 'v1-not-a-link=False acl-protected=True'; assert_contains "$vm" 'v1-env-restored=True'; assert_contains "$vm" 'v1-folder-removed=True'
-assert_contains "$vm" 'v1-failing-step=boom env-restored=True left=0'
-t_case 'V1: a pre-planted link where the private folder should be is refused and nothing is made through it'
-assert_contains "$vm" 'v1-planted-link-refused=True'; assert_contains "$vm" 'v1-nothing-made-in-link-target=True'
-t_case 'V1: the time limit stops our own process object with a plain message; a quick step is fine'
-assert_contains "$vm" 'v1-limit-message=Windows is taking too long to switch WSL on (more than 1 minute), so setup stopped waiting. That step was stopped.'
-assert_contains "$vm" 'v1-our-process-stopped=True'; assert_contains "$vm" 'v1-quick-step-fine=ok'; assert_contains "$vm" 'v1-test-folders-removed=True'
-t_case 'V4: a read-only progress file gives a plain message naming the file, keeps the old state, leaves no temp file'
-assert_contains "$vm" 'v4-message=STOP: Setup could not save its progress to'; assert_contains "$vm" 'v4-no-dotnet-text=True'; assert_contains "$vm" 'v4-names-the-file=True'
-assert_contains "$vm" 'v4-state-unchanged=True'; assert_contains "$vm" 'v4-no-temp-left=True'
+t_case 'the stand-in fails a bare adduser/usermod like the real wsl.exe, and the installer makes the user by full path'
+assert_contains "$vm" 'sbin-bare-adduser-fails=True'; assert_contains "$vm" 'sbin-bare-usermod-fails=True'; assert_contains "$vm" 'sbin-full-adduser-works=True'
+assert_contains "$vm" 'sbin-new-user=zed'; assert_contains "$vm" 'sbin-adduser-by-full-path=True'; assert_contains "$vm" 'sbin-usermod-by-full-path=True'
+t_case 'WSL answering "fine" right after the switch-on still means restart: marker saved, Ubuntu not tried, same boot says restart first'
+assert_contains "$vm" 'restart-after-switch-on-after-switch-on=restart elevated=1'; assert_contains "$vm" 'restart-after-switch-on-status-now-says-ready=True'
+assert_contains "$vm" 'restart-after-switch-on-restart-marker-saved=True'; assert_contains "$vm" 'restart-after-switch-on-feature-marker-saved=True'
+assert_contains "$vm" 'restart-after-switch-on-rerun-same-boot=STOP: Windows still needs a restart to finish switching on WSL. Please restart, then run this again. elevated=1'
+t_case 'after the restart setup carries on and does not ask for the switch-on again'
+assert_contains "$vm" 'restart-after-switch-on-after-restart=continued elevated=1'; assert_contains "$vm" 'restart-after-switch-on-after-restart-marker-cleared=[]'
+t_case 'Ubuntu failing in the boot of the switch-on is "restart" (marker saved); after a restart or with no marker it is the plain install message'
+assert_contains "$vm" 'restart-after-switch-on-ubuntu-same-boot=restart marker-saved=True'
+assert_contains "$vm" 'restart-after-switch-on-ubuntu-after-restart=STOP: Installing Ubuntu did not work (code -1)'
+assert_contains "$vm" 'restart-after-switch-on-ubuntu-later-boot=STOP: Installing Ubuntu did not work (code -1)'
+assert_contains "$vm" 'restart-after-switch-on-ubuntu-no-marker=STOP: Installing Ubuntu did not work (code -1)'
+t_case 'a space in the temp folder is detected; one without is left alone'
+assert_contains "$vm" 'safe-temp-space-detected=True plain=False'; assert_contains "$vm" 'safe-temp-no-space-left-alone=C:\Temp'
+t_case 'the step gets a private folder with no space (real folder, not a link, access rules protected), TEMP and TMP restored, folder removed, also when the step fails'
+assert_contains "$vm" 'safe-temp-private-folder-under-base=True'; assert_contains "$vm" 'safe-temp-private-folder-no-space=True'; assert_contains "$vm" 'safe-temp-tmp-too=True'
+assert_contains "$vm" 'safe-temp-not-a-link=False acl-protected=True'; assert_contains "$vm" 'safe-temp-env-restored=True'; assert_contains "$vm" 'safe-temp-folder-removed=True'
+assert_contains "$vm" 'safe-temp-failing-step=boom env-restored=True left=0'
+t_case 'a pre-planted link where the private folder should be is refused and nothing is made through it'
+assert_contains "$vm" 'safe-temp-planted-link-refused=True'; assert_contains "$vm" 'safe-temp-nothing-made-in-link-target=True'
+t_case 'the time limit stops our own process object with a plain message; a quick step is fine'
+assert_contains "$vm" 'safe-temp-limit-message=Windows is taking too long to switch WSL on (more than 1 minute), so setup stopped waiting. That step was stopped.'
+assert_contains "$vm" 'safe-temp-our-process-stopped=True'; assert_contains "$vm" 'safe-temp-quick-step-fine=ok'; assert_contains "$vm" 'safe-temp-test-folders-removed=True'
+t_case 'a read-only progress file gives a plain message naming the file, keeps the old state, leaves no temp file'
+assert_contains "$vm" 'progress-file-message=STOP: Setup could not save its progress to'; assert_contains "$vm" 'progress-file-no-dotnet-text=True'; assert_contains "$vm" 'progress-file-names-the-file=True'
+assert_contains "$vm" 'progress-file-state-unchanged=True'; assert_contains "$vm" 'progress-file-no-temp-left=True'
+t_case 'the elevated switch-on makes its own temp folder (a fresh environment with a space in TEMP is not inherited): own random folder, no space, TEMP and TMP the same, folder there during the call and removed after, wsl.exe called by the full path with the right arguments, exit code passed on'
+assert_contains "$vm" 'elevated-powershell-found-by-full-path=True'; assert_contains "$vm" 'elevated-arguments-encoded=True'; assert_contains "$vm" 'elevated-arguments-paste-no-path=True'
+assert_contains "$vm" 'elevated-exit-code-passed-on=5'; assert_contains "$vm" 'elevated-wsl-called-with=True'; assert_contains "$vm" 'elevated-temp-is-its-own-folder=True'
+assert_contains "$vm" 'elevated-temp-no-space=True'; assert_contains "$vm" 'elevated-temp-tmp-same=True'; assert_contains "$vm" 'elevated-temp-existed-during-call=True'
+assert_contains "$vm" 'elevated-temp-removed-after=True'; assert_contains "$vm" 'elevated-zero-exit=0'
+t_case 'the elevated step that cannot make its folder safely gives code 90 and never calls wsl.exe; in test mode nothing can be elevated'
+assert_contains "$vm" 'elevated-unusable-base-code=90'; assert_contains "$vm" 'elevated-unusable-base-wsl-not-called=True'
+assert_contains "$vm" 'elevated-refused-in-test-mode=TEST MODE: refusing to elevate anything.'
+t_case 'WSL package present with Virtual Machine Platform off: not ready, the switch-on is offered, at most once in two boots, never a loop'
+assert_contains "$vm" 'no-vmp-wsl-answers=True list=True'; assert_contains "$vm" 'no-vmp-ready=False'; assert_contains "$vm" 'no-vmp-both-on-ready=True'
+assert_contains "$vm" 'no-vmp-subsystem-off-ready=False'; assert_contains "$vm" 'no-vmp-cannot-tell-ready=True'
+assert_contains "$vm" 'no-vmp-run-1-same-boot=restart elevated=1'
+assert_contains "$vm" 'no-vmp-run-2-same-boot=STOP: Windows still needs a restart to finish switching on WSL. Please restart, then run this again. elevated=1'
+assert_contains "$vm" 'no-vmp-after-restart=continued elevated=1'; assert_contains "$vm" 'no-vmp-after-restart-again=continued elevated=1'
+assert_contains "$vm" 'no-vmp-second-restart=STOP: Windows did not switch WSL on, even after a restart. T elevated=1 marker=[]'
+assert_contains "$vm" 'no-vmp-then-asks-again=restart elevated=2'
+t_case 'the switch-on waits up to 60 minutes and says it is still working; a switch-on still going is not started twice'
+assert_contains "$vm" 'still-working-line-said=True'; assert_contains "$vm" 'still-working-limit-message=Windows is taking too long to switch WSL on (more than 1 minute)'
+assert_contains "$vm" 'switch-on-limit-minutes=60'; assert_contains "$vm" 'switch-on-running-nothing-saved=False'; assert_contains "$vm" 'switch-on-running-same-process-alive=True'
+assert_contains "$vm" 'switch-on-running-run-says=STOP: Windows is still switching WSL on: wait for it to finish, then run this again. elevated=0'
+assert_contains "$vm" 'switch-on-running-other-start-time-not-ours=False'; assert_contains "$vm" 'switch-on-running-after-exit=False'; assert_contains "$vm" 'switch-on-running-garbage-value=False'
 [ "$T_FAIL" -gt "$vm_fail0" ] && { echo '--- full output of the vm harness (a check above failed) ---'; printf '%s\n' "$vm"; echo '--- end ---'; }
 be="$(runps batexit.ps1 -Bat "$winwork\\Setup-Windows.bat")"
-t_case 'V5: Setup-Windows.bat exits with the installer exit code (0, 1, 7), and says "Setup stopped" only for a non-zero one'
+t_case 'Setup-Windows.bat exits with the installer exit code (0, 1, 7), and says "Setup stopped" only for a non-zero one'
 assert_contains "$be" 'bat-one-powershell-line=True'
 assert_contains "$be" 'bat-exit-0=0 said-stopped=False'; assert_contains "$be" 'bat-exit-1=1 said-stopped=True'; assert_contains "$be" 'bat-exit-7=7 said-stopped=True'
 
-# ---- D1: text and paths to and from wsl.exe ----
+# ---- text and paths to and from wsl.exe ----
 io="$(runps wsl-io.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$io" >"${SOA_HOUT_DUMP3:-/dev/null}"
 t_case 'decoding: UTF-16 with a byte order mark'
@@ -327,7 +375,7 @@ elif [ "${SOA_TEST_REAL_WSL:-}" = 1 ]; then
     SKIPPED=$((SKIPPED + REAL_CHECKS))
 fi
 
-# ---- U1, D14: states and restart ----
+# ---- states and restart ----
 st="$(runps states.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$st" >"${SOA_HOUT_DUMP4:-/dev/null}"
 t_case 'state: WSL feature absent: asks once, then wants one restart'
@@ -338,21 +386,21 @@ t_case 'state: after the restart, WSL answering: carries on'
 assert_contains "$st" 'A-after-restart-ready=continued elevated=1'
 t_case 'state: the marker holds the boot of the switch-on and is cleared once WSL answers'
 assert_contains "$st" 'A-run1-marker-is-boot-stamp=True'; assert_contains "$st" 'A-marker-cleared-when-ready=[]'
-t_case 'state U1: WSL on, no Linux, wsl --status failing: one restart, then carries on, never asked again within two boots'
+t_case 'state: WSL on, no Linux, wsl --status failing: one restart, then carries on, never asked again within two boots'
 assert_contains "$st" 'B-run1=restart elevated=1'
 assert_contains "$st" 'B-later-runs=continued,continued,continued,continued elevated=1'
 assert_contains "$st" 'B-marker-after-first-run=True'
-t_case 'state U1: it still honestly reports WSL as not ready'
+t_case 'state: it still honestly reports WSL as not ready'
 assert_contains "$st" 'B-still-unready=True'
-t_case 'state S5: two boots later and still not ready: says plainly Windows did not switch WSL on, clears the marker'
+t_case 'state: two boots later and still not ready: says plainly Windows did not switch WSL on, clears the marker'
 assert_contains "$st" 'B-two-boots-later=STOP: Windows did not switch WSL on, even after a restart.'
 assert_contains "$st" 'Virtual Machine Platform'; assert_contains "$st" "own start-up settings (BIOS or UEFI)"
 assert_contains "$st" 'B-marker-cleared-after-two-boots=[]'
-t_case 'state S5: the run after that asks for the switch-on again (once per two boots), with a fresh marker'
+t_case 'state: the run after that asks for the switch-on again (once per two boots), with a fresh marker'
 assert_contains "$st" 'B-asks-again-run=restart elevated=2'; assert_contains "$st" 'B-marker-is-new-stamp=True'
-t_case 'state S5: marker set but Windows has not restarted: says restart first'
-assert_contains "$st" 'R4-no-restart-since=STOP: Windows has not restarted since WSL was switched on. Please restart your PC, then run this again.'
-t_case 'state S5: a boot time that cannot be read never stops and never asks again'
+t_case 'state: marker set but Windows has not restarted: says restart first'
+assert_contains "$st" 'no-restart-since=STOP: Windows has not restarted since WSL was switched on. Please restart your PC, then run this again.'
+t_case 'state: a boot time that cannot be read never stops and never asks again'
 assert_contains "$st" 'R-unknown-boot=continued,continued,continued elevated=0'; assert_contains "$st" 'R-unknown-marker=after:'
 t_case 'state: WSL answering but no Linux: feature stage is fine and asks nothing'
 assert_contains "$st" 'C-run=continued elevated=0'; assert_contains "$st" 'C-distro-installed=False'
@@ -400,7 +448,7 @@ else
     echo 'note: pwsh is not here, so the PowerShell 7 comparison was skipped'
 fi
 
-# ---- D13: where install.sh and windows\* come from ----
+# ---- where install.sh and windows\* come from ----
 fe="$(runps fetch.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$fe" >"${SOA_HOUT_DUMP5:-/dev/null}"
 for i in 1 2; do
@@ -424,12 +472,12 @@ t_case 'the same folder started without the switch fetches instead'
 assert_contains "$fe" 'noswitch-root-root=[]'
 t_case 'a downloaded copy with a file missing is not used'
 assert_contains "$fe" 'partial-root=[]'
-t_case 'S6: no case reached the network, and the guard does trip if the real download function is used'
+t_case 'no case reached the network, and the guard does trip if the real download function is used'
 assert_contains "$fe" 'network-calls=0'; assert_contains "$fe" 'network-guard-trips=True'
 t_case 'a cut-off local installer says to download the whole folder again'
 assert_contains "$fe" 'cutoff-install-copy=STOP: The installer file next to this setup looks cut off. Download the whole Son of Anton folder again.'
 
-# ---- U2: launch.bat under awkward folder names ----
+# ---- launch.bat under awkward folder names ----
 # The stand-in wt.exe behaves like the real Windows Terminal (checked by hand
 # for every one of these names); the old launch.bat is kept to show the check
 # can fail.
@@ -448,7 +496,7 @@ for k in plain parens amp quote percent accent mixed semi semimix bang caret ban
 t_case 'the Desktop shortcut points straight at launch.bat (Windows quotes it itself): no cmd /c string and no arguments are built'
 assert_contains "$CODE" '$lnk.TargetPath = Join-Path $StateDir '"'"'launch.bat'"'"
 assert_not_contains "$CODE" '$lnk.Arguments'
-t_case 'M1/S2: a wt.exe and wsl.exe planted in the launcher folder are never started; the stand-ins are'
+t_case 'a wt.exe and wsl.exe planted in the launcher folder are never started; the stand-ins are'
 assert_contains "$lnew" 'launch-new-planted-never-started=True'; assert_contains "$lnew" 'launch-new-planted-stand-in-was-started=True'
 assert_contains "$lnew" 'launch-new-planted-reached=True'
 # This proves the check can fail only where the stand-in Windows Terminal was really

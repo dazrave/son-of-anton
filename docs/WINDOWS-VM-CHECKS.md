@@ -112,16 +112,22 @@ virtualization switched off.
     (`\\server\share\AppData\Local`), and run setup and the shortcut. Write down what the
     person sees at each step (a plain message is fine; a crash or a half-made state is not).
 
-16. **A space in the Windows user folder (needs a person at the screen for the permission prompt).**
-    Make a standard user `John Smith` (profile `C:\Users\John Smith`) or use `josé café`. Run
-    Setup-Windows.bat and answer Yes to the permission prompt. Must see: "Using a private temporary
-    folder for this step", WSL switches on in a few minutes, no hang. Check afterwards that the log
-    `wsl-install-logs.txt` was written in a folder under `C:\ProgramData\SonOfAnton\tmp\`
-    (proof that the elevated step really used the changed TEMP; this was NOT proved by the stand-in
-    tests), and that the folder is gone afterwards. If the step hangs, setup must stop by itself
-    after 20 minutes with "Windows is taking too long to switch WSL on"; write down whether the
-    elevated process could be stopped. Also try with `C:\ProgramData\SonOfAnton` made beforehand
-    as a junction: setup must refuse with a plain message.
+16. **A space in the Windows user name (needs a person at the screen for the permission prompt).**
+    Elevation gives the elevated step a fresh environment, so the check is about the account that
+    answers the permission prompt. Use an ADMINISTRATOR account whose name has a space (for example
+    `John Smith`, profile `C:\Users\John Smith`), signed in at the desktop (not over SSH), WSL
+    off. Run Setup-Windows.bat and answer Yes to the real consent prompt. Must see: WSL switches
+    on in a few minutes, no hang, then the restart message. While it runs, in a second window run
+    `dir C:\Windows\Temp\soa-*` and `icacls` on that folder (only SYSTEM and Administrators, nothing
+    inherited), and look for `wsl-install-logs.txt` inside it: the installer log must be written
+    there (proof the elevated step used the private folder; this is NOT proved by the stand-in
+    tests). Afterwards the folder must be gone. Variant: a standard user with a space in the name
+    approving with a different administrator, whose name has no space, and again with one whose
+    name has a space: no hang in either case. Variant: pre-create `C:\Windows\Temp\soa-x` and
+    confirm setup still works (it uses a new random name). The Ubuntu install step for a user
+    folder with a space says "Using a private temporary folder for this step" and uses a folder
+    under `C:\ProgramData\SonOfAnton\tmp\`; also try with `C:\ProgramData\SonOfAnton` made
+    beforehand as a junction: setup must refuse with a plain message.
 
 17. **The restart after switching WSL on.**
     On a clean VM, run setup, answer Yes, wait. Must see: setup asks for a restart straight away
@@ -150,3 +156,24 @@ virtualization switched off.
     installed, check the Terminal tab opens in that folder. Run by hand from cmd the form that
     works is `cmd /c ""<folder>\launch.bat""` (doubled outer quotes); single outer quotes fail for
     `;` and `&`, but nothing in setup builds such a string.
+
+22. **WSL package installed, Virtual Machine Platform off.**
+    Install the WSL package only (for example from the Store) with Virtual Machine Platform off
+    (or switch virtualization off in the firmware). Run setup twice, then restart and run it
+    again. Write down: does it say WSL is already on (it must not), does it offer "Switch on WSL
+    now?", and does it ever loop. After the switch-on and a restart the third run must carry on
+    or give the "Windows did not switch WSL on" message, once. Also write down whether the Windows
+    feature query (`Get-CimInstance Win32_OptionalFeature -Filter "Name='VirtualMachinePlatform'"`)
+    works from a normal (not administrator) PowerShell and what `InstallState` it gives.
+
+23. **Files dropped on Setup-Windows.bat.**
+    Drag one folder, then four files, onto Setup-Windows.bat. Nothing may change: no state, shortcut
+    or download folder moves, and setup runs as if it had been double-clicked.
+
+24. **A slow switch-on.**
+    Limit the network to about 1 Mbit/s while WSL switches on. Must see: a "Still working" line
+    every minute, no stop before 60 minutes. Close the setup window while the elevated step is
+    still running, run setup again: it must say "Windows is still switching WSL on: wait for it
+    to finish" and start nothing. Once the step has finished, a run carries on normally. If it
+    runs past 60 minutes, setup says the step may still be running; write down whether the
+    elevated process could be stopped.

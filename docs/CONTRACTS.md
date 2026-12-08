@@ -815,8 +815,13 @@ Acceptance cases:
 
     | WSL ready? | marker | what happens |
     |---|---|---|
-    | yes | none | `[ok]`, carry on |
-    | yes | any | `[ok]`, marker cleared, carry on |
+    | yes (answers, both Windows features on or not known) | none | `[ok]`, carry on |
+    | yes (same) | any | `[ok]`, marker cleared, carry on |
+    | no: `wsl.exe` answers (`--status` or `-l -q` exits 0) but Virtual Machine Platform or Windows Subsystem for Linux is known to be off (`Win32_OptionalFeature` `InstallState` not 1) | none | counts as not ready: ask to switch on, as in the "no, none" row |
+    | no: same, features off | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>` (the Ubuntu step reports the real error) |
+    | no: same, features off | `after:B`, a later boot | marker cleared; stop with the "did not switch WSL on" message; the next run asks again (so at most once in two boots) |
+    | yes (answers) but the feature query fails or gives no answer | any | "cannot tell" is treated as before: ready, no loop |
+    | any | a switch-on process saved in the state file is still running | stop: "Windows is still switching WSL on: wait for it to finish"; nothing is started |
     | no | none | ask to switch on (UAC); on success ALWAYS save marker = this boot, save the restart marker and ask for a restart, whatever `wsl --status` says afterwards (it exits 0 while a restart is still pending); Ubuntu is never tried in that boot; a failed or cancelled prompt saves nothing and stops |
     | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
     | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
@@ -826,7 +831,7 @@ Acceptance cases:
     | no | `unreadable` (the switch-on boot could not be read) | carry on once; the marker becomes `after:<this boot>` (or `after:unreadable` when this boot cannot be read either) |
     | no | `after:unreadable`, or this boot cannot be read now | carry on every run: there is no boot to compare, so it never stops and never asks again |
 16. One `wsl.exe`. Every start of `wsl.exe` (captures, `Invoke-Native`, the
-    elevated step) uses `$script:WslProgram`: the full path
+    elevated step, which hands it to the elevated PowerShell as data) uses `$script:WslProgram`: the full path
     `%SystemRoot%\System32\wsl.exe` (`Sysnative` in a 32-bit PowerShell on
     64-bit Windows), never the bare name (a bare name is searched for in the
     current folder first). `launch.bat` uses `%SystemRoot%\System32\wsl.exe`
@@ -841,13 +846,16 @@ Acceptance cases:
     outside the folder. `launch.bat` is tested through a copy whose two fixed
     `set` lines name the stand-ins. `SOA_TEST_NO_ELEVATE` (set by the test
     harnesses inside PowerShell) makes the administrator step refuse; it can
-    only ever refuse.
+    only ever refuse. In test mode `Start-Program` refuses the `elevated` mode
+    whatever else is set. `install-windows.ps1` has `PositionalBinding = $false`
+    and `Setup-Windows.bat` passes no arguments through, so files dropped on the
+    batch file set no parameter.
 17. What setup reads from `wsl.exe`: `Invoke-WslCapture` returns `Code`, `Text`
     (standard output only, with any `wsl: ...` warning line removed) and `Err`
     (standard error, used only in `Get-WslNote` for messages). A call that
     waits prints "Still working, please wait..." every 20 s and is stopped
-    after 3 minutes; the interactive installer, the Ubuntu install and the
-    elevated step have no time limit. The download folder is removed when setup
+    after 3 minutes; the interactive installer and the Ubuntu install have no time
+    limit (the elevated step has 60 minutes, item 21). The download folder is removed when setup
     ends, stops for a restart, or is interrupted (Ctrl+C).
 18. `windows\launch.bat` runs with delayed expansion off, starts Windows
     Terminal with `-d "<its folder>"` (a `;` written `\;`) and
@@ -870,21 +878,41 @@ Acceptance cases:
 
 21. Found on a real Windows 11 VM. (a) WSL's own installer runs `msiexec ... /L*V <log
     path>` with the path unquoted, so a space in the temp folder (a user folder such
-    as `josé café`) hangs it. The switch-on step and the Ubuntu install run through
+    as `josé café`) hangs it. Elevation gives the elevated process a fresh
+    environment for the elevated account, so TEMP and TMP cannot be passed on from
+    the normal PowerShell. The switch-on step therefore runs
+    `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile
+    -EncodedCommand ...` with fixed script text (`Get-ElevatedSwitchOnScript`; no value
+    is pasted into it, a test-only wsl.exe path and base folder travel as encoded
+    data) which, every time, creates a new random folder under `%SystemRoot%\Temp` in
+    ONE call with an access list for SYSTEM and administrators only (nothing
+    inherited), refuses it if it is a link, not empty or has other rules, sets TEMP and
+    TMP to it, runs `%SystemRoot%\System32\wsl.exe --install --no-distribution` by
+    full path, removes the folder and exits with wsl.exe's exit code (90 when the
+    folder could not be made safely). The non-elevated Ubuntu install keeps
     `Invoke-WithSafeTemp`: when `TEMP` or `TMP` has a space, both point at a new
-    folder under `%ProgramData%\SonOfAnton\tmp\<random>` with no space, checked as a real
-    folder (not a link) owned by this user, SYSTEM or administrators, locked to this
-    user, SYSTEM and administrators, and removed afterwards. The switch-on step is
-    stopped after 20 minutes (the process object we started, never by name) with
-    "Windows is taking too long to switch WSL on". (b) Programs in `/usr/sbin`
-    (`adduser`, `usermod`) are run by full path: `wsl --exec` has no `/usr/sbin` on
-    its PATH. (c) `wsl --status` exit 0 is not proof WSL is ready (see the table).
-    (d) A progress file that cannot be saved is a plain message naming the file,
-    never a raw .NET error. (e) `Setup-Windows.bat` ends with the installer's exit
-    code, after its `pause`. (f) Everything the setup script starts goes through the
-    one `Start-Program` function; the Desktop shortcut targets `launch.bat` itself
-    (no `cmd /c` string), and Windows Terminal is given `-d "<folder>"` and
-    `"<cmd.exe>" /c launch.bat` by plain name.
+    folder under `%ProgramData%\SonOfAnton\tmp\<random>`, created in one call with an
+    access list for this user, SYSTEM and administrators, removed afterwards.
+    (b) Programs in `/usr/sbin` (`adduser`, `usermod`) are run by full path: `wsl --exec`
+    has no `/usr/sbin` on its PATH. (c) `wsl --status` exit 0 is not proof WSL is ready
+    (see the table). (d) A progress file that cannot be saved is a plain message
+    naming the file, never a raw .NET error. (e) `Setup-Windows.bat` ends with the
+    installer's exit code, after its `pause`. (f) Exactly one function,
+    `Start-Program`, starts a program: nothing else in `install-windows.ps1`, outside
+    that function and the fixed text run by the elevated PowerShell, uses
+    `Start-Process`, `[Process]::Start`, `ProcessStartInfo`, `.Start(`, `WScript.Shell`
+    `.Run`/`.Exec`, `Win32_Process`, `Invoke-CimMethod`/`Invoke-WmiMethod`, `schtasks`,
+    `wscript`/`cscript`, `rundll32`, `Start-Job`, `Add-Type`, `Invoke-Expression`, `cmd`
+    or an `&` call; a test fails on any of them. (Setup compiles nothing: the
+    uptime fallback reads `[Environment]::TickCount`.) The Desktop shortcut targets
+    `launch.bat` itself (no `cmd /c` string), and Windows Terminal is given
+    `-d "<folder>"` and `"<cmd.exe>" /c launch.bat` by plain name. (g) The switch-on is
+    given up on after 60 minutes (a slow line downloads a large package), with
+    "Still working" every minute; at the limit setup says it may still be running.
+    The process number and start time of the elevated step are saved as
+    `switch-on-process` in the state file; a later run that finds that same process
+    alive says "Windows is still switching WSL on: wait for it to finish" and starts
+    nothing.
 
 ### Lane 2f: how your AI talks (A16)
 

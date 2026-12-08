@@ -33,7 +33,7 @@
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File install-windows.ps1
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$DryRun,
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'SonOfAnton'),
@@ -243,6 +243,7 @@ function Assert-ProgramAllowed([string]$Program) {
 # (asks for administrator rights, waits). A test reads this file and fails if a
 # program is started anywhere else.
 function Start-Program([string]$Program, [string]$Arguments, [string]$Mode) {
+    if ($Mode -eq 'elevated' -and $script:StubFolder) { throw 'TEST MODE: refusing to elevate anything.' }
     Assert-ProgramAllowed $Program
     if ($Mode -eq 'capture') {
         $psi = New-Object Diagnostics.ProcessStartInfo
@@ -330,10 +331,36 @@ function Test-WslProgram { return [bool]($script:WslProgram -and (Test-Path -Lit
 # WSL answers. Either wsl --status or wsl --list working counts (--status can
 # fail on a PC that has WSL but no Linux installed yet, and that must not be
 # read as "WSL is off").
+# Windows feature state as number (1 = on, 2 = off, 3 = absent), without administrator rights.
+# $null when it cannot be told (no answer, an error): that never counts as "off". In test
+# mode the real PC is never asked; a test sets $script:TestFeatureStates.
+$script:TestFeatureStates = @{}
+function Get-OptionalFeatureState([string]$Name) {
+    if ($script:StubFolder -or $env:SOA_TEST_NO_ELEVATE) {
+        if ($script:TestFeatureStates.ContainsKey($Name)) { return $script:TestFeatureStates[$Name] }
+        return $null
+    }
+    try {
+        $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='$Name'" -ErrorAction Stop | Select-Object -First 1
+        if ($f) { return [int]$f.InstallState }
+    } catch { }
+    return $null
+}
+# $false only when one of the two Windows features is known to be off.
+function Test-WslFeaturesOn {
+    foreach ($name in @('VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux')) {
+        $state = Get-OptionalFeatureState $name
+        if ($null -ne $state -and $state -ne 1) { return $false }
+    }
+    return $true
+}
+# wsl.exe answering is not enough: with the WSL package installed and Virtual Machine
+# Platform off, "wsl --status" and "wsl -l -q" both exit 0 but nothing can start.
 function Test-WslReady {
     if (-not (Test-WslProgram)) { return $false }
-    if ((Invoke-WslCapture @('--status')).Code -eq 0) { return $true }
-    return ((Invoke-WslCapture @('-l', '-q')).Code -eq 0)
+    $answers = ((Invoke-WslCapture @('--status')).Code -eq 0) -or ((Invoke-WslCapture @('-l', '-q')).Code -eq 0)
+    if (-not $answers) { return $false }
+    return (Test-WslFeaturesOn)
 }
 
 function Test-DistroInstalled {
@@ -387,10 +414,9 @@ function Resolve-FeatureExit($Code) {
 # way to know, independent of WMI). -1 when it cannot be read.
 function Get-UptimeMs {
     try {
-        if (-not ('SoaNative.Uptime' -as [type])) {
-            Add-Type -Namespace SoaNative -Name Uptime -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern ulong GetTickCount64();' -ErrorAction Stop
-        }
-        return [double][SoaNative.Uptime]::GetTickCount64()
+        $t = [double][Environment]::TickCount
+        if ($t -lt 0) { $t += 4294967296 }
+        return $t
     } catch { return -1 }
 }
 
@@ -449,25 +475,59 @@ function Save-RestartMarker {
 
 # ---- a step that must not hang for ever, and WSL's installer with a space in the temp folder ----
 
-$script:ElevatedLimitMs = 20 * 60 * 1000
+$script:ElevatedLimitMs = 60 * 60 * 1000
+$script:WaitSliceMs = 60 * 1000
 
 # Wait for a process WE started. At the limit, stop that process object (never a
 # program found by name) and say so plainly. An elevated process may refuse to be
 # stopped by a normal one; then the message says it may still be running.
 function Wait-ForOurProcess($Process, [int]$LimitMs, [string]$What) {
-    if ($Process.WaitForExit($LimitMs)) { $Process.WaitForExit(); return }
+    $waited = 0
+    while ($waited -lt $LimitMs) {
+        $slice = [Math]::Min($script:WaitSliceMs, $LimitMs - $waited)
+        if ($Process.WaitForExit($slice)) { $Process.WaitForExit(); return }
+        $waited += $slice
+        if ($waited -lt $LimitMs) { Say ("  Still working: waiting for Windows to $What ({0} min so far)..." -f [int][Math]::Round($waited / 60000)) }
+    }
     $stopped = $false
     try { $Process.Kill(); $stopped = $true } catch { }
     $minutes = [Math]::Max(1, [int][Math]::Round($LimitMs / 60000))
     $unit = $(if ($minutes -eq 1) { 'minute' } else { 'minutes' })
-    $tail = $(if ($stopped) { 'That step was stopped.' } else { 'If it is still running in the background, give it a few more minutes or restart your PC.' })
+    $tail = $(if ($stopped) { 'That step was stopped.' } else { 'It may still be running in the background. Give it more time, or restart your PC.' })
     Stop-Setup "Windows is taking too long to $What (more than $minutes $unit), so setup stopped waiting. $tail Then run this again."
 }
 
-# WSL's own installer runs msiexec with its log path unquoted, so a space in the temp
-# folder (a user folder like "John Smith") makes it wait for ever. For that step only,
-# TEMP and TMP point at a folder with no space that this run makes, locks to this user,
-# SYSTEM and administrators, and removes afterwards.
+# The elevated step we started is remembered (its process number and when it started), so a
+# later run can tell it is still going and start nothing new.
+function Save-SwitchOnProcess($Process) {
+    $started = (Get-Date).ToUniversalTime().Ticks
+    try { $started = $Process.StartTime.ToUniversalTime().Ticks } catch { }
+    Save-Value 'switch-on-process' ("{0}|{1}" -f $Process.Id, $started)
+}
+function Test-SwitchOnRunning {
+    $saved = (Get-Saved)['switch-on-process']
+    if (-not $saved) { return $false }
+    if (-not ($saved -match '^(\d+)\|(\d+)$')) { return $false }
+    $id = [int]$Matches[1]; $ticks = [int64]$Matches[2]
+    $proc = $null
+    try { $proc = Get-Process -Id $id -ErrorAction Stop } catch { return $false }
+    try {
+        if ($proc.HasExited) { return $false }
+        $then = (New-Object DateTime $ticks, 'Utc')
+        $start = $proc.StartTime.ToUniversalTime()
+        return ([Math]::Abs(($start - $then).TotalSeconds) -lt 5)
+    } catch {
+        # the start time of an elevated process may be unreadable: then only the name can be compared
+        return ($proc.ProcessName -eq 'powershell')
+    }
+}
+
+# WSL's own installer runs its installer program with the log path unquoted, so a space in
+# the temp folder (a user folder like "John Smith") makes it wait for ever. This is for the
+# normal (not elevated) Ubuntu install: when TEMP or TMP has a space, both point at a folder
+# with no space that this run makes in ONE call with its access list (this user, SYSTEM and
+# administrators), and removes afterwards. The elevated switch-on does the same inside the
+# elevated command itself (Get-ElevatedSwitchOnScript), because it cannot inherit TEMP.
 $script:SafeTempBase = ''
 function Test-HasSpace([string]$Path) { return [bool]($Path -match '\s') }
 
@@ -489,28 +549,31 @@ function New-PrivateTempFolder {
         Assert-RealFolder $d
     }
     $leaf = Join-Path $root ([guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $leaf -ErrorAction Stop | Out-Null
-    $acl = Get-Acl -LiteralPath $leaf
-    $acl.SetAccessRuleProtection($true, $false)
+    if (Test-Path -LiteralPath $leaf) { throw "$leaf already exists" }
+    # made in ONE call with its access list (this user, SYSTEM, administrators; nothing inherited),
+    # so there is no moment when someone else could put anything in it
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
     $sids = @([Security.Principal.WindowsIdentity]::GetCurrent().User, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
     foreach ($sid in $sids) {
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
     }
-    Set-Acl -LiteralPath $leaf -AclObject $acl -ErrorAction Stop
+    [void][IO.Directory]::CreateDirectory($leaf, $sec)
     Assert-RealFolder $leaf
+    if (@(Get-ChildItem -LiteralPath $leaf -Force).Count -ne 0) { throw "$leaf was not empty" }
     if (Test-HasSpace $leaf) { throw "$leaf has a space in it" }
     return $leaf
 }
 
 function Invoke-WithSafeTemp([scriptblock]$Action) {
-    if (-not ((Test-HasSpace $env:TEMP) -or (Test-HasSpace $env:TMP))) { return (& $Action) }
+    if (-not ((Test-HasSpace $env:TEMP) -or (Test-HasSpace $env:TMP))) { return ($null | ForEach-Object -Process $Action) }
     $folder = ''
     try { $folder = New-PrivateTempFolder }
     catch { Stop-Setup "Your Windows user folder has a space in its name, and WSL's installer cannot cope with that. Setup could not make a safe temporary folder to work around it ($($_.Exception.Message)). Please run this from a Windows user whose name has no space, or ask for help." }
     Say 'Your Windows user folder has a space in its name, which stops WSL''s installer. Using a private temporary folder for this step.'
     $oldTemp = $env:TEMP; $oldTmp = $env:TMP
     $env:TEMP = $folder; $env:TMP = $folder
-    try { return (& $Action) }
+    try { return ($null | ForEach-Object -Process $Action) }
     finally {
         $env:TEMP = $oldTemp; $env:TMP = $oldTmp
         Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
@@ -527,22 +590,93 @@ function Stop-ForRestart {
     exit 0
 }
 
+# The text the ELEVATED PowerShell runs. It is fixed text (no value from here is pasted into it).
+# Elevation starts a process with its own fresh environment, so TEMP and TMP cannot be passed on;
+# the elevated side makes its own private working folder and sets them itself, every time:
+# a new random folder under the Windows folder, made in one call with an access list for SYSTEM
+# and administrators only (nothing inherited), checked to be empty and not a link, removed
+# afterwards. WSL's installer hangs when TEMP has a space in it; this folder never has one.
+# Exit code: wsl.exe's own, or 90 when the working folder could not be made safely.
+function ConvertTo-DataText([string]$Value) {
+    return [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Value))
+}
+function Get-ElevatedSwitchOnScript {
+    return @'
+$ErrorActionPreference = 'Stop'
+$code = 90
+$folder = $null
+try {
+    $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+    $base = Join-Path $env:SystemRoot 'Temp'
+    if ($dataWsl) { $wsl = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($dataWsl)) }
+    if ($dataBase) { $base = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($dataBase)) }
+    $folder = Join-Path $base ('soa-' + [guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $folder) { throw 'the folder already exists' }
+    $sec = New-Object System.Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $id = New-Object System.Security.Principal.SecurityIdentifier $sid
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $sec.AddAccessRule($rule)
+    }
+    [void][System.IO.Directory]::CreateDirectory($folder, $sec)
+    $item = Get-Item -LiteralPath $folder -Force
+    $acl = Get-Acl -LiteralPath $folder
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or @(Get-ChildItem -LiteralPath $folder -Force).Count -ne 0 -or -not $acl.AreAccessRulesProtected -or $acl.Access.Count -ne 2) { throw 'the folder is not as expected' }
+    $env:TEMP = $folder
+    $env:TMP = $folder
+    Write-Host 'Switching on WSL. This can take several minutes. Please wait...'
+    $p = Start-Process -FilePath $wsl -ArgumentList '--install --no-distribution' -Wait -PassThru -NoNewWindow
+    $code = $p.ExitCode
+} catch {
+    Write-Host ('Could not switch on WSL: ' + $_.Exception.Message)
+} finally {
+    if ($folder -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code
+'@
+}
+
+# The arguments for the elevated PowerShell: the fixed script above, encoded.
+# $WslPath and $BaseFolder are empty in real use (the script then uses the Windows folder);
+# a test passes a stand-in and a test folder. They travel as encoded data, never as script text.
+function Get-ElevatedSwitchOnArguments([string]$WslPath = '', [string]$BaseFolder = '') {
+    $data = "`$dataWsl = '" + (ConvertTo-DataText $WslPath) + "'; `$dataBase = '" + (ConvertTo-DataText $BaseFolder) + "'`n"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($data + (Get-ElevatedSwitchOnScript)))
+    return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
+}
+
+# Windows PowerShell by its full path (the 64-bit one, so the elevated side sees the real System32).
+function Get-PowerShellPath {
+    $root = $env:SystemRoot
+    if (-not $root) { return '' }
+    $folder = 'System32'
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { $folder = 'Sysnative' }
+    $path = Join-Path (Join-Path (Join-Path $root $folder) 'WindowsPowerShell\v1.0') 'powershell.exe'
+    if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    return ''
+}
+
 # The one elevated step. Returns the exit code, or stops with "cancelled".
 # TEST ONLY: when the variable SOA_TEST_NO_ELEVATE is set this REFUSES to ask
 # for administrator rights (it can only ever refuse, so setting it by accident
 # is safe). Every test harness sets it.
 function Start-ElevatedWsl {
     if ($env:SOA_TEST_NO_ELEVATE) { Stop-Setup 'Test mode: not asking for administrator rights.' }
-    Assert-ProgramAllowed $script:WslProgram
     if (-not (Test-WslProgram)) { Stop-Setup 'wsl.exe was not found in the Windows folder, so WSL cannot be switched on here. This Windows may be too old or damaged for WSL.' }
+    $ps = Get-PowerShellPath
+    if (-not $ps) { Stop-Setup 'Windows PowerShell was not found in the Windows folder, so WSL cannot be switched on here.' }
+    $p = $null
     try {
-        $p = Start-Program $script:WslProgram '--install --no-distribution' 'elevated'
+        $p = Start-Program $ps (Get-ElevatedSwitchOnArguments) 'elevated'
     } catch {
         if ($_.Exception.Message -like 'TEST MODE*') { throw }
         Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on. Run this again and choose Yes when Windows asks.'
     }
     if ($null -eq $p) { Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on.' }
+    Save-SwitchOnProcess $p
     Wait-ForOurProcess $p $script:ElevatedLimitMs 'switch WSL on'
+    Save-Value 'switch-on-process' ''
     return $p.ExitCode
 }
 
@@ -576,6 +710,7 @@ function Resolve-FeatureMarker([string]$Value) {
 
 function Invoke-WslFeature {
     $marker = (Get-Saved)['feature-on']
+    if (-not $DryRun -and (Test-SwitchOnRunning)) { Stop-Setup 'Windows is still switching WSL on: wait for it to finish, then run this again.' }
     if (Test-WslReady) {
         Ok 'WSL is already switched on.'
         if ($marker -and -not $DryRun) { Save-Value 'feature-on' '' }
@@ -586,7 +721,7 @@ function Invoke-WslFeature {
     Say 'Windows will ask for your permission once, to switch it on.'
     if (-not (Confirm-Step 'Switch on WSL now?' $true)) { Stop-Setup 'OK. Run this again whenever you want to continue.' }
     if ($DryRun) { Dry 'run as administrator (the only elevated step): wsl.exe --install --no-distribution'; return }
-    $code = Invoke-WithSafeTemp { Start-ElevatedWsl }
+    $code = Start-ElevatedWsl
     $result = Resolve-FeatureExit $code
     if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $code). Try the steps at https://aka.ms/wsl, then run this again." }
     $stamp = Get-BootStamp

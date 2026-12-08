@@ -9,7 +9,7 @@ if not exist "%~dp0install-windows.ps1" (
     pause
     exit /b 1
 )
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps1" -UseLocalFiles %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps1" -UseLocalFiles
 set "SOA_SETUP_RC=%errorlevel%"
 if not "%SOA_SETUP_RC%"=="0" (
     echo.
