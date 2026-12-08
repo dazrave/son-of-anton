@@ -176,9 +176,11 @@ t_case 'link: not signed in, the list says so'
 fresh_home
 assert_contains "$(keys '11' | brain_link_step)" 'not signed in to GitHub'
 
-t_case 'link: a pasted address is downloaded'
-fresh_home; make_remote_brain pasted
-keys "12$STUB_GH_REMOTES/pasted.git\ny" | brain_link_step >/dev/null
+t_case 'link: a pasted https address is downloaded'
+fresh_home
+git config --global url."$STUB_GH_REMOTES/".insteadOf 'https://git.example.com/'
+mkdir -p "$STUB_GH_REMOTES/me"; make_remote_brain pasted; mv "$STUB_GH_REMOTES/pasted.git" "$STUB_GH_REMOTES/me/pasted.git"
+keys '12https://git.example.com/me/pasted.git\ny' | brain_link_step >/dev/null
 assert_eq "$(config_get BRAIN_DIR)" "$HOME/Work/pasted"
 t_case 'link: a pasted owner/name uses GitHub'
 fresh_home; signed_in; make_remote_brain shorty
@@ -194,8 +196,32 @@ assert_contains "$out" 'does not look like an address'
 t_case 'link: a bad address changes no settings'
 assert_eq "$(config_get BRAIN_DIR)" ''
 t_case 'link: an address that cannot be reached says why in plain words'
-out="$(keys "12$T_TMP/nothing-here.git\n" | brain_link_step)"
+fresh_home
+git config --global url."$T_TMP/nowhere/".insteadOf 'https://git.example.com/'
+out="$(keys '12https://git.example.com/me/none.git\n' | brain_link_step)"
 assert_contains "$out" 'could not download it'
+t_case 'link: a failed download leaves no folder behind'
+assert_eq "$(ls "$HOME/Work")" ''
+
+# addresses with sign-in details or helper syntax are refused up front
+for bad in 'https://user:pw123@github.com/o/n.git' 'https://token@github.com/o/n.git' 'ssh://user:pw123@github.com/o/n.git' \
+    'ssh://other@github.com/o/n.git' 'https::https://github.com/o/n.git' 'ext::sh -c x' 'file:///etc' '/abs/local/path' \
+    'git@github.com:o/n.git@evil' 'https://github.com/../x' '../x' 'http://github.com/o/n.git'; do
+    t_case "address: refused: $bad"
+    _brain_address_ok "$bad" && t_bad 'accepted' || t_ok
+done
+for good in 'https://github.com/o/n.git' 'https://github.com/o/n' 'git@github.com:o/n.git' 'ssh://git@github.com/o/n.git' 'o/n' 'me/my-brain.v2'; do
+    t_case "address: accepted: $good"
+    _brain_address_ok "$good" && t_ok || t_bad 'refused'
+done
+t_case 'address: a refused address downloads and stores nothing'
+fresh_home
+out="$(keys '12https://user:pw123@github.com/o/n.git\n' | brain_link_step)"
+assert_eq "$(config_get BRAIN_DIR)|$(ls "$HOME/Work")|$(cat "$HOME/.config/son-of-anton/config" 2>/dev/null | grep -c pw123)" '||0'
+t_case 'address: the refusal does not repeat the address'
+assert_not_contains "${out#*Paste the GitHub address}" 'user:pw123@github.com/o/n.git"'
+t_case 'address: the refusal explains in plain words'
+assert_contains "$out" 'does not look like an address'
 
 # ---- a folder already here (case 6) ----
 t_case 'folder: used as it is'
@@ -247,7 +273,7 @@ fresh_home
 out="$(keys '2\n' | brain_link_step)"
 assert_eq "$(gh_calls | grep -c create)|$(config_get BRAIN_DIR)" "0|$HOME/Work/my-brain"
 t_case 'new: not signed in explains how to add GitHub later'
-assert_contains "$out" 'GitHub sign-in'
+assert_contains "$out" 'Make a private copy on GitHub'
 t_case 'new: a GitHub failure leaves the local brain in place'
 fresh_home; signed_in
 out="$(STUB_GH_CREATE_FAIL=1 keys '2\ny' | STUB_GH_CREATE_FAIL=1 brain_link_step)"
@@ -311,5 +337,116 @@ t_case 'settings: check my folders adds a missing one'
 rm -rf "$HOME/Work/brain/memory"
 keys '2y0' | brain_settings >/dev/null
 assert_file "$HOME/Work/brain/memory"
+
+
+# ---- claiming a new folder safely ----
+t_case 'claim: a folder that appears after the name check is not adopted'
+fresh_home
+orig_dest="$(declare -f _brain_new_dest)"
+_brain_new_dest() {
+    local rc
+    mkdir -p "$HOME/Work"
+    case "$1" in my-brain) ;; *) ;; esac
+    BRAIN_DEST="$HOME/Work/$1"
+    mkdir -p "$BRAIN_DEST" && printf 'someone else\n' >"$BRAIN_DEST/theirs.txt"
+    return 0
+}
+out="$(keys '2\n' | brain_link_step)"
+assert_contains "$out" 'already something called my-brain'
+t_case 'claim: the other folder is untouched and not made into a brain'
+assert_eq "$(ls -A "$HOME/Work/my-brain")" 'theirs.txt'
+t_case 'claim: nothing was remembered'
+assert_eq "$(config_get BRAIN_DIR)" ''
+t_case 'claim: a link put in the way is refused and not followed'
+fresh_home; mkdir -p "$T_TMP/elsewhere"
+_brain_new_dest() { BRAIN_DEST="$HOME/Work/$1"; ln -s "$T_TMP/elsewhere" "$BRAIN_DEST"; return 0; }
+keys '2\n' | brain_link_step >/dev/null
+assert_eq "$(find "$T_TMP/elsewhere" -mindepth 1 | wc -l | tr -d ' ')" 0
+eval "$orig_dest"
+
+t_case 'claim: only the starter files are saved, nothing that appears meanwhile'
+fresh_home
+orig_scaffold="$(declare -f brain_scaffold)"
+brain_scaffold() {
+    local rc
+    eval "$(printf '%s\n' "$orig_scaffold" | sed '1s/^brain_scaffold/real_scaffold/')"
+    real_scaffold; rc=$?
+    printf 'stray\n' >"$(brain_dir)/stray.txt"
+    return "$rc"
+}
+keys '2\nn' | brain_link_step >/dev/null
+assert_eq "$(git -C "$HOME/Work/my-brain" ls-tree -r --name-only HEAD | grep -c stray)" 0
+t_case 'claim: the stray file is still there, untouched and unsaved'
+assert_eq "$(cat "$HOME/Work/my-brain/stray.txt")" stray
+eval "$orig_scaffold"
+
+t_case 'claim: setup runs while the brain lock is held'
+fresh_home
+orig_scaffold="$(declare -f brain_scaffold)"
+brain_scaffold() {
+    eval "$(printf '%s\n' "$orig_scaffold" | sed '1s/^brain_scaffold/real_scaffold/')"
+    soa_with_lock brain 0 true; echo "$?" >"$T_TMP/lockrc"
+    real_scaffold
+}
+keys '2\nn' | brain_link_step >/dev/null
+assert_eq "$(cat "$T_TMP/lockrc")" 75
+eval "$orig_scaffold"
+
+# ---- name: scope is explained, local is offered ----
+t_case 'name: the first-time question says other projects share it'
+fresh_home
+assert_contains "$(keys '\n\n' | setup_git_name_step)" 'other code project'
+t_case 'name: change offers just this brain'
+fresh_home; keys '3' | brain_link_step >/dev/null
+git config --global user.name 'Global Name'
+out="$(keys '0' | setup_git_name_change)"
+assert_contains "$out" 'Just for this brain'
+t_case 'name: just this brain sets only the local name'
+keys '1Local Name\n' | setup_git_name_change >/dev/null
+assert_eq "$(git -C "$HOME/Work/brain" config user.name)|$(git config --global user.name)" 'Local Name|Global Name'
+t_case 'name: everywhere changes the global name and says so'
+out="$(keys '2Everyone\n' | setup_git_name_change)"
+assert_eq "$(git config --global user.name)" Everyone
+t_case 'name: the everywhere choice is explained'
+assert_contains "$out" 'every code project'
+
+# ---- sign-in problems are not hidden ----
+t_case 'github: already signed in but git could not be connected says so'
+fresh_home; signed_in
+out="$(STUB_GH_SETUP_GIT_RC=1 setup_github_step </dev/null)"
+assert_contains "$out" 'could not connect GitHub to your notes'
+
+# ---- a local brain can get a private copy later ----
+t_case 'online: a local brain gets a private copy from Settings'
+fresh_home; signed_in; keys '3' | brain_link_step >/dev/null
+out="$(keys '\n' | brain_make_online_copy)"
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" rev-parse main 2>/dev/null)" "$(git -C "$HOME/Work/brain" rev-parse HEAD)"
+t_case 'online: it says it is private and sent'
+assert_contains "$out" 'Made a private copy on GitHub'
+t_case 'online: the call asked for a private copy'
+assert_contains "$(gh_calls)" '--private'
+t_case 'online: afterwards the brain is linked for later saves'
+assert_eq "$(git -C "$HOME/Work/brain" rev-parse --abbrev-ref 'main@{u}')" 'origin/main'
+t_case 'online: a brain that already has a copy is left alone'
+assert_contains "$(brain_make_online_copy)" 'already has a copy'
+t_case 'online: signed out, it offers to sign in first'
+fresh_home; keys '3' | brain_link_step >/dev/null
+assert_contains "$(keys 'n' | brain_make_online_copy)" 'sign in to GitHub first'
+t_case 'online: a GitHub failure is a plain message and returns 1'
+signed_in
+keys '\n' | STUB_GH_CREATE_FAIL=1 brain_make_online_copy >/dev/null; assert_rc $? 1
+t_case 'online: with nothing saved yet it says so'
+fresh_home; signed_in; mkdir -p "$HOME/Work/empty"; git init -q "$HOME/Work/empty"; config_set BRAIN_DIR "$HOME/Work/empty"
+assert_contains "$(keys '\n' | brain_make_online_copy)" 'Nothing is saved in your brain yet'
+t_case 'online: a copy that cannot be filled says it is empty, not "already there"'
+fresh_home; signed_in; keys '3' | brain_link_step >/dev/null
+out="$(keys '\n' | STUB_GH_REMOTE_REJECT=1 brain_make_online_copy)"
+assert_contains "$out" 'still empty'
+t_case 'online: Brain settings offers it'
+assert_contains "$(keys '0' | brain_settings)" 'Make a private copy on GitHub'
+
+t_case 'wording: no "repositories" or "merge" on any screen'
+bad=$(grep -nE "ui_(say|note|warn|tick|ask|confirm)[^#]*(repositor|[Mm]erge)" "$SOA_ROOT/lib/brain.sh" "$SOA_ROOT/lib/setup-github.sh" || true)
+assert_eq "$bad" ''
 
 t_finish

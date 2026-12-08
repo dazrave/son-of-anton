@@ -141,7 +141,7 @@ out="$(save 'yn')"
 t_case 'send: shows where it will go'
 assert_contains "$out" "$ORIGIN"
 t_case 'send: shows how many updates'
-assert_contains "$out" 'send 1 saved update(s)'
+assert_contains "$out" 'Send 1 save(s)'
 t_case 'send: answering no keeps GitHub unchanged'
 assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
 t_case 'send: the unsent commit is remembered, not lost'
@@ -152,7 +152,7 @@ out="$(save 'yy')"
 t_case 'send: answering yes sends everything saved'
 assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
 t_case 'send: counts every unsent commit'
-assert_contains "$out" 'send 2 saved update(s)'
+assert_contains "$out" 'Send everything listed above (2 save(s))'
 
 t_case 'send: the address hides a password'
 git -C "$BR" remote set-url origin "https://user:s3cretpw@example.invalid/x.git"
@@ -228,5 +228,233 @@ rm -rf "$BR"; git init -q "$BR"; git -C "$BR" symbolic-ref HEAD refs/heads/main
 mkdir -p "$BR/notes/daily"; printf 'x\n' >"$BR/notes/daily/first.md"
 save 'y' >/dev/null
 assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD 2>/dev/null)" 'notes/daily/first.md'
+
+
+# ---- confirmation hook: lets a test change things while "the person decides" ----
+eval "$(declare -f ui_confirm | sed '1s/^ui_confirm/real_ui_confirm/')"
+CONFIRM_HOOK=''
+ui_confirm() { [ -n "$CONFIRM_HOOK" ] && "$CONFIRM_HOOK" "$1"; real_ui_confirm "$@"; }
+save_hooked() { CONFIRM_HOOK="$1"; printf '%b' "$2" | brain_save_notes; CONFIRM_HOOK=''; }
+
+# ---- an AI working in the brain ----
+new_world
+printf 'n\n' >"$BR/notes/daily/ai.md"
+sleep 30 & holder=$!
+chat_register "$holder" "$BR" claude
+before="$(count)"
+out="$(save 'yn')"
+t_case 'active: saving is refused while an AI works in the brain'
+assert_contains "$out" 'An AI is working in your brain right now'
+t_case 'active: and nothing was saved'
+assert_eq "$(count)" "$before"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+rm -rf "$(state_dir)/running"
+t_case 'active: once it has finished, saving works'
+save 'yn' >/dev/null
+assert_eq "$(count)" "$((before + 1))"
+
+# ---- what is approved is what is saved ----
+new_world
+printf 'v1\n' >"$BR/notes/daily/live.md"
+change_note() { [ -f "$T_TMP/changed" ] || { printf 'v2\n' >"$BR/notes/daily/live.md"; : >"$T_TMP/changed"; }; }
+rm -f "$T_TMP/changed"
+out="$(save_hooked change_note 'yyn')"
+t_case 'changed: a note edited while deciding restarts the question'
+assert_contains "$out" 'changed while you were deciding'
+t_case 'changed: the new content is what was saved'
+assert_eq "$(git -C "$BR" show HEAD:notes/daily/live.md)" v2
+
+new_world
+printf 'fine\n' >"$BR/notes/daily/late.md"
+add_secret() { [ -f "$T_TMP/added" ] || { printf 'password: hunter22x\n' >>"$BR/notes/daily/late.md"; : >"$T_TMP/added"; }; }
+rm -f "$T_TMP/added"
+before="$(count)"
+out="$(save_hooked add_secret 'yyn')"
+t_case 'changed: a secret added after approval is not saved'
+assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD | grep -c late.md)" 0
+t_case 'changed: the person is told it looks private'
+assert_contains "$out" 'look private'
+
+# a note that keeps changing gives up rather than saving something unseen
+new_world
+printf 'a\n' >"$BR/notes/daily/busy.md"
+keep_changing() { printf '%s\n' "$RANDOM$RANDOM" >"$BR/notes/daily/busy.md"; }
+before="$(count)"
+out="$(save_hooked keep_changing 'yyyyyy')"
+t_case 'changed: notes that keep changing are never saved unseen'
+assert_eq "$(count)" "$before"
+t_case 'changed: and the person is told to try again'
+assert_contains "$out" 'kept changing'
+
+# ---- the send is exactly what was reviewed ----
+new_world
+printf 'reviewed\n' >"$BR/notes/daily/rev.md"
+advance_head() {
+    case "$1" in Send*) ;; *) return 0 ;; esac
+    git -C "$BR" rev-parse HEAD >"$T_TMP/reviewed"
+    printf 'late\n' >"$BR/notes/daily/after.md"
+    git -C "$BR" add notes/daily/after.md && git -C "$BR" commit -q -m late
+}
+save_hooked advance_head 'yy' >/dev/null
+t_case 'exact: only the reviewed save is sent when HEAD moves meanwhile'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(cat "$T_TMP/reviewed")"
+t_case 'exact: the later save was not sent'
+[ "$(git -C "$ORIGIN" rev-parse main)" != "$(git -C "$BR" rev-parse HEAD)" ] && t_ok || t_bad 'sent too much'
+
+new_world
+LOCKFILE="$(state_dir)/locks/brain.lock"
+mkdir -p "$(dirname "$LOCKFILE")"
+printf '#!/bin/sh\n( flock -n 9 && echo free || echo held ) 9>>"%s" >"%s"\n' "$LOCKFILE" "$T_TMP/lockstate" >"$ORIGIN/hooks/pre-receive"
+chmod +x "$ORIGIN/hooks/pre-receive"
+printf 'x\n' >"$BR/notes/daily/l.md"
+save 'yy' >/dev/null
+t_case 'exact: the send happens while the brain lock is held'
+assert_eq "$(cat "$T_TMP/lockstate" 2>/dev/null)" held
+
+new_world
+printf 'x\n' >"$BR/notes/daily/moved.md"
+move_dest() { case "$1" in Send*) git -C "$BR" config remote.origin.pushurl "$T_TMP/other-place.git" ;; esac; }
+git init -q --bare "$T_TMP/other-place.git"
+out="$(save_hooked move_dest 'yy')"
+t_case 'dest: an address changed while deciding stops the send'
+assert_contains "$out" 'address changed while you were deciding'
+t_case 'dest: and nothing was sent to either place'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)|$(git -C "$T_TMP/other-place.git" for-each-ref | wc -l | tr -d ' ')" '1|0'
+
+# ---- the real destination ----
+new_world
+git clone -q --bare "$ORIGIN" "$T_TMP/pushdest.git"
+git -C "$T_TMP/pushdest.git" branch extra main
+git init -q --bare "$T_TMP/evil.git"
+git -C "$BR" remote add evil "$T_TMP/evil.git"
+git -C "$BR" config remote.origin.pushurl "$T_TMP/pushdest.git"
+git -C "$BR" config remote.pushDefault evil
+git -C "$BR" config branch.main.pushRemote evil
+git -C "$BR" config push.default matching
+git -C "$BR" config remote.origin.mirror true
+git -C "$BR" config push.followTags true
+git -C "$BR" tag -a v1 -m v1
+printf 'x\n' >"$BR/notes/daily/dest.md"
+out="$(save 'yy')"
+t_case 'dest: the address shown is the real push address'
+assert_contains "$out" "$T_TMP/pushdest.git"
+t_case 'dest: the save arrived there'
+assert_eq "$(git -C "$T_TMP/pushdest.git" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+t_case 'dest: nothing went to the other configured places'
+assert_eq "$(git -C "$T_TMP/evil.git" for-each-ref | wc -l | tr -d ' ')" 0
+t_case 'dest: mirror mode did not delete other branches online'
+assert_eq "$(git -C "$T_TMP/pushdest.git" rev-parse --verify -q extra >/dev/null && echo kept)" kept
+t_case 'dest: tags are not sent along'
+assert_eq "$(git -C "$T_TMP/pushdest.git" tag | wc -l | tr -d ' ')" 0
+
+# ---- earlier saves travel only in plain sight ----
+new_world
+printf 'old\n' >"$BR/notes/daily/old.md"; printf 'oldcode\n' >"$BR/code/old.txt"
+git -C "$BR" add -A && git -C "$BR" commit -q -m 'older save'
+printf 'today\n' >"$BR/notes/daily/today.md"
+remote_before="$(git -C "$ORIGIN" rev-parse main)"
+out="$(save 'y\n')"
+t_case 'earlier: the earlier saves are listed in plain words'
+assert_contains "$out" 'These earlier saves will be sent too'
+t_case 'earlier: with their files, even outside the notes'
+assert_contains "$out" 'code/old.txt'
+t_case 'earlier: Enter alone does not send them'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$remote_before"
+t_case 'earlier: a clear yes sends them'
+save 'y' >/dev/null; printf 'again\n' >"$BR/notes/daily/again.md"
+save 'yy' >/dev/null
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+
+new_world
+printf 'password: hunter22x\n' >"$BR/notes/daily/leak.md"
+git -C "$BR" add -f notes/daily/leak.md && git -C "$BR" commit -q -m 'oops'
+git -C "$BR" rm -q notes/daily/leak.md && git -C "$BR" commit -q -m 'removed it'
+printf 'today\n' >"$BR/notes/daily/today.md"
+remote_before="$(git -C "$ORIGIN" rev-parse main)"
+out="$(save 'yy')"
+t_case 'outgoing: a secret in an earlier save (deleted later) stops the send'
+assert_contains "$out" 'nothing was sent'
+t_case 'outgoing: the file is named'
+assert_contains "$out" 'notes/daily/leak.md'
+t_case 'outgoing: nothing reached GitHub'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$remote_before"
+
+new_world
+printf 'old\n' >"$BR/notes/daily/old.md"
+git -C "$BR" add -A && git -C "$BR" commit -q -m 'older save'
+out="$(save 'n')"
+t_case 'earlier: with nothing new to save, the earlier saves are still reviewed'
+assert_contains "$out" 'Nothing new to save'
+t_case 'earlier: and listed'
+assert_contains "$out" 'notes/daily/old.md'
+
+t_case 'failure: a send that did not happen is not reported as success'
+new_world
+printf 'x\n' >"$BR/notes/daily/o.md"
+mv "$ORIGIN" "$ORIGIN.away"
+printf 'yy' | brain_save_notes >/dev/null
+rc=$?
+mv "$ORIGIN.away" "$ORIGIN"
+assert_rc "$rc" 1
+
+# ---- no upstream: a specific destination ----
+new_world
+git -C "$BR" checkout -q -b feature
+printf 'f\n' >"$BR/notes/daily/f.md"
+out="$(save 'yn')"
+t_case 'upstream: a branch that is not online yet says so'
+assert_contains "$out" 'does not exist on GitHub yet'
+t_case 'upstream: it is not reported as already sent'
+assert_not_contains "$out" 'already on GitHub'
+t_case 'upstream: the destination is shown with its branch'
+assert_contains "$out" '(branch feature)'
+save 'y' >/dev/null
+printf 'g\n' >"$BR/notes/daily/g.md"
+save 'yy' >/dev/null
+t_case 'upstream: a yes makes the branch online'
+assert_eq "$(git -C "$ORIGIN" rev-parse feature 2>/dev/null)" "$(git -C "$BR" rev-parse HEAD)"
+t_case 'upstream: and remembers where it went'
+assert_eq "$(git -C "$BR" rev-parse --abbrev-ref 'feature@{u}' 2>/dev/null)" 'origin/feature'
+
+new_world
+git init -q --bare "$T_TMP/second.git"
+git -C "$BR" remote add second "$T_TMP/second.git"
+git -C "$BR" checkout -q -b elsewhere
+printf 'e\n' >"$BR/notes/daily/e.md"
+out="$(save 'y2y')"
+t_case 'upstream: with several GitHub copies the person chooses one'
+assert_contains "$out" 'Which GitHub copy'
+t_case 'upstream: the chosen copy gets the save'
+assert_eq "$(git -C "$T_TMP/second.git" rev-parse elsewhere 2>/dev/null)" "$(git -C "$BR" rev-parse HEAD)"
+t_case 'upstream: the other copy gets nothing'
+assert_eq "$(git -C "$ORIGIN" rev-parse --verify -q elsewhere >/dev/null && echo got)" ''
+
+# ---- renames ----
+new_world
+git -C "$BR" mv notes/daily/a.md notes/daily/a2.md
+before="$(count)"
+save 'yn' >/dev/null
+t_case 'rename: both halves are saved'
+assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD | grep -c 'notes/daily/a')" 1
+t_case 'rename: the new name is in, the old one is out'
+assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD | grep 'notes/daily/a')" 'notes/daily/a2.md'
+t_case 'rename: nothing is left half done'
+assert_eq "$(git -C "$BR" status --porcelain)" ''
+
+new_world
+git -C "$BR" mv notes/daily/a.md notes/daily/b.md
+printf 'password: hunter22x\n' >>"$BR/notes/daily/b.md"
+save 'yn' >/dev/null
+t_case 'rename: the secret check covers the new name too'
+assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD | grep -c 'notes/daily/b.md')" 0
+
+new_world
+git -C "$BR" mv code/app.txt notes/daily/app.txt
+before="$(count)"
+out="$(save 'yn')"
+t_case 'rename: moving a file in from outside the notes is refused'
+assert_contains "$out" 'already lined up'
+t_case 'rename: and the move is left staged, untouched'
+assert_eq "$(git -C "$BR" diff --cached --name-status --no-renames | sort | tr '\n' ' ')" "$(printf 'A\tnotes/daily/app.txt D\tcode/app.txt ')"
 
 t_finish

@@ -76,6 +76,7 @@ brain_scaffold() {
     tdir="$(_brain_template_dir)"
     BRAIN_ADDED=0
     BRAIN_SKIPPED=0
+    BRAIN_CREATED=()
     [ -d "$tdir" ] || return 1
     while IFS= read -r -d '' src; do
         rel="${src#"$tdir"/}"
@@ -84,6 +85,7 @@ brain_scaffold() {
         if ! _brain_dest_safe "$rel"; then BRAIN_SKIPPED=$((BRAIN_SKIPPED + 1)); continue; fi
         if mkdir -p -- "$(dirname "$dest")" && _brain_copy_new "$src" "$dest"; then
             BRAIN_ADDED=$((BRAIN_ADDED + 1))
+            BRAIN_CREATED+=("$rel")
         else
             BRAIN_SKIPPED=$((BRAIN_SKIPPED + 1))
         fi
@@ -120,14 +122,15 @@ _brain_make_folders() {
     tdir="$(_brain_template_dir)"
     _brain_find_missing
     BRAIN_ADDED=0
+    BRAIN_FAILED=0
     for ((i = 0; i < ${#BRAIN_MISSING[@]}; i++)); do
         dir="${BRAIN_MISSING[i]}"
         rel="${dir#"$root"/}"
-        mkdir -p -- "$dir" || { ui_warn "I could not make the folder $rel."; continue; }
+        mkdir -p -- "$dir" || { ui_warn "I could not make the folder $rel."; BRAIN_FAILED=$((BRAIN_FAILED + 1)); continue; }
         BRAIN_ADDED=$((BRAIN_ADDED + 1))
         [ -f "$tdir/$rel/README.md" ] && _brain_copy_new "$tdir/$rel/README.md" "$dir/README.md"
     done
-    return 0
+    [ "$BRAIN_FAILED" -eq 0 ]
 }
 
 # Lists missing folders and adds them after a yes. 0 = all there afterwards.
@@ -145,7 +148,10 @@ brain_check_folders() {
     ui_say 'Your brain is missing these folders:'
     for ((i = 0; i < ${#BRAIN_MISSING[@]}; i++)); do ui_note "  ${BRAIN_MISSING[i]#"$root"/}"; done
     ui_confirm 'Add them now? Nothing that exists will be changed.' y || return 1
-    soa_with_lock brain 10 _brain_make_folders || return 1
+    if ! soa_with_lock brain 10 _brain_make_folders; then
+        ui_warn "Only $BRAIN_ADDED folder(s) could be added."
+        return 1
+    fi
     ui_tick "Added $BRAIN_ADDED folder(s)."
     return 0
 }
@@ -197,15 +203,14 @@ _brain_in_notes() {
 
 # BRAIN_CHANGED = changed or new files inside the note folders.
 _brain_changed_paths() {
-    local rec x
+    local rec
     BRAIN_CHANGED=()
     _brain_note_rels "$1" || return 0
     [ "${#BRAIN_NOTE_RELS[@]}" -gt 0 ] || return 0
+    # --no-renames: a move shows as its two halves, and both are kept.
     while IFS= read -r -d '' rec; do
-        x="${rec:0:1}"
         BRAIN_CHANGED+=("${rec:3}")
-        case "$x" in R|C) IFS= read -r -d '' _ ;; esac
-    done < <(git -C "$1" --literal-pathspecs status --porcelain=v1 -z --untracked-files=all -- "${BRAIN_NOTE_RELS[@]}" 2>/dev/null)
+    done < <(git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_NOTE_RELS[@]}" 2>/dev/null)
 }
 
 # Text safe to show: control characters become "?".
@@ -243,8 +248,8 @@ _brain_report() {
     behind="$(git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null)" || behind=0
     ahead="$(git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null)" || ahead=0
     [ "${behind:-0}" -gt 0 ] && [ -z "${BRAIN_WARNED:-}" ] && ui_warn "Your brain is $behind update(s) behind GitHub."
-    _brain_changed_paths "$dir"
-    unsaved="${#BRAIN_CHANGED[@]}"
+    _brain_plan_files "$dir"
+    unsaved="${#BRAIN_SAVE_FILES[@]}"
     [ "$unsaved" -gt 0 ] && ui_warn "$unsaved note file(s) have not been saved yet. Use Settings, then Save my notes now."
     [ "${ahead:-0}" -gt 0 ] && ui_warn "$ahead saved update(s) have not been sent to GitHub yet."
     return 0
@@ -258,7 +263,7 @@ _brain_update_locked() {
     git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 || return 0
     _brain_fetch "$dir" "$branch"
     if _brain_midway "$dir"; then
-        ui_warn 'A merge in your brain was never finished. Nothing was downloaded. Ask your AI to help finish it.'
+        ui_warn 'An update to your brain was never finished. Nothing was downloaded. Ask your AI to help finish it.'
         BRAIN_WARNED=1
     else
         _brain_try_pull "$dir" || BRAIN_WARNED=1
@@ -277,21 +282,91 @@ brain_update_at_launch() {
     return 0
 }
 
-# ---- Save my notes now ---------------------------------------------------
+
+# ---- private-looking text ---------------------------------------------------
 
 _BRAIN_SECRET_1='(password|passwd|secret|api[_-]?key|access[_-]?key|token|bearer)[[:space:]]*[:=][[:space:]]*[^[:space:]]{4,}'
 _BRAIN_SECRET_2='sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|eyJ[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY'
+# shellcheck disable=SC2016
+_BRAIN_RE_VAR='^\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$'
 
-# A matched text that is only a placeholder or a path is not a secret.
-_brain_placeholder() {
-    local m="${1,,}" val
-    case "$m" in
-        *'<'*|*'$'*|*'{{'*|*xxx*|*your_*|*changeme*|*redacted*|*todo*) return 0 ;;
+# Is the whole value V a placeholder (REST = the text after it on the line)?
+# Only a value that IS a placeholder counts; a placeholder word inside a
+# longer value does not.
+_brain_whole_placeholder() {
+    local v="$1" rest="$2" full after
+    v="${v#[\"\']}"
+    v="${v%[\"\',;.]}"
+    [[ "$v" =~ $_BRAIN_RE_VAR ]] && return 0
+    [[ "$v" =~ ^[xX*]+$ ]] && return 0
+    [[ "$v" =~ ^YOUR_[A-Z0-9_]*$ ]] && return 0
+    case "${v,,}" in changeme|redacted|todo) return 0 ;; esac
+    # shellcheck disable=SC2088
+    case "$v" in /*|./*|../*|'~/'*) return 0 ;; esac
+    full="$v$rest"
+    case "$v" in
+        '<'*) case "$full" in *'>'*) after="${full#*>}"; [[ -z "$after" || "$after" == [[:space:]]* ]] && return 0 ;; esac ;;
+        '{{'*) case "$full" in *'}}'*) after="${full#*'}}'}"; [[ -z "$after" || "$after" == [[:space:]]* ]] && return 0 ;; esac ;;
     esac
-    val="${m#*[:=]}"
-    val="${val#"${val%%[![:space:]]*}"}"
-    case "$val" in /*|./*|../*|'~'*) return 0 ;; esac
     return 1
+}
+
+# A key-shaped token whose body is only x's is a dummy.
+_brain_dummy_token() {
+    local b
+    case "$1" in
+        sk-*) b="${1#sk-}" ;; ghp_*) b="${1#ghp_}" ;; AKIA*) b="${1#AKIA}" ;; eyJ*) b="${1#eyJ}" ;;
+        *) return 1 ;;
+    esac
+    [[ "$b" =~ ^[xX*]+$ ]]
+}
+
+# Does LINE hold a "password: value" style secret? (words matched without
+# regard to case; the value is looked at as typed)
+_brain_line_secret_kv() {
+    local line="$1" low rest m start off=0 val
+    low="${line,,}"
+    [ "${#low}" -eq "${#line}" ] || line="$low"
+    while [[ "${low:off}" =~ $_BRAIN_SECRET_1 ]]; do
+        m="${BASH_REMATCH[0]}"
+        rest="${low:off}"
+        rest="${rest%%"$m"*}"
+        start=$((off + ${#rest}))
+        off=$((start + ${#m}))
+        m="${line:start:${#m}}"
+        val="${m#*[:=]}"
+        val="${val#"${val%%[![:space:]]*}"}"
+        _brain_whole_placeholder "$val" "${line:off}" || return 0
+    done
+    return 1
+}
+
+_brain_line_secret_token() {
+    local rest="$1" m
+    while [[ "$rest" =~ $_BRAIN_SECRET_2 ]]; do
+        m="${BASH_REMATCH[0]}"
+        _brain_dummy_token "$m" || return 0
+        rest="${rest#*"$m"}"
+    done
+    return 1
+}
+
+# Reads text on standard input. 0 = something private-looking was found.
+_brain_stream_secret() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        _brain_line_secret_kv "$line" && return 0
+        _brain_line_secret_token "$line" && return 0
+    done < <(grep -aEi -e "$_BRAIN_SECRET_1|$_BRAIN_SECRET_2")
+    return 1
+}
+
+_BRAIN_MAX_CHECK=2097152
+
+# A file too big to check counts as private-looking (it is left out).
+_brain_looks_secret() {
+    [ "$(wc -c <"$1" 2>/dev/null || echo 0)" -le "$_BRAIN_MAX_CHECK" ] || return 0
+    _brain_stream_secret <"$1"
 }
 
 _brain_secret_name() {
@@ -301,13 +376,7 @@ _brain_secret_name() {
     return 1
 }
 
-_brain_looks_secret() {
-    local f="$1" m
-    while IFS= read -r m; do
-        _brain_placeholder "$m" || return 0
-    done < <(grep -aEio -e "$_BRAIN_SECRET_1" -- "$f" 2>/dev/null; grep -aEo -e "$_BRAIN_SECRET_2" -- "$f" 2>/dev/null)
-    return 1
-}
+# ---- Save my notes now ---------------------------------------------------
 
 # BRAIN_SAVE_FILES = what will be saved; BRAIN_LEFT_OUT = private-looking files.
 _brain_plan_files() {
@@ -323,6 +392,20 @@ _brain_plan_files() {
         else
             BRAIN_SAVE_FILES+=("$p")
         fi
+    done
+}
+
+# BRAIN_PLAN_SIG = each file to save with a fingerprint of its content, so
+# "what was approved" can be compared with "what is there now".
+_brain_plan_sig() {
+    local dir="$1" i p h
+    BRAIN_PLAN_SIG=''
+    for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
+        p="${BRAIN_SAVE_FILES[i]}"
+        if [ -L "$dir/$p" ]; then h="link:$(readlink "$dir/$p")"
+        elif [ -f "$dir/$p" ]; then h="$(git -C "$dir" hash-object --no-filters -- "$p" 2>/dev/null)"
+        else h=gone; fi
+        BRAIN_PLAN_SIG+="$p"$'\t'"$h"$'\n'
     done
 }
 
@@ -344,12 +427,16 @@ _brain_refuse_staged() {
     ui_note 'Save or set those aside first (your AI can help), then try again.'
 }
 
-# Checks, then lists what would be saved. 0 = ready, 1 = refused (said why),
-# 2 = nothing to save.
-_brain_save_plan() {
+# Everything that must be true before anything is saved. Checked again under
+# the lock right before saving, because time passes while a person decides.
+_brain_save_ready() {
     local dir="$1" key
+    if ai_active_in "$dir"; then
+        ui_warn 'An AI is working in your brain right now. Please try again when it has finished.'
+        return 1
+    fi
     if _brain_midway "$dir"; then
-        ui_warn 'A merge in your brain was never finished, so I cannot save yet. Ask your AI to help finish it.'
+        ui_warn 'An update to your brain was never finished, so I cannot save yet. Ask your AI to help finish it.'
         return 1
     fi
     _brain_note_rels "$dir" || return 1
@@ -361,120 +448,100 @@ _brain_save_plan() {
         return 1
     fi
     if _brain_staged_outside "$dir"; then _brain_refuse_staged; return 1; fi
-    _brain_plan_files "$dir"
+    return 0
+}
+
+# 0 = ready to ask, 1 = refused (said why), 2 = nothing to save.
+_brain_save_plan() {
+    _brain_save_ready "$1" || return 1
+    _brain_plan_files "$1"
+    _brain_plan_sig "$1"
     [ "${#BRAIN_SAVE_FILES[@]}" -gt 0 ] || return 2
     return 0
 }
 
 _brain_show_plan() {
     local i
-    ui_say "These ${#BRAIN_SAVE_FILES[@]} note file(s) will be saved:"
+    ui_say "These ${#BRAIN_SAVE_FILES[@]} note file(s) will be saved on this computer:"
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do ui_note "  $(_brain_show "${BRAIN_SAVE_FILES[i]}")"; done
-    if [ "${#BRAIN_LEFT_OUT[@]}" -gt 0 ]; then
-        ui_warn 'Left out because they look private (passwords or keys):'
-        for ((i = 0; i < ${#BRAIN_LEFT_OUT[@]}; i++)); do ui_note "  $(_brain_show "${BRAIN_LEFT_OUT[i]}")"; done
-    fi
+    _brain_show_leftovers
 }
 
-# Commit exactly BRAIN_SAVE_FILES. Under the brain lock; checks again first.
+_brain_show_leftovers() {
+    local i
+    [ "${#BRAIN_LEFT_OUT[@]}" -gt 0 ] || return 0
+    ui_warn 'Left out because they look private (passwords or keys), or are too big to check:'
+    for ((i = 0; i < ${#BRAIN_LEFT_OUT[@]}; i++)); do ui_note "  $(_brain_show "${BRAIN_LEFT_OUT[i]}")"; done
+}
+
+# Stage the approved files that exist (a removed file needs no staging: the
+# commit below takes its removal from the path itself).
+_brain_stage_existing() {
+    local dir="$1" i p
+    local -a present=()
+    for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
+        p="${BRAIN_SAVE_FILES[i]}"
+        { [ -e "$dir/$p" ] || [ -L "$dir/$p" ]; } && present+=("$p")
+    done
+    [ "${#present[@]}" -eq 0 ] && return 0
+    git -C "$dir" --literal-pathspecs add -- "${present[@]}" >/dev/null 2>&1
+}
+
+# Under the lock: check again, and save exactly what was approved.
+# 0 = saved (BRAIN_SAVED_SHA set), 3 = the notes changed since approval.
 _brain_save_commit() {
-    local dir="$1" msg
-    _brain_note_rels "$dir" || return 1
-    if _brain_staged_outside "$dir"; then _brain_refuse_staged; return 1; fi
+    local dir="$1" approved="$BRAIN_PLAN_SIG" msg
+    _brain_save_ready "$dir" || return 4
+    _brain_plan_files "$dir"
+    _brain_plan_sig "$dir"
+    [ "$BRAIN_PLAN_SIG" = "$approved" ] || return 3
     msg="Save notes $(date +%Y-%m-%d) (${#BRAIN_SAVE_FILES[@]} files)"
-    git -C "$dir" --literal-pathspecs add -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1
-    git -C "$dir" --literal-pathspecs commit --only --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1
+    _brain_stage_existing "$dir" || return 1
+    git -C "$dir" --literal-pathspecs commit --only --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1
+    BRAIN_SAVED_SHA="$(git -C "$dir" rev-parse --verify -q HEAD)"
 }
 
-# Where would a send go? Sets BRAIN_PUSH_REMOTE, _BRANCH, _NEW (needs -u),
-# _COUNT and _URL. Status 1 = nowhere to send.
-_brain_push_target() {
-    local dir="$1" url rest auth
-    BRAIN_PUSH_BRANCH="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)" || return 1
-    BRAIN_PUSH_REMOTE="$(git -C "$dir" config "branch.$BRAIN_PUSH_BRANCH.remote" 2>/dev/null)"
-    if git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 && [ -n "$BRAIN_PUSH_REMOTE" ]; then
-        BRAIN_PUSH_NEW=''
-        BRAIN_PUSH_COUNT="$(git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null)"
-    else
-        BRAIN_PUSH_REMOTE="$(git -C "$dir" remote 2>/dev/null | head -n 1)"
-        [ -n "$BRAIN_PUSH_REMOTE" ] || return 1
-        BRAIN_PUSH_NEW=1
-        BRAIN_PUSH_COUNT="$(git -C "$dir" rev-list --count HEAD --not "--remotes=$BRAIN_PUSH_REMOTE" 2>/dev/null)"
-    fi
-    url="$(git -C "$dir" remote get-url "$BRAIN_PUSH_REMOTE" 2>/dev/null)" || return 1
-    case "$url" in
-        *://*)
-            rest="${url#*://}"
-            auth="${rest%%/*}"
-            [ "${auth#*@}" != "$auth" ] && url="${url%%://*}://${rest#*@}" ;;
-    esac
-    BRAIN_PUSH_URL="$url"
-    return 0
-}
-
-_brain_send() {
-    local dir="$1" out rc
-    out="$(mktemp)" || return 1
-    if [ -n "$BRAIN_PUSH_NEW" ]; then
-        run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) env GIT_TERMINAL_PROMPT=0 git -C "$dir" push --quiet -u -- "$BRAIN_PUSH_REMOTE" "$BRAIN_PUSH_BRANCH" >"$out" 2>&1
-    else
-        run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) env GIT_TERMINAL_PROMPT=0 git -C "$dir" push --quiet >"$out" 2>&1
-    fi
+# One round: plan, ask, save. 0 = saved, 2 = nothing to save, 3 = changed
+# while deciding (ask again), anything else = stop.
+_brain_save_round() {
+    local dir="$1" rc
+    soa_with_lock brain 10 _brain_save_plan "$dir"
     rc=$?
-    if [ "$rc" -eq 0 ]; then
-        ui_tick 'Sent to GitHub.'
-    elif grep -qaiE 'rejected|non-fast-forward|fetch first' "$out"; then
-        ui_warn 'GitHub has newer notes than this computer, so nothing was sent. Close your AIs, open Son of Anton again to download them, then save again.'
-    else
-        ui_warn 'I could not reach GitHub just now (no internet, or you are not signed in). Your notes are safe on this computer.'
-    fi
-    rm -f "$out"
+    case "$rc" in
+        0) ;;
+        75) ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 1 ;;
+        *) return "$rc" ;;
+    esac
+    _brain_show_plan
+    ui_confirm "Save these ${#BRAIN_SAVE_FILES[@]} file(s)?" y || { ui_note 'Nothing was saved.'; return 1; }
+    soa_with_lock brain 10 _brain_save_commit "$dir"
+    rc=$?
+    [ "$rc" -eq 75 ] && { ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 1; }
+    [ "$rc" -eq 1 ] && ui_warn 'I could not save your notes. If this is the first time, check your name in Settings, GitHub sign-in.'
     return "$rc"
 }
 
-_brain_offer_send() {
-    local dir="$1"
-    if ! _brain_push_target "$dir"; then
-        ui_note 'Your brain is not linked to GitHub, so these notes are kept on this computer only.'
-        return 0
-    fi
-    if [ "${BRAIN_PUSH_COUNT:-0}" -eq 0 ]; then ui_tick 'Everything is already on GitHub.'; return 0; fi
-    ui_say "Ready to send $BRAIN_PUSH_COUNT saved update(s) to:"
-    ui_note "  $(_brain_show "$BRAIN_PUSH_URL")"
-    ui_confirm 'Send them to GitHub now?' y || { ui_note 'Not sent. They are saved here and will go next time.'; return 0; }
-    _brain_send "$dir"
-    return 0
-}
-
-# Settings, Save my notes now. 0 = notes saved (or nothing to save), 1 = not.
+# Settings, Save my notes now. 0 = done (saved, or nothing to save, and any
+# send finished or declined); 1 = something stopped it.
 brain_save_notes() {
-    local dir rc
+    local dir rc attempt
     dir="$(brain_dir)"
     if [ ! -d "$dir" ] || ! _brain_is_repo "$dir"; then
         ui_warn 'Your brain is not ready for saving yet. Choose Brain in Settings to link or make one.'
         return 1
     fi
-    soa_with_lock brain 10 _brain_save_plan "$dir"
-    rc=$?
+    BRAIN_SAVED_SHA=''
+    for attempt in 1 2 3; do
+        _brain_save_round "$dir"
+        rc=$?
+        [ "$rc" -eq 3 ] || break
+        ui_warn 'Your notes changed while you were deciding. Here is the new list.'
+    done
     case "$rc" in
-        0) ;;
-        2) ui_tick 'Nothing new to save.'; _brain_show_leftovers; _brain_offer_send "$dir"; return 0 ;;
-        75) ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 1 ;;
+        0) ui_tick "Saved ${#BRAIN_SAVE_FILES[@]} file(s) on this computer. Nothing has been sent to GitHub yet." ;;
+        2) ui_tick 'Nothing new to save.'; _brain_show_leftovers ;;
+        3) ui_warn 'Your notes kept changing, so nothing was saved. Please try again.'; return 1 ;;
         *) return 1 ;;
     esac
-    _brain_show_plan
-    ui_confirm "Save these ${#BRAIN_SAVE_FILES[@]} file(s)?" y || { ui_note 'Nothing was saved.'; return 1; }
-    if soa_with_lock brain 10 _brain_save_commit "$dir"; then
-        ui_tick "Saved ${#BRAIN_SAVE_FILES[@]} file(s)."
-    else
-        ui_warn 'I could not save your notes. If this is the first time, check your name in Settings, GitHub sign-in.'
-        return 1
-    fi
-    _brain_offer_send "$dir"
-    return 0
-}
-
-_brain_show_leftovers() {
-    [ "${#BRAIN_LEFT_OUT[@]}" -gt 0 ] || return 0
-    ui_warn "${#BRAIN_LEFT_OUT[@]} file(s) were left out because they look private."
+    _brain_offer_send "$dir" "$BRAIN_SAVED_SHA"
 }

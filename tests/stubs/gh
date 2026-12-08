@@ -14,7 +14,7 @@ signed() { [ -e "$home/gh-signed-in" ]; }
 case "${1:-} ${2:-}" in
     'auth status') signed && { echo 'Logged in to github.com'; exit 0; }; echo 'You are not logged in' >&2; exit 1 ;;
     'auth login') : >"$home/gh-signed-in"; echo '! First copy your one-time code: ABCD-1234'; exit "${STUB_GH_LOGIN_RC:-0}" ;;
-    'auth setup-git') exit 0 ;;
+    'auth setup-git') exit "${STUB_GH_SETUP_GIT_RC:-0}" ;;
     'api user') signed || exit 1; echo 'tester'; exit 0 ;;
     'repo list')
         signed || exit 1
@@ -35,6 +35,7 @@ case "${1:-} ${2:-}" in
         done
         mkdir -p "$remotes"
         git init -q --bare "$remotes/$name.git"
+        if [ "${STUB_GH_REMOTE_REJECT:-0}" = 1 ]; then printf '#!/bin/sh\nexit 1\n' >"$remotes/$name.git/hooks/pre-receive"; chmod +x "$remotes/$name.git/hooks/pre-receive"; fi
         git -C "$src" remote add origin "$remotes/$name.git" ;;
     *) echo "stub gh: unsupported: $*" >&2; exit 2 ;;
 esac

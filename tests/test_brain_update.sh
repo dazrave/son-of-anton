@@ -136,10 +136,21 @@ kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 rm -rf "$(state_dir)/running"
 
 t_case 'active: a process named claude in the brain blocks the pull'
-ln -sf "$(command -v sleep)" "$T_TMP/bin/claude"
-( cd "$BR" && exec claude 30 ) & proc=$!
-sleep 0.3
+# A copy of bash named claude (a copy of sleep fails on systems whose
+# coreutils check their own name). Wait until it is visibly in place.
+cp "$(command -v bash)" "$T_TMP/bin/claude"
+( cd "$BR" && exec claude -c 'sleep 60; :' ) & proc=$!
+want="$(resolve_path "$BR")"
+ready=0
+for _ in $(seq 1 200); do
+    if [ "$(cat "/proc/$proc/comm" 2>/dev/null)" = claude ] && [ "$(readlink "/proc/$proc/cwd" 2>/dev/null)" = "$want" ]; then ready=1; break; fi
+    sleep 0.05
+done
+[ "$ready" = 1 ] && t_ok || t_bad 'the stand-in process never showed up in /proc'
+t_case 'active: the stand-in is seen by ai_active_in'
+ai_active_in "$BR" && t_ok || t_bad 'not detected'
 brain_update_at_launch >/dev/null
+t_case 'active: and nothing was pulled'
 assert_eq "$(head_of "$BR")" "$before"
 kill "$proc" 2>/dev/null; wait "$proc" 2>/dev/null
 rm -f "$T_TMP/bin/claude"
@@ -177,7 +188,7 @@ git -C "$BR" fetch -q
 printf 'a half merge\n' >"$BR/.git/MERGE_HEAD.tmp"
 printf '%s\n' "$(head_of "$BR")" >"$BR/.git/MERGE_HEAD"
 out="$(brain_update_at_launch)"
-assert_contains "$out" 'merge in your brain was never finished'
+assert_contains "$out" 'update to your brain was never finished'
 t_case 'warn: a half-finished merge stops the pull'
 assert_eq "$([ -f "$BR/notes/daily/g.md" ] && echo pulled)" ''
 rm -f "$BR/.git/MERGE_HEAD" "$BR/.git/MERGE_HEAD.tmp"
@@ -195,6 +206,13 @@ out="$(brain_update_at_launch)"
 assert_contains "$out" '1 note file(s) have not been saved'
 t_case 'warn: never commits on its own'
 assert_eq "$(head_of "$BR")" "$before"
+
+t_case 'warn: ignored and private-looking files do not count as unsaved notes'
+new_world
+printf '*.tmp\n' >"$BR/.git/info/exclude"
+printf 'x\n' >"$BR/notes/daily/scratch.tmp"
+printf 'password: hunter22x\n' >"$BR/notes/daily/pw.md"
+assert_not_contains "$(brain_update_at_launch)" 'have not been saved'
 
 t_case 'warn: saved notes not sent to GitHub'
 new_world

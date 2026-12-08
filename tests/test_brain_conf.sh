@@ -110,6 +110,20 @@ for w in 'dated note' 'One page per project' 'Never store secrets' 'Save notes b
     case "$a" in *"$w"*) ;; *) ok=0 ;; esac
 done
 assert_eq "$ok" 1
+t_case 'template: AGENTS.md sends AIs to the folders in brain.conf'
+assert_contains "$a" 'Read `brain.conf`'
+t_case 'template: AGENTS.md gives the planned month layout'
+assert_contains "$a" 'YYYY-MM/YYYY-MM-DD.md'
+t_case 'template: AGENTS.md says nothing saves itself'
+assert_contains "$a" 'Nothing is saved automatically'
+t_case 'template: README does not imply automatic saving'
+assert_contains "$(cat "$SOA_ROOT/template/brain/README.md")" 'Nothing is saved automatically'
+t_case 'template: every default folder is named in AGENTS.md'
+ok=1
+for d in notes/daily notes/topics notes/incidents devices projects memory; do
+    case "$a" in *"$d"*) ;; *) ok=0 ;; esac
+done
+assert_eq "$ok" 1
 t_case 'template: every note folder has a README'
 ok=1
 for d in notes/daily notes/topics notes/incidents devices projects memory; do
