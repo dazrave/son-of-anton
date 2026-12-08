@@ -203,9 +203,22 @@ name_section="$(section "$text" 'Giving it your own name')"
 # name_ok TEXT MAX: the section states the real limit, the real labels, and the places.
 name_ok() {
     local body="$1" max="$2"
-    has_all "$body" "1 to $max characters" 'At least one letter or number' 'What would you like to call it?' \
+    has_all "$body" "1 to $max characters" 'What would you like to call it?' \
         'It is called:' '`Change it`' "\`Back to $SOA_NAME_DEFAULT\`" 'puts it back' || return 1
     nums_ok "$body" characters "$max" || return 1
+    # The rule for a name, as the code applies it (checked against the code below).
+    has_all "$body" 'At least one letter, number or other character, such as an accented letter or an emoji' \
+        'only of spaces and the punctuation and symbols on an English keyboard' || return 1
+    [[ "$body" != *'At least one letter or number.'* ]] || return 1
+    # Cleaning, as the code does it.
+    has_all "$body" 'Extra spaces are tidied up and unseen control characters are removed' || return 1
+    # Where it deliberately does not show, under its own heading.
+    has_all "$body" '**Where it does not show, on purpose.**' || return 1
+    [[ "$body" != *'Where it also shows'* ]] || return 1
+    # How the name reaches another computer: two steps.
+    has_all "$body" 'on this computer only to start with' 'the next time you send your brain with **Save my notes now**' \
+        'the next time it downloads your brain when you open Son of Anton there' 'needs the internet' 'waits if an AI is busy' || return 1
+    [[ "$body" != *'as soon as you change it'* ]] || return 1
     # Where it deliberately does not show.
     has_all "$body" 'The installer' 'the `soa` command' 'Please run the Son of Anton installer again' 'the label of the desktop shortcut' || return 1
     # Where it does show.
@@ -215,13 +228,35 @@ t_case 'README: the name limit is the constant in lib/name.sh'
 [ "$SOA_NAME_MAX" -gt 0 ] && name_ok "$name_section" "$SOA_NAME_MAX" && t_ok || t_bad 'name section differs from the code'
 t_case 'README drift: a different name length is caught'
 ! name_ok "$name_section" $((SOA_NAME_MAX + 1)) && t_ok || t_bad 'not caught'
+t_case 'name rule (behaviour): spaces and control characters are tidied as the README says'
+assert_eq "$(name_clean "  Zed   Two$(printf '\001')  ")" 'Zed Two'
+t_case 'name rule (behaviour): an emoji alone and an accented letter alone are accepted; only punctuation is refused'
+okv=''
+for n in '😀' 'é' 'Zed' '7'; do _name_clean_into "$n"; _name_why; [ -z "$NAME_WHY" ] || okv+=" refused:$n"; done
+for n in '!!!' '$ +' '   '; do _name_clean_into "$n"; _name_why; [ -n "$NAME_WHY" ] || okv+=" accepted:$n"; done
+[ -z "$okv" ] && t_ok || t_bad "$okv"
+t_case 'README drift: "kept unchanged" for spaces and control characters is caught'
+mut="${name_section/Extra spaces are tidied up and unseen control characters are removed/Extra spaces and control characters are kept unchanged}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'README drift: "Where it also shows" in place of the does-not-show heading is caught'
+mut="${name_section/Where it does not show, on purpose./Where it also shows.}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'README drift: the old "at least one letter or number" rule is caught'
+mut="${name_section/At least one letter, number or other character, such as an accented letter or an emoji./At least one letter or number.}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'README drift: "follows you as soon as you change it" is caught'
+mut="${name_section/It goes online the next time you send your brain/It follows you as soon as you change it. It goes online the next time you send your brain}"
+mut="${mut/the next time you send your brain with **Save my notes now**/as soon as you change it}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'README: the tone section tells the same two-step story as the name section'
+has_all "$(section "$text" 'How your AI talks')" 'on this computer only to start with' 'the next time you send your brain with **Save my notes now**' 'the next time it downloads your brain' && t_ok || t_bad 'differs'
 t_case 'README drift: a name section that omits the shortcut or the installer messages is caught'
 mut="${name_section/, and the label of the desktop shortcut/}"
 [ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
 mut="${name_section/Please run the Son of Anton installer again/some message}"
 [ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
-t_case 'name: the "does not show" places are really kept in the code (installer messages and shortcut label)'
-grep -rqF 'Son of Anton installer again' "$SOA_ROOT/lib" "$SOA_ROOT/bin" && grep -qF 'shortcut' "$SOA_ROOT/lib/name.sh" && t_ok || t_bad 'code differs'
+t_case 'name: the "run the installer again" messages in the code keep the original name'
+grep -rqF 'Son of Anton installer again' "$SOA_ROOT/lib" "$SOA_ROOT/bin" && t_ok || t_bad 'code differs'
 t_case 'name: the Settings row, the screen text and the wizard label are the ones the README quotes'
 grep -q "'N|Name|what you call it'" "$SOA_ROOT/lib/setup.sh" && grep -q "What I am called" "$SOA_ROOT/lib/name.sh" && grep -q "What to call it" "$SOA_ROOT/lib/setup.sh" && t_ok || t_bad 'code differs'
 t_case 'README: Known limits says the desktop shortcut does not take the name'
@@ -419,6 +454,7 @@ drive setup_wizard_ai_step '0'; assert_rc "$DRIVE_RC" 1
 
 t_case 'setup controls: A shortcut: Enter says yes and makes it'
 printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+# shellcheck disable=SC2031
 export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
 drive_here setup_shortcut_step '\n'
 [ "$DRIVE_RC" = 0 ] && [ -f "$XDG_DATA_HOME/applications/son-of-anton.desktop" ] && t_ok || t_bad "rc=$DRIVE_RC"
@@ -614,5 +650,36 @@ mut="${text/either stops and says it looks cut off, or does nothing at all and s
 [ "$mut" != "$text" ] && ! download_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: "checked for completeness" anywhere is caught'
 ! download_ok "$text"$'\n''The download is checked for completeness.' && t_ok || t_bad 'not caught'
+
+# The shortcut label is the brain's name, not the assistant's: run the real step.
+shortcut_label_check() {   # prints the Name= line of the shortcut the real step makes
+    local desk="$XDG_DATA_HOME/applications/son-of-anton.desktop"
+    rm -f "$desk"
+    printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+    # shellcheck disable=SC2030
+    ( export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
+      if [ -n "${1:-}" ]; then
+          sed 's/name="\$(config_get BRAIN_NAME)"/name="$(soa_name)"/' "$SOA_ROOT/lib/setup-shortcut.sh" >"$T_TMP/shortcut-copy.sh"
+          # shellcheck source=/dev/null
+          source "$T_TMP/shortcut-copy.sh"
+      fi
+      printf '\n' | setup_shortcut_step >/dev/null 2>&1 )
+    grep -m1 '^Name=' "$desk" 2>/dev/null
+}
+label_ok() { [[ "$1" == *Alpha* && "$1" != *Zed* ]]; }
+new_brain
+printf 'NAME=Zed\n' >>"$BR/brain.conf"
+config_set BRAIN_NAME Alpha
+name_load
+t_case 'name: the test set-up really has a brain called Alpha and an assistant called Zed'
+assert_eq "$(soa_name)-$(config_get BRAIN_NAME)" 'Zed-Alpha'
+t_case 'name: the real shortcut step labels the shortcut with the brain name (Alpha), not the assistant (Zed)'
+label="$(shortcut_label_check)"
+label_ok "$label" && t_ok || t_bad "label=[$label]"
+t_case 'name drift: a shortcut step switched to the assistant name is caught (on a copy of the step)'
+label="$(shortcut_label_check copy)"
+[ -n "$label" ] && ! label_ok "$label" && t_ok || t_bad "label=[$label]"
+t_case 'name (static check): the Windows shortcut takes its name from BRAIN_NAME in the settings file'
+grep -q 'function Get-BrainName' "$SOA_ROOT/install-windows.ps1" && grep -q '\^BRAIN_NAME=' "$SOA_ROOT/install-windows.ps1" && grep -q '"\$brain.lnk"' "$SOA_ROOT/install-windows.ps1" && t_ok || t_bad 'differs'
 
 t_finish

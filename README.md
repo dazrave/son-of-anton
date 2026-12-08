@@ -295,7 +295,7 @@ When you switch one on, its opposite goes off and the screen says so. So the one
 
 **In my own words.** In Settings there is one more row, `In my own words`. Type one line, up to 200 characters, such as `Call me Sam`. Type `-` on its own to clear it. This row is not in the first-time setup.
 
-- **It is kept in your brain,** in its settings file, so it goes wherever your brain goes. Once your brain is saved online, it follows you to your other computers.
+- **It is kept in your brain,** in its settings file, on this computer only to start with. It goes online the next time you send your brain with **Save my notes now** (Settings, then `7`), which asks before it sends. Your other computer gets it the next time it downloads your brain when you open Son of Anton there. That needs the internet, and it waits if an AI is busy in the brain.
 - **A change shows from your next new chat.** A chat you carry on keeps what it had.
 - It changes how your AI talks. It does not change what your AI is allowed to do. That is still [Careful mode](#careful-mode-honestly).
 - New chats, project chats, helpers and the main AI in Pair up are told how to talk. The second AI in Pair up is not.
@@ -310,7 +310,7 @@ You are asked once, in step 4 of [the first-time setup](#the-first-time-you-open
 
 **The rules for a name.**
 - One line, 1 to 30 characters.
-- At least one letter or number.
+- At least one letter, number or other character, such as an accented letter or an emoji. A name made only of spaces and the punctuation and symbols on an English keyboard (such as `!!!`) is refused.
 - Extra spaces are tidied up and unseen control characters are removed.
 - A name that breaks a rule is refused with a short reason, and you are asked again.
 - Typing the original name, Son of Anton, puts it back.
@@ -319,7 +319,7 @@ You are asked once, in step 4 of [the first-time setup](#the-first-time-you-open
 
 **Where it does not show, on purpose.** The installer, the `soa` command (and `soa --help` and `soa --version`), the messages that say "Please run the Son of Anton installer again", and the label of the desktop shortcut.
 
-**Where it is kept.** In your brain's settings file, so it goes wherever your brain goes. Once your brain is saved online, it follows you to your other computers. Changing it does not change your brain's own name.
+**Where it is kept.** In your brain's settings file, on this computer only to start with. It goes online the next time you send your brain with **Save my notes now** (Settings, then `7`), which asks before it sends. Your other computer gets it the next time it downloads your brain when you open Son of Anton there. That needs the internet, and it waits if an AI is busy in the brain. Changing it does not change your brain's own name.
 
 ## Keeping your computer tidy
 
