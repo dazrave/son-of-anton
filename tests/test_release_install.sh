@@ -197,4 +197,34 @@ new_origin; inst
 inst --dry-run
 assert_contains "$IO" 'already downloaded and healthy'
 
+t_case 'a dry run whose fetch fails still says healthy (a failed fetch is not "cannot update")'
+new_origin; inst
+mv "$origin" "$origin.away"
+inst --dry-run
+mv "$origin.away" "$origin"
+assert_contains "$IO" 'already downloaded and healthy'
+assert_not_contains "$IO" 'cannot be updated in place'
+
+t_case 'a dry run stopped with TERM removes its throwaway folder'
+new_origin; inst
+ls "$TMPDIR" >"$T_TMP/tmp-before"
+real_git="$(command -v git)"
+t_stub git <<EOS
+#!/bin/sh
+case "\$*" in *"fetch -q"*"theirs"*) : >"$T_TMP/fetch-started"; exec sleep 20 ;; esac
+exec $real_git "\$@"
+EOS
+rm -f "$T_TMP/fetch-started"
+( cd "$HOME" && SOA_REPO_URL="$origin" SOA_TTY="$T_TMP/answers" NO_COLOR=1 exec bash "$SOA_ROOT/install.sh" --yes --no-start --dry-run </dev/null >"$T_TMP/dry.out" 2>&1 ) &
+dry_pid=$!
+t_wait_for test -e "$T_TMP/fetch-started"
+ls "$TMPDIR" >"$T_TMP/tmp-during"
+kill -TERM "$dry_pid"
+wait "$dry_pid" 2>/dev/null
+ls "$TMPDIR" >"$T_TMP/tmp-after"
+[ "$(wc -l <"$T_TMP/tmp-during")" -gt "$(wc -l <"$T_TMP/tmp-before")" ] && t_ok || t_bad 'the throwaway folder was never made (test is vacuous)'
+t_case 'and nothing is left behind'
+assert_eq "$(cat "$T_TMP/tmp-after")" "$(cat "$T_TMP/tmp-before")"
+rm -f "$T_TMP/bin/git"
+
 t_finish

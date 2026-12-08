@@ -608,16 +608,27 @@ follow_stable() {
 # both histories are fetched into a throwaway folder and compared there. A
 # fetch that fails is never read as "cannot update".
 copy_cannot_update_dry() {
-    local d="$SOA_INSTALL_DIR" url up tmp rc=1
+    local d="$SOA_INSTALL_DIR" url up tmp pid rc=1
     url="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 1
     up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)"
     up="${up#origin/}"
     tmp="$(mktemp -d)" || return 1
+    pid=''
+    # The throwaway folder goes on Ctrl-C, hang-up and terminate too.
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 130' INT
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 143' TERM
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 129' HUP
     if git init -q --bare "$tmp/r" >/dev/null 2>&1 &&
-        git --git-dir="$tmp/r" fetch -q "$d" 'HEAD:refs/heads/mine' >/dev/null 2>&1 &&
-        net git --git-dir="$tmp/r" fetch -q "$url" "refs/heads/$up:refs/heads/theirs" >/dev/null 2>&1; then
-        git --git-dir="$tmp/r" merge-base --is-ancestor mine theirs >/dev/null 2>&1 || rc=0
+        git --git-dir="$tmp/r" fetch -q "$d" 'HEAD:refs/heads/mine' >/dev/null 2>&1; then
+        # In the background and waited for, so a signal is acted on at once.
+        net git --git-dir="$tmp/r" fetch -q "$url" "refs/heads/$up:refs/heads/theirs" >/dev/null 2>&1 &
+        pid=$!
+        if wait "$pid"; then
+            pid=''
+            git --git-dir="$tmp/r" merge-base --is-ancestor mine theirs >/dev/null 2>&1 || rc=0
+        fi
     fi
+    trap - INT TERM HUP
     rm -rf "$tmp"
     return "$rc"
 }

@@ -130,6 +130,15 @@ exit 0
 EOS
 done
 git -C "$installed" config core.hooksPath "$T_TMP/trace-hooks"
+# Prove the tripwire works first: a plain checkout in this same repository
+# leaves a hook line, so "no hook lines" below cannot pass for nothing.
+: >"$T_TMP/trace"
+git -C "$installed" checkout -q -b tripwire-probe
+git -C "$installed" checkout -q main
+t_case 'the tripwire sees an ordinary checkout in the installed copy'
+[ "$(grep -c '^post-checkout' "$T_TMP/trace")" -ge 2 ] && t_ok || t_bad 'the hook did not fire (the next check would prove nothing)'
+git -C "$installed" branch -q -D tripwire-probe
+t_case 'a stable that fails its self-check never touches the installed copy, not even for a moment'
 : >"$T_TMP/trace"
 before_files="$(git -C "$installed" ls-files -s | md5sum)"
 git -C "$seed" checkout -q -b stable-trace
