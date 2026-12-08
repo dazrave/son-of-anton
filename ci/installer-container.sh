@@ -33,13 +33,21 @@ run_as() {
 
 # Harness-only setup (not the installer's job): a user, and optionally sudo.
 pm_setup() {
+    local want_sudo="${1:-1}"
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update -q && apt-get install -y -q sudo
-    elif command -v dnf >/dev/null 2>&1; then dnf install -y -q sudo
-    elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive install sudo
-    elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm sudo
+        apt-get update -q || return 1
+        [ "$want_sudo" = 1 ] && { apt-get install -y -q sudo || return 1; }
+    elif command -v dnf >/dev/null 2>&1; then
+        # Fedora images ship neither su/runuser nor script: harness tools only.
+        dnf install -y -q util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        dnf install -y -q util-linux-script >/dev/null 2>&1 || true
+    elif command -v zypper >/dev/null 2>&1; then
+        zypper --non-interactive install util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -Sy --noconfirm util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
     fi
+    return 0
 }
 
 make_user() {
@@ -53,20 +61,32 @@ stage_source() {
     # A copy owned by the user (git refuses to clone a folder of another owner
     # in some setups, and /src is read-only).
     cp -a /src "$USER_HOME/src" && chown -R "$USER_NAME" "$USER_HOME/src"
-    # Answers for questions the package manager itself asks (dnf, zypper).
-    yes y | head -200 >"$USER_HOME/answers" && chown "$USER_NAME" "$USER_HOME/answers"
+    # Keystrokes for questions the package manager itself asks (dnf asks
+    # y/N; zypper asks r/t/a for GitHub's key, then y/n). Invalid keys are
+    # asked again, so zypper gets "a" and "y" alternately.
+    if command -v zypper >/dev/null 2>&1; then yes 'a
+y' | head -200 >"$USER_HOME/answers"; else yes y | head -200 >"$USER_HOME/answers"; fi
+    printf '#!/bin/bash\nexport SOA_REPO_URL=%s/src\nexec bash %s/src/install.sh --yes --no-start "$@"\n' "$USER_HOME" "$USER_HOME" >"$USER_HOME/run-install.sh"
+    chown "$USER_NAME" "$USER_HOME/answers" "$USER_HOME/run-install.sh"
 }
 
-INSTALL_ENV="SOA_REPO_URL=$USER_HOME/src SOA_TTY=$USER_HOME/answers"
-
+# The installer runs on a real terminal (a pty from script(1)), like a person
+# at a keyboard: dnf and zypper only ask their questions on a terminal.
 install_run() { # install_run LOGNAME [extra args]
-    local log="$OUT/install-$1.log"; shift
-    run_as "$INSTALL_ENV bash $USER_HOME/src/install.sh --yes --no-start $*" >"$log" 2>&1
-    return $?
+    local log="$OUT/install-$1.log" cmd
+    shift
+    cmd="runuser -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
+    command -v runuser >/dev/null 2>&1 || cmd="su -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
+    if command -v script >/dev/null 2>&1; then
+        script -qefc "$cmd" /dev/null <"$USER_HOME/answers" >"$log" 2>&1
+    else
+        echo "(no script(1): running without a terminal)" >"$log"
+        sh -c "$cmd" </dev/null >>"$log" 2>&1
+    fi
 }
 
 mode_sudo() {
-    pm_setup || { record FAIL "harness: could not install sudo"; return; }
+    pm_setup 1 || { record FAIL "harness: could not install sudo"; return; }
     make_user
     printf '%s ALL=(ALL) NOPASSWD:ALL\nDefaults:%s env_keep += "DEBIAN_FRONTEND"\n' "$USER_NAME" "$USER_NAME" >/etc/sudoers.d/tester
     chmod 440 /etc/sudoers.d/tester
@@ -96,7 +116,11 @@ mode_sudo() {
         || grep -q 'Everything else was already in place' "$OUT/install-second.log"; check "second run is a no-op" $?
     install_run check --check; check "install.sh --check healthy" $?
 
-    run_as 'timeout 90 soa --setup-only </dev/null' >"$OUT/setup-only.log" 2>&1
+    # Without a terminal soa only says it is ready (documented); SOA_INPUT=pipe
+    # is the documented way to feed it input, so end-of-input reaches the wizard.
+    run_as 'timeout 90 soa --setup-only </dev/null' >"$OUT/setup-noterminal.log" 2>&1
+    grep -q 'is ready. Open it in a terminal window' "$OUT/setup-noterminal.log"; check "soa --setup-only with no terminal says ready, no menu" $?
+    run_as 'SOA_INPUT=pipe timeout 90 soa --setup-only </dev/null' >"$OUT/setup-only.log" 2>&1
     local rc=$?
     [ "$rc" != 124 ]; check "soa --setup-only on end-of-input does not hang (exit $rc)" $?
     grep -q 'Setup was stopped before it finished.' "$OUT/setup-only.log"; check "setup-only says it was stopped" $?
@@ -104,6 +128,7 @@ mode_sudo() {
 
 mode_nosudo() {
     # No sudo installed at all; the user is not root.
+    pm_setup 0 || { record FAIL "harness: pm setup"; return; }
     make_user
     stage_source
     install_run nosudo
@@ -117,7 +142,7 @@ mode_nosudo() {
 mode_unsupported() {
     # Alpine has no apt, dnf, pacman, zypper or brew. Only bash is added so the
     # installer can start at all.
-    apk add --no-cache bash >/dev/null 2>&1 || true
+    apk add --no-cache bash util-linux-misc >/dev/null 2>&1 || apk add --no-cache bash >/dev/null 2>&1 || true
     make_user
     stage_source
     ls -A "$USER_HOME" | sort >"$OUT/home-before.txt"
