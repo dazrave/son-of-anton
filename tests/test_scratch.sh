@@ -273,6 +273,7 @@ cat >"$stubcmd" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n%s\n' "${SOA_SCRATCH:-}" "${TMPDIR:-}" >"$SEEN"
 if [ -n "${WAIT_FOR:-}" ]; then while [ ! -e "$WAIT_FOR" ]; do sleep 0.05; done; fi
+if [ -n "${STAMP_DIR:-}" ]; then mkdir -p "$SOA_SCRATCH/.soa-ended"; printf 'valuable\n' >"$SOA_SCRATCH/.soa-ended/valuable-file"; fi
 if [ -n "${TMP_MARK:-}" ]; then printf 'data\n' >"$SOA_SCRATCH/tmp/.soa-scratch"; fi
 if [ -n "${WRITE_KB:-}" ]; then head -c "$((WRITE_KB * 1024))" /dev/zero >"$SOA_SCRATCH/big.bin"; fi
 exit 0
@@ -360,6 +361,13 @@ ws="$(first_ws)"
 if [ -f "$ws/tmp/.soa-scratch" ] && grep -q '^ended=[0-9]' "$ws/.soa-ended"; then t_ok; else t_bad 'removed or not stamped'; fi
 clear_ws
 
+t_case 'item 2: a folder named like the ended stamp does not make the test folder empty'
+STAMP_DIR=1 run_chat
+scratch_chat_ended
+ws="$(first_ws)"
+if [ -f "$ws/.soa-ended/valuable-file" ]; then t_ok; else t_bad 'valuable file was removed'; fi
+clear_ws
+
 t_case 'chat end: a folder with files stays and gets an ended stamp'
 WRITE_KB=2 run_chat
 scratch_chat_ended
@@ -400,6 +408,39 @@ ws="$(sed -n 1p "$SEEN")"
 [ -d "$ws" ] && [ ! -e "$ws/.soa-ended" ] && t_ok || t_bad "ws=$ws"
 : >"$T_TMP/go"
 wait "$chat_bg"
+
+# item 1: a stamp name that holds anything but a regular file is never written or read
+stamp_case() {
+    local kind="$1" ws="$root/$N1" st rc1 rc2 rc3
+    mkws "$N1"
+    st="$ws/.soa-ended"
+    case "$kind" in
+        fifo) mkfifo "$st" ;;
+        linkfifo) mkfifo "$T_TMP/outside-fifo"; ln -s "$T_TMP/outside-fifo" "$st" ;;
+        dir) mkdir "$st" ;;
+        linkfile) printf 'ended=1\n' >"$T_TMP/outside-file"; ln -s "$T_TMP/outside-file" "$st" ;;
+    esac
+    run_limited 5 scratch_stamp_ended "$ws"; rc1=$?
+    run_limited 5 scratch_ended_epoch "$ws" >/dev/null; rc2=$?
+    case "$kind" in
+        fifo) [ -p "$st" ] && [ ! -L "$st" ] || rc1=99 ;;
+        linkfifo) [ -L "$st" ] && [ -p "$T_TMP/outside-fifo" ] || rc1=99 ;;
+        dir) [ -d "$st" ] && [ -z "$(find "$st" -mindepth 1 | head -n 1)" ] || rc1=99 ;;
+        linkfile) [ -L "$st" ] && [ "$(cat "$T_TMP/outside-file")" = 'ended=1' ] || rc1=99 ;;
+    esac
+    run_limited 5 scratch_remove "$ws"; rc3=$?
+    if [ "$rc1" -ne 124 ] && [ "$rc1" -ne 99 ] && [ "$rc2" -eq 1 ] && [ "$rc3" -ne 0 ] && [ "$rc3" -ne 124 ] && [ -f "$ws/file" ]; then t_ok; else t_bad "stamp=$rc1 read=$rc2 remove=$rc3"; fi
+    clear_ws
+    rm -f "$T_TMP/outside-fifo" "$T_TMP/outside-file"
+}
+t_case 'item 1: a FIFO at the stamp name is not written or read, and the folder is not cleared'
+stamp_case fifo
+t_case 'item 1: a link to a FIFO at the stamp name is not written or read, and the folder is not cleared'
+stamp_case linkfifo
+t_case 'item 1: a link to a plain file at the stamp name is not read through, and the folder is not cleared'
+stamp_case linkfile
+t_case 'item 1: a folder at the stamp name is not written into, and the folder is not cleared'
+stamp_case dir
 
 t_case 'item 6: a stalled scan of running programs counts as in use and returns promptly'
 mkws "$N1"

@@ -63,7 +63,8 @@ scratch_mountpoints() {
 
 _scratch_marker_get() {
     local file="$1" key="$2" line
-    [ -f "$file" ] || return 1
+    # Only a plain file is ever opened: never a link, FIFO, device or folder.
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         if [ "${line%%=*}" = "$key" ]; then printf '%s\n' "${line#*=}"; return 0; fi
     done <"$file"
@@ -79,10 +80,18 @@ scratch_ended_epoch() {
     printf '%s\n' "$v"
 }
 
-# scratch_stamp_ended PATH: write the ended stamp (now) unless one exists.
-# Noclobber means a link or an existing file is never written through.
+# scratch_stamp_ended PATH: write the ended stamp (now), but only when nothing
+# at all exists at that name. Anything already there is never written to.
 scratch_stamp_ended() {
-    ( set -C; printf 'ended=%s\n' "$(_scratch_now)" >"$1/.soa-ended" ) 2>/dev/null
+    local f="$1/.soa-ended"
+    [ ! -e "$f" ] && [ ! -L "$f" ] || return 1
+    ( set -C; printf 'ended=%s\n' "$(_scratch_now)" >"$f" ) 2>/dev/null
+}
+
+# Status 0 when the ended stamp name is free or holds a plain file.
+_scratch_stamp_trustworthy() {
+    local f="$1/.soa-ended"
+    { [ ! -e "$f" ] && [ ! -L "$f" ]; } || { [ -f "$f" ] && [ ! -L "$f" ]; }
 }
 
 # scratch_basis_epoch PATH: for showing an age only: ended, else began, else now.
@@ -116,6 +125,7 @@ _scratch_structure() {
     if [ -L "$marker" ] || [ ! -f "$marker" ] || [ ! -O "$marker" ]; then
         _scratch_why 'was not made by this launcher (no marker)'; return 1
     fi
+    _scratch_stamp_trustworthy "$path" || { _scratch_why 'its end stamp is not a plain file'; return 1; }
     SCRATCH_REAL="$rroot/$name"
     return 0
 }
@@ -334,7 +344,7 @@ _scratch_is_empty() {
         local e
         for e in *; do
             case "$e" in
-                .soa-scratch|.soa-ended) ;;
+                .soa-scratch|.soa-ended) [ -f "$e" ] && [ ! -L "$e" ] || exit 1 ;;
                 tmp) [ -d tmp ] && [ ! -L tmp ] || exit 1 ;;
                 *) exit 1 ;;
             esac
