@@ -37,15 +37,14 @@ pm_setup() {
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -q || return 1
-        [ "$want_sudo" = 1 ] && { apt-get install -y -q sudo || return 1; }
+        apt-get install -y -q expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
     elif command -v dnf >/dev/null 2>&1; then
         # Fedora images ship neither su/runuser nor script: harness tools only.
-        dnf install -y -q util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
-        dnf install -y -q util-linux-script >/dev/null 2>&1 || true
+        dnf install -y -q util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
     elif command -v zypper >/dev/null 2>&1; then
-        zypper --non-interactive install util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        zypper --non-interactive install util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
     elif command -v pacman >/dev/null 2>&1; then
-        pacman -Sy --noconfirm util-linux $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        pacman -Sy --noconfirm util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
     fi
     return 0
 }
@@ -65,29 +64,34 @@ stage_source() {
     chown "$USER_NAME" "$USER_HOME/run-install.sh"
 }
 
-# Keystrokes for questions the package manager itself asks (dnf asks y/N;
-# zypper asks r/t/a for GitHub's key, then y/n; invalid keys are asked again,
-# so zypper gets "a" and "y" in turn). One a second: a program that clears
-# the terminal's typed-ahead input (dnf5 does) would otherwise lose them.
-feeder() {
-    local i keys='y'
-    command -v zypper >/dev/null 2>&1 && keys='a y'
-    for i in $(seq 120); do
-        for k in $keys; do printf '%s\n' "$k"; sleep 1; done
-    done
+# The installer runs on a real terminal (a pty driven by expect), like a
+# person at a keyboard: dnf and zypper only ask their own questions on a
+# terminal. expect types the one expected answer to each package-manager
+# question: y for dnf's "Is this ok [y/N]" and zypper's "Continue? [y/n/...]",
+# a ("trust always") for zypper's [r/t/a/?] question about GitHub's key.
+# Exit status is the installer's own.
+EXPECT_SCRIPT='
+set timeout 600
+log_user 1
+spawn {*}$argv
+expect {
+    -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
+    -re {\[y/N\]|\[y/n[^\]]*\]} { send "y\r"; exp_continue }
+    eof
 }
+catch wait result
+exit [lindex $result 3]
+'
 
-# The installer runs on a real terminal (a pty from script(1)), like a person
-# at a keyboard: dnf and zypper only ask their questions on a terminal.
 install_run() { # install_run LOGNAME [extra args]
     local log="$OUT/install-$1.log" cmd
     shift
     cmd="runuser -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
     command -v runuser >/dev/null 2>&1 || cmd="su -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
-    if command -v script >/dev/null 2>&1; then
-        script -qefc "$cmd" /dev/null < <(feeder) >"$log" 2>&1
+    if command -v expect >/dev/null 2>&1; then
+        expect -c "$EXPECT_SCRIPT" sh -c "$cmd" >"$log" 2>&1
     else
-        echo "(no script(1): running without a terminal)" >"$log"
+        echo "(no expect: running without a terminal)" >"$log"
         sh -c "$cmd" </dev/null >>"$log" 2>&1
     fi
 }
@@ -99,7 +103,9 @@ mode_sudo() {
     chmod 440 /etc/sudoers.d/tester
     stage_source
 
-    local t0 t1
+    local t0 t1 pre=''
+    for t in git curl jq gh wget; do command -v "$t" >/dev/null 2>&1 && pre="$pre $t"; done
+    record INFO "tools present before the installer:${pre:- none}"
     t0="$(now)"
     install_run first
     check "first install exits 0" $?
@@ -144,7 +150,7 @@ mode_nosudo() {
     pm_setup 0 || { record FAIL "harness: pm setup"; return; }
     # Some images (Fedora) ship sudo: take it out, to be the "no sudo" case.
     if command -v sudo >/dev/null 2>&1; then
-        { dnf remove -y sudo || apt-get remove -y sudo || zypper --non-interactive remove sudo || pacman -R --noconfirm sudo; } >/dev/null 2>&1
+        { rpm -e --nodeps sudo || apt-get remove -y sudo || pacman -Rdd --noconfirm sudo; } >/dev/null 2>&1
     fi
     ! command -v sudo >/dev/null 2>&1; check "harness: sudo is absent" $?
     make_user
@@ -160,7 +166,7 @@ mode_nosudo() {
 mode_unsupported() {
     # Alpine has no apt, dnf, pacman, zypper or brew. Only bash is added so the
     # installer can start at all.
-    apk add --no-cache bash util-linux-misc >/dev/null 2>&1 || apk add --no-cache bash >/dev/null 2>&1 || true
+    apk add --no-cache bash expect >/dev/null 2>&1 || apk add --no-cache bash >/dev/null 2>&1 || true
     make_user
     stage_source
     ls -A "$USER_HOME" | sort >"$OUT/home-before.txt"
