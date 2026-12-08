@@ -144,13 +144,11 @@ printf 'Please check my plan\n' >"$T_TMP/ask.md"
 # A second-AI stand-in of this test's own (in its own folder, first on PATH): it
 # saves what it is given on standard input, then behaves like the shared stub.
 mkdir -p "$T_TMP/own-bin"
-[ ! -e "$T_TMP/own-bin/codex" ] || { printf 'refusing to overwrite a stub\n' >&2; exit 1; }
-cat >"$T_TMP/own-bin/codex" <<STUB
+t_stub_in "$T_TMP/own-bin" codex <<STUB
 #!/usr/bin/env bash
 if [ ! -t 0 ]; then cat >>"\${STUB_STDIN:-/dev/null}"; fi
 exec "$TESTS_DIR/stubs/codex" "\$@"
 STUB
-chmod +x "$T_TMP/own-bin/codex"
 export STUB_STDIN="$T_TMP/second-stdin.txt"; : >"$STUB_STDIN"
 OLD_PATH="$PATH"; export PATH="$T_TMP/own-bin:$PATH"
 soa_opinion_main --ai codex --ask "$T_TMP/ask.md" >"$T_TMP/op.out" 2>&1

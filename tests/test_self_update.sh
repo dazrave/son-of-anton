@@ -117,8 +117,7 @@ good="$(git -C "$installed" rev-parse HEAD)"
 printf 'if [ -e "$SOA_ROOT/.git" ]; then _selftest_config() { return 1; }; fi\n' >>"$seed/lib/selftest.sh"
 git -C "$seed" add -A && git -C "$seed" commit -q -m 'fails only installed' && git -C "$seed" push -q origin main
 mkdir -p "$T_TMP/badgit"
-printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = reset ] && exit 1; done\nexec /usr/bin/git "$@"\n' >"$T_TMP/badgit/git"
-chmod +x "$T_TMP/badgit/git"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = reset ] && exit 1; done\nexec /usr/bin/git "$@"\n' | t_stub_in "$T_TMP/badgit" git
 PATH="$T_TMP/badgit:$PATH" launch
 assert_contains "$T_OUT" 'Updates are paused'
 t_case 'the paused state is recorded'
