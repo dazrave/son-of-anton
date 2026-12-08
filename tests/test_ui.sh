@@ -108,8 +108,12 @@ t_case 'progress shows the step'
 assert_contains "$(ui_progress 3 5 'Your brain')" 'Step 3 of 5'
 
 t_case 'flourish is quick'
-start=$(date +%s%N); ui_flourish 'Claude' >/dev/null; end=$(date +%s%N)
-[ $(( (end - start) / 1000000 )) -lt 400 ] && t_ok || t_bad 'too slow'
+# Measured by what it asks to wait for, not by the clock.
+asked=''
+_ui_sleep() { asked+="$1 "; }
+ui_flourish 'Claude' >/dev/null
+total="$(printf '%s\n' "$asked" | tr ' ' '\n' | awk '{ s += $1 } END { print s + 0 }')"
+awk -v t="$total" 'BEGIN { exit !(t > 0 && t <= 0.4) }' && t_ok || t_bad "waits $total s"
 
 t_case 'banner shows the brain name and the product name'
 out="$(ui_banner 'Sam notes')"

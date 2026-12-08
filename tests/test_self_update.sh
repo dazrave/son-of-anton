@@ -75,13 +75,13 @@ t_case 'a busy update lock means skip, not wait'
 mkdir -p "$(dirname "$installed")"
 lockdir="$HOME/.local/state/son-of-anton/locks"
 mkdir -p "$lockdir"
-( flock 9; sleep 6 ) 9>>"$lockdir/install.lock" &
+( flock 9; : >"$T_TMP/held"; exec sleep 60 ) 9>>"$lockdir/install.lock" &
 holder=$!
-sleep 0.3
-start=$(date +%s)
+t_wait_for test -e "$T_TMP/held"
 launch
-[ $(( $(date +%s) - start )) -lt 5 ] && t_ok || t_bad 'waited for the lock'
-wait "$holder"
+# The lock is still held (for 60 s) when the launch is over: it did not wait.
+kill -0 "$holder" 2>/dev/null && t_ok || t_bad 'waited for the lock'
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 
 t_case 'a broken version is never switched to, even briefly'
 push_change lib/menu.sh 'if then fi (' 'broken again'
@@ -163,9 +163,11 @@ assert_contains "$(STUB_UPDATE_RC=1 tools_update_now 2>&1)" 'could not update'
 
 t_case 'background update returns at once'
 rm -f "$(state_dir)/tools-updated"
-start=$(date +%s%N)
-tools_update_background
-[ $(( ($(date +%s%N) - start) / 1000000 )) -lt 500 ] && t_ok || t_bad 'blocked'
-sleep 1
+# The AI update is held until released, so returning at all means it did not wait.
+STUB_UPDATE_HOLD="$T_TMP/release" tools_update_background
+[ ! -e "$T_TMP/release" ] && t_ok || t_bad 'released too early'
+: >"$T_TMP/release"
+t_case 'and the background update then finishes on its own'
+t_wait_for grep -q 'is up to date' "$(state_dir)/tools-update.log" && t_ok || t_bad 'never finished'
 
 t_finish

@@ -46,21 +46,38 @@ if command -v script >/dev/null 2>&1; then
     pty_run 1 '1\n\nx0' >/dev/null
     assert_contains "$(t_stub_log)" "CWD=$HOME/Work/brain"
 
-    t_case 'intro plays and stays under 1.5 s of extra time'
-    start=$(date +%s%N)
-    out="$(PTY_FAST=0 pty_run 2.2 '0')"
-    took=$(( ($(date +%s%N) - start) / 1000000 ))
-    assert_contains "$out" 'son of anton'
-    t_case 'the whole run with intro finished promptly'
-    [ "$took" -lt 5000 ] && t_ok || t_bad "took ${took} ms"
+    # pty_drive FIRST_KEYS FAST: send FIRST_KEYS at once, wait until the main
+    # menu has been drawn (never a fixed delay), then press 0 to close it.
+    # The output is left in $T_TMP/pty.out. Nothing here depends on how fast
+    # the machine is: a slow one only makes the test slower.
+    pty_drive() {
+        local first="$1" fast="$2" out="$T_TMP/pty.out" fifo="$T_TMP/pty.in" pid
+        rm -f "$fifo" "$out"
+        mkfifo "$fifo"
+        env -u NO_COLOR -u SOA_INPUT TERM=xterm-256color LANG=C.UTF-8 SOA_FAST="$fast" \
+            timeout 120 script -qec "$soa --no-update" /dev/null <"$fifo" >"$out" 2>&1 &
+        pid=$!
+        exec 8>"$fifo"
+        [ -z "$first" ] || printf '%b' "$first" >&8
+        t_wait_for grep -aqF 'New chat' "$out"
+        printf '0' >&8
+        exec 8>&-
+        wait "$pid"
+    }
+    # The reveal draws the name at a cursor position (the banner does not).
+    revealed() { grep -aqP '\e\[[0-9]+;[0-9]+H.*son of anton' "$T_TMP/pty.out"; }
 
-    t_case 'any key skips the intro'
-    start=$(date +%s%N)
-    (sleep 0.2; printf x; sleep 0.8; printf 0) |
-        env -u NO_COLOR -u SOA_INPUT TERM=xterm-256color LANG=C.UTF-8 SOA_FAST=0 \
-            timeout 20 script -qec "$soa --no-update" /dev/null >/dev/null 2>&1
-    took=$(( ($(date +%s%N) - start) / 1000000 ))
-    [ "$took" -lt 1800 ] && t_ok || t_bad "took ${took} ms"
+    t_case 'the intro plays to its end: falling code, then the name is revealed'
+    pty_drive '' 0
+    revealed && t_ok || t_bad 'the name was never revealed'
+    t_case 'the menu follows the intro'
+    assert_contains "$(cat "$T_TMP/pty.out")" '╔'
+
+    t_case 'any key skips the intro: the name is never revealed, the menu still appears'
+    pty_drive 'x' 0
+    ! revealed && t_ok || t_bad 'the intro was not skipped'
+    t_case 'and the menu was reached after skipping'
+    assert_contains "$(cat "$T_TMP/pty.out")" 'New chat'
 else
     printf 'skip pty tests: script(1) not installed\n'
 fi

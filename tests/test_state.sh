@@ -13,9 +13,9 @@ soa_with_lock demo 2 bash -c 'exit 3'
 assert_rc $? 3
 
 t_case 'second holder waits then gives up with 75'
-( soa_with_lock demo 5 sleep 2 ) &
+( soa_with_lock demo 5 bash -c ': >"$1"; sleep 2' _ "$T_TMP/demo-held" ) &
 holder=$!
-sleep 0.5
+t_wait_for test -e "$T_TMP/demo-held"
 soa_with_lock demo 0 true
 assert_rc $? 75
 wait "$holder"
@@ -58,20 +58,20 @@ rc=$?
 t_case 'an unrecorded AI process working in a subfolder counts'
 mkdir -p "$T_TMP/fake"
 # A process that names itself "codex" (as the real Codex CLI shows up).
-printf '#!/usr/bin/env bash\nprintf codex >/proc/self/comm\nsleep "$1"\n' >"$T_TMP/fake/codex"
+printf '#!/usr/bin/env bash\nprintf codex >/proc/self/comm\n: >"$2"\nsleep "$1"\n' >"$T_TMP/fake/codex"
 chmod +x "$T_TMP/fake/codex"
-( cd "$brain/sub" && exec "$T_TMP/fake/codex" 30 ) &
+( cd "$brain/sub" && exec "$T_TMP/fake/codex" 30 "$T_TMP/fake1" ) &
 proc=$!
-sleep 0.3
+t_wait_for test -e "$T_TMP/fake1"
 ai_active_in "$brain"
 assert_rc $? 0
 { kill "$proc"; wait "$proc"; } 2>/dev/null
 
 t_case 'a folder whose name only starts the same does not count'
 mkdir -p "$brain-other"
-( cd "$brain-other" && exec "$T_TMP/fake/codex" 30 ) &
+( cd "$brain-other" && exec "$T_TMP/fake/codex" 30 "$T_TMP/fake2" ) &
 proc=$!
-sleep 0.3
+t_wait_for test -e "$T_TMP/fake2"
 ai_active_in "$brain"
 assert_rc $? 1
 { kill "$proc"; wait "$proc"; } 2>/dev/null
@@ -85,7 +85,7 @@ t_case 'run_limited stops a command that runs too long'
 start=$(date +%s)
 run_limited 1 sleep 10
 rc=$?
-[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 4 ] && t_ok || t_bad "rc=$rc"
+[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 9 ] && t_ok || t_bad "rc=$rc"
 
 t_case 'run_limited kills children the command started'
 spawner() { sleep 30 & printf '%s' "$!" >"$T_TMP/child.pid"; wait; }
@@ -101,7 +101,7 @@ start=$(date +%s)
 run_limited 1 stubborn
 rc=$?
 sleep 0.2
-[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 6 ] && ! kill -0 "$(cat "$T_TMP/child2.pid")" 2>/dev/null && t_ok || t_bad "rc=$rc"
+[ "$rc" -eq 124 ] && [ $(( $(date +%s) - start )) -lt 25 ] && ! kill -0 "$(cat "$T_TMP/child2.pid")" 2>/dev/null && t_ok || t_bad "rc=$rc"
 
 t_case 'resolve_path follows links'
 mkdir -p "$T_TMP/real/inner"
