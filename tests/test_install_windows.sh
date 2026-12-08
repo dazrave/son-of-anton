@@ -72,11 +72,11 @@ for f in "$LAUNCH" "$SETUP"; do
 done
 
 t_case 'launch.bat runs wsl.exe with --exec and a login interactive bash'
-assert_contains "$(tr -d '\r' <"$LAUNCH")" 'wsl.exe -d Ubuntu --exec bash -lic "exec soa"'
+assert_contains "$(tr -d '\r' <"$LAUNCH")" '-d Ubuntu --exec bash -lic "exec soa"'
 t_case 'launch.bat opens a Windows Terminal tab titled with the brain name'
 assert_contains "$(tr -d '\r' <"$LAUNCH")" 'new-tab --title "%BRAIN%"'
 t_case 'launch.bat falls back to a plain console without Windows Terminal'
-assert_contains "$(tr -d '\r' <"$LAUNCH")" 'where wt.exe'
+assert_contains "$(tr -d '\r' <"$LAUNCH")" 'if exist "%SOA_WT_EXE%"'
 t_case 'launch.bat does not loop when Windows Terminal starts it again'
 assert_contains "$(tr -d '\r' <"$LAUNCH")" 'SOA_PLAIN'
 t_case 'launch.bat waits on an error so a message can be read'
@@ -114,6 +114,11 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         work="$wbase/soa-dryrun-$$"
         mkdir -p "$work" && cp "$PS1" "$work/"
         winwork="$base\\soa-dryrun-$$"
+        # wsl.exe is only ever a stand-in here (never the real one), and the
+        # administrator step refuses: the setup script reads these two variables.
+        cp "$SOA_ROOT/tests/fixtures/windows/make-stubs.ps1" "$work/"
+        (cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\make-stubs.ps1" -Dir "$winwork" >/dev/null 2>&1)
+        export SOA_WSL_EXE="$winwork\\stubs\\wsl.exe" SOA_TEST_NO_ELEVATE=1
         out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
             -DryRun -StateDir "$winwork\\state" -ShortcutDir "$winwork\\desk" 2>&1 | tr -d '\r')"
         rc=$?
@@ -233,17 +238,21 @@ $held.Dispose()
 "temp-files-left=" + @(Get-ChildItem -LiteralPath $StateDir -Filter '*.tmp').Count
 
 # pending restart is checked before any stage is skipped; a cancelled prompt is not a restart
-function Get-BootStamp { 'B1' }
-Save-Value 'restart-after' 'B1'
+function Get-BootStamp { 'cim:2026-01-01T10:00:00.0000000Z' }
+Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z'
 try { Assert-NoPendingRestart; "pending-same-boot=passed" } catch { "pending-same-boot=" + $_.Exception.Message }
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Assert-NoPendingRestart
 "pending-after-boot-marker=[" + (Get-Saved)['restart-after'] + "]"
 "resolve-null=" + (Resolve-FeatureExit $null)
+# Start-Process is replaced by a function here, so nothing can really ask for rights;
+# the refuse-to-ask marker is lifted only for these two cases.
+$savedNoElevate = $env:SOA_TEST_NO_ELEVATE; Remove-Item Env:SOA_TEST_NO_ELEVATE -ErrorAction SilentlyContinue
 function Start-Process { throw 'user said no' }
 try { $null = Start-ElevatedWsl; "elevate-cancel=accepted" } catch { "elevate-cancel=" + $_.Exception.Message }
 function Start-Process { return $null }
 try { $null = Start-ElevatedWsl; "elevate-null=accepted" } catch { "elevate-null=" + $_.Exception.Message }
+$env:SOA_TEST_NO_ELEVATE = $savedNoElevate
 
 # a launcher that merely answers --version, with updates paused, is repaired
 $script:checks = 0; $script:ran = @()
@@ -259,7 +268,7 @@ function Invoke-Native([string]$Program, [string[]]$ProgramArgs) { $script:ran +
 "proof-version-only=" + (Test-LauncherInstalled)
 $script:checks = 0
 Invoke-InstallInside | Out-Null
-"orchestration-ran-installer=" + (($script:ran -join '|') -match 'install.sh --setup-only')
+"orchestration-ran-installer=" + ((($script:ran -join '|') -match '--setup-only') -and (($script:ran -join '|') -match 'soa C:\\x\\install.sh'))
 $script:checks = 5; $script:ran = @()
 Invoke-InstallInside | Out-Null
 "orchestration-healthy-skips=" + ($script:ran.Count -eq 0)
@@ -374,12 +383,12 @@ assert_contains "$hout" 'feature1=fail'
 param([string]$Dir)
 . "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2"
 $Stages = @()
-function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'B1' }
+function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z' }
 function Dump { ((Get-Content -LiteralPath $StateFile) -join ',') }
 
 # a second window is already running: the reset is refused, the state is intact
 Seed
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Enter-SetupLock
 $before = Dump
 try { Invoke-Setup; "reset-concurrent=ran" } catch { "reset-concurrent=" + $_.Exception.Message }
@@ -388,7 +397,7 @@ Exit-SetupLock
 
 # a restart is still pending: the reset says restart first, the state is intact
 Seed
-function Get-BootStamp { 'B1' }
+function Get-BootStamp { 'cim:2026-01-01T10:00:00.0000000Z' }
 $before = Dump
 try { Invoke-Setup; "reset-pending=ran" } catch { "reset-pending=" + $_.Exception.Message }
 Exit-SetupLock
@@ -396,7 +405,7 @@ Exit-SetupLock
 
 # no restart pending: only the stage list is forgotten
 Seed
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Invoke-Setup | Out-Null
 Exit-SetupLock
 $s = Get-Saved
