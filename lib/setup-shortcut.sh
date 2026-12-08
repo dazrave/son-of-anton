@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wizard step 5: a shortcut named after the brain. On Linux it is a .desktop
+# The shortcut step: a shortcut named after the brain. On Linux it is a .desktop
 # entry (apps menu, and the Desktop folder when there is one). On Windows
 # the Windows setup makes it instead.
 
@@ -90,7 +90,7 @@ setup_shortcut_step() {
         ui_note 'You can still open any terminal window and type soa.'
         return 1
     fi
-    name="$(config_get BRAIN_NAME)"
+    name="$(brain_name)"
     ui_confirm "Make a shortcut called \"$name\" in your apps menu?" y || {
         ui_note 'No shortcut made. Open a terminal and type soa whenever you like.'
         return 1

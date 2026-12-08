@@ -1,0 +1,65 @@
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║                            My Notes                            ║
+  ╚════════════════════════════════════════════════════════════════╝
+                             son of anton
+
+  Good morning, Sam.
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║  What would you like to do?                                    ║
+  ╠════════════════════════════════════════════════════════════════╣
+  ║   [1]  New chat                start fresh                     ║
+  ║   [2]  Carry on                pick up the last chat           ║
+  ║   [3]  Older chats             open any earlier chat           ║
+  ║   [4]  Work on a project       the AI reads up first           ║
+  ║   [5]  Pair up                 a second AI checks the work     ║
+  ║   [6]  Helpers                 AIs that wait for your messages ║
+  ║                                                                ║
+  ║   [S]  Settings                                                ║
+  ║   [0]  Close                                                   ║
+  ╚════════════════════════════════════════════════════════════════╝
+
+  > 1
+  ╔════════════════════════════════════════════════════════════════╗
+  ║  Which model?                                                  ║
+  ╠════════════════════════════════════════════════════════════════╣
+  ║   [1]  Usual                   your account default  (Enter)   ║
+  ║   [2]  Opus                    deep thinking, bigger jobs      ║
+  ║   [3]  Sonnet                  fast and strong for everyday work║
+  ║   [4]  Haiku                   quickest and cheapest           ║
+  ║   [5]  Fable                   hardest, longest tasks          ║
+  ║                                                                ║
+  ║   [0]  Back                                                    ║
+  ╚════════════════════════════════════════════════════════════════╝
+
+  > 1
+  Starting Claude in your brain...
+  Back from Claude.
+
+  Press any key to go on.
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║                            My Notes                            ║
+  ╚════════════════════════════════════════════════════════════════╝
+                             son of anton
+
+  Good morning, Sam.
+  Last time: Claude · just now
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║  What would you like to do?                                    ║
+  ╠════════════════════════════════════════════════════════════════╣
+  ║   [1]  New chat                start fresh                     ║
+  ║   [2]  Carry on                pick up the last chat           ║
+  ║   [3]  Older chats             open any earlier chat           ║
+  ║   [4]  Work on a project       the AI reads up first           ║
+  ║   [5]  Pair up                 a second AI checks the work     ║
+  ║   [6]  Helpers                 AIs that wait for your messages ║
+  ║                                                                ║
+  ║   [S]  Settings                                                ║
+  ║   [0]  Close                                                   ║
+  ╚════════════════════════════════════════════════════════════════╝
+
+  > 0
+  See you soon.

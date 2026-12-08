@@ -66,7 +66,7 @@ You should see a window with a blinking cursor. Do not choose "Run as administra
 (In PowerShell, right-click inside the window to paste.)
 
 ```powershell
-$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
+$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
 ```
 
 It downloads the setup to a fresh file and checks that the file reads properly before it runs it. That check cannot tell if the last few lines are missing. Later, the Linux installer it fetches must end with its end marker, or the setup stops and says "The installer file looks cut off". If the download fails you see `Setup could not start` and nothing runs.
@@ -91,7 +91,7 @@ Press `Ctrl+Alt+T`, or find "Terminal" in your apps.
 (In most terminals, paste with `Ctrl+Shift+V`.)
 
 ```bash
-f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f"; rm -f "$f"
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f" && bash -n "$f" && bash "$f"; rm -f "$f"
 ```
 
 You should see `Son of Anton: installer`, then a list of small helpers it wants to install, then `Go ahead? [Y/n]`.
@@ -117,7 +117,7 @@ You can run it again at any time. If everything is already in place it says `Not
 To see what it would do without changing anything, add `--dry-run`:
 
 ```bash
-f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
 ```
 
 ## Running the installer again
@@ -129,7 +129,7 @@ Son of Anton sometimes says "Please run the Son of Anton installer again." This 
 
 ## The first time you open it
 
-Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
+Eight short steps, shown as `Step 1 of 8` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
 
 - **Your name:** Enter takes the name shown. Esc skips it.
 - **GitHub:** choose `Not now` to skip it, or `0` to go back to the previous step.
@@ -137,6 +137,7 @@ Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and don
 - **What to call it:** Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name. It waits by itself if you have no brain yet.
 - **How your AI talks:** Enter saves what is shown and carries on. `0` goes back to the previous step. It has no skip choice, but it waits by itself if you have no brain yet.
 - **Your first AI:** pick one, or press `0` to say not now.
+- **How careful:** Enter keeps `Ask first`, the safe choice. Choose `Just go` and it warns you and asks for a yes. Anything but yes leaves it on `Ask first`. Esc goes back to the previous step.
 - **A shortcut:** Enter says yes, `n` says no.
 
 1. **Your name.** Used to label the notes you save.
@@ -145,7 +146,8 @@ Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and don
 4. **What to call it.** Give your assistant a name of your own, or keep Son of Anton. See [Giving it your own name](#giving-it-your-own-name).
 5. **How your AI talks.** Choose how your AI speaks to you: plain, short, in detail and so on. "Plain English" starts switched on. Press Enter when you are happy. If you have no brain yet, this step waits and you can do it later in Settings. See [How your AI talks](#how-your-ai-talks).
 6. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
-7. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
+7. **How careful.** Choose whether the AI asks before it acts. See [Careful mode, honestly](#careful-mode-honestly).
+8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
 
 You only do this once.
 
@@ -398,7 +400,7 @@ A few things can change that. If the helper is busy with an earlier message, it 
 Careful mode decides whether the AI asks before it changes files or runs commands.
 
 - **Ask first** (the default): the AI asks before acting.
-- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it in **Settings, Careful mode**, after it explains and you say yes.
+- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it and saying yes to the warning, either in the setup step or later in **Settings, Careful mode**. You are asked once during setup, and you can change it any time in Settings.
 
 Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all (Antigravity, in the table above), the menu tells you and asks before it starts it. A second opinion is always read-only, in both modes.
 
@@ -457,7 +459,7 @@ Expect `Linux` (or `Darwin`) and a bash version of 4.3 or higher, such as `5.2`.
 **2. Download the installer and rehearse it.**
 
 ```bash
-SOA_INSTALLER="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$SOA_INSTALLER" && bash -n "$SOA_INSTALLER" && echo "downloaded: $SOA_INSTALLER"
+SOA_INSTALLER="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$SOA_INSTALLER" && bash -n "$SOA_INSTALLER" && echo "downloaded: $SOA_INSTALLER"
 bash "$SOA_INSTALLER" --dry-run
 ```
 Use the same shell for the next steps (or type the printed path instead of `$SOA_INSTALLER`). The file name is new each time and is checked before it runs; never run a half-downloaded file. If the first line fails, stop and fix the download.
@@ -484,7 +486,7 @@ Expect a path ending `.local/bin/soa`, `son of anton <short id>`, and `Self-chec
 If `soa` is not found, run `export PATH="$HOME/.local/bin:$PATH"` and try again; new terminals pick it up automatically.
 `bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (the normal health check writes and removes a few temporary files; with `--dry-run` it only looks). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
 
-**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the seven steps. Afterwards check:
+**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the eight steps. Afterwards check:
 
 ```bash
 grep -E '^(SETUP_DONE|BRAIN_NAME|BRAIN_DIR)=' "${XDG_CONFIG_HOME:-$HOME/.config}/son-of-anton/config"
@@ -497,7 +499,7 @@ Expect `SETUP_DONE=yes` and a `BRAIN_NAME`. If `SETUP_DONE` is missing, they sto
 
 ```powershell
 $f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1")
-Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1 -OutFile $f
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e.Count
 powershell -NoProfile -ExecutionPolicy Bypass -File $f -DryRun
 ```
@@ -537,9 +539,11 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 
 ## Updating and removing
 
-**Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. To check now, open **Settings, Update now**. To skip the check once, start it with `soa --no-update`.
+**Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. When a new version arrives you see `Updated to 0.2.0.` and a short `What's new:` list. To see which version you have, open **Settings, Update now** (it says `You have version 0.1.0.` and, when there is nothing newer, `That is the newest version.`) or run `soa --version`. To skip the check once, start it with `soa --no-update`.
 
-**Other options.** `soa --help` lists them. `soa --version` shows which version you have.
+**Other options.** `soa --help` lists them. `soa --version` shows which version you have, for example `son of anton 0.1.0 (abc1234)`.
+
+**Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main`, and a normal copy only gets it once it has been released. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so. A copy that is ahead of the steady line keeps following the newest changes, and says so once a day.
 
 **Removing it.** Your brain is a separate folder and is never touched. To remove only the launcher, delete the `soa` command and the downloaded copy:
 

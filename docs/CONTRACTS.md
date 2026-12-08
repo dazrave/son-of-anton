@@ -43,10 +43,12 @@ change it here and in the code together. Everything here is tested in `tests/`.
 
 ## 2. Loading and file ownership
 
-`lib/load.sh` sources, in order: `config state ui ui-input ui-intro node
-providers sessions opinion chats remote self-update setup menu`, then
+`lib/load.sh` sources, in order: `config brains brains-win state ui ui-input ui-intro node
+providers sessions opinion chats remote self-update setup menu` (`brains` and
+`brains-win` are lane 2i, section 22; they hold `brain_dir`, `brain_name` and
+`projects_tsv`, which used to be in `config`), then
 each lane file (all required): `keys setup-ai setup-github
-brain projects pair setup-shortcut` (`keys` first, so `keys_run_with` and
+brain projects pair setup-shortcut` (and, last, `brains-ui`) (`keys` first, so `keys_run_with` and
 the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every lane has merged and `lib/stubs.sh` is gone, so every file named above is required. If one is missing, `soa_load_libs` prints `Part of Son of Anton is missing. Please run the Son of Anton installer again.` to standard error and returns 1, `bin/soa` exits 1 (so `soa --selftest` fails and `install.sh --check` reports a damaged copy), and a re-run of the installer repairs it. `lib/selftest.sh` is
 loaded by `bin/soa` only.
 
@@ -56,6 +58,7 @@ loaded by `bin/soa` only.
 | 2a | `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`, `lib/keys.sh`, `lib/setup-ai.sh`, `tests/test_setup_ai*.sh`, `tests/test_provider_gemini*.sh`, `tests/test_provider_grok*.sh`, `tests/test_provider_antigravity*.sh`, `tests/test_vendor_flags.sh`, `tests/fixtures/vendor-help/`, extra stubs `tests/stubs/gemini`, `tests/stubs/grok`, `tests/stubs/agy` |
 | 2b | `lib/brain.sh`, `lib/brain-send.sh`, `lib/setup-github.sh`, `template/brain/`, `tests/test_brain*.sh`, `tests/test_github*.sh`, stub `tests/stubs/gh` |
 | 2c | `lib/projects.sh`, `lib/pair.sh`, `briefs/` (`common.md`, `pair.md`, `project.md`, `project-part.md`; `solo.md` stays core), `tests/test_projects*.sh`, `tests/test_pair*.sh` (not `test_pair_proof.sh`) |
+| 2i | `lib/brains.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`, `tests/test_brains*.sh`, `tests/brains_lib.sh`, `tests/fixtures/one-brain/` |
 | 2d | `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`, `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`, `tests/test_install*.sh` |
 
 Integration tests that cross lanes (`tests/test_integration_*.sh`,
@@ -350,8 +353,8 @@ on read (the default is used).
 
 | Key | Default | Values |
 |---|---|---|
-| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path, no tab or line break (checked on read and write) |
-| `BRAIN_NAME` | `my brain` | any one line |
+| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path, no tab or line break (checked on read and write). Since A19: the brain that opens when nobody says which (the "usual" brain), always written together with `BRAIN_NAME` |
+| `BRAIN_NAME` | `my brain` | any one line. Since A19: the name of the usual brain; code that means "the brain I am in" calls `brain_name`, not this |
 | `PROJECTS_HOME` | `~/Work` | absolute path, no tab or line break (checked on read and write) |
 | `DEFAULT_AI` | empty | provider id |
 | `CAREFUL` | `ask` | `ask` \| `go` (go only via Settings, after a plain warning and a yes) |
@@ -362,14 +365,18 @@ on read (the default is used).
 |---|---|
 | `config_get KEY` | value or default. |
 | `config_set KEY VALUE` | validates (known key, no line breaks, enums, absolute folders), then does the whole read-change-write under lock `config`, writing a new file and moving it into place. Status 1 if refused, 75 if the lock stayed busy for 10 s. |
-| `config_dir`, `config_file`, `projects_tsv` | paths. |
-| `brain_dir` | the brain folder (`BRAIN_DIR` or the default). |
+| `config_set_many KEY VALUE...` | every pair is checked first, then all are written in ONE locked write (one new file, one move). Nothing is written if any pair is refused. `config_set` is the one-pair case. |
+| `config_dir`, `config_file` | paths. |
+| `projects_tsv`, `brain_dir`, `brain_name` | now in `lib/brains.sh` (section 22): the project list, folder and name of the brain THIS WINDOW is in; with no window brain settled they are the old single list, `BRAIN_DIR` (or the default) and `BRAIN_NAME`. `config_get BRAIN_DIR` is read only inside the brains code. |
 | `slug_ok TEXT` | `[a-z0-9-]+`. |
 | `tsv_field_ok TEXT` | no tab, CR or LF. |
 | `tsv_split LINE` | `TSV_FIELDS` array, **keeping empty fields** (`IFS=$'\t' read` drops them; do not use it for TSV). |
 
-`projects.tsv` (same folder): `slug<TAB>absolute local path`, one per line,
-both fields checked with `slug_ok` / `tsv_field_ok`. Owned by lane 2c.
+`projects.tsv`: `slug<TAB>absolute local path`, one per line,
+both fields checked with `slug_ok` / `tsv_field_ok`. Owned by lane 2c. Since
+A19 there is one per brain, `<config folder>/brains/<id>/projects.tsv`; the old
+`<config folder>/projects.tsv` is copied to the first brain on migration and
+left in place (section 22). `brains.tsv` (same folder) is the list of brains.
 
 ## 6. State, locks and activity (`lib/state.sh`)
 
@@ -463,8 +470,15 @@ opinion still running after the wait ("Try again when it has finished.").
 |---|---|
 | `selfupdate_launcher` | under lock `install` (no wait): if the installed copy tracks an upstream, `git fetch` with a 20 s limit (`SOA_NET_TIMEOUT`); offline = silent. Skips if the copy has local edits. **Before switching**, the new commit is exported (`git archive \| tar`) to a temporary folder and its `bin/soa --selftest` run there; failure = bad commit remembered (not retried), "Update skipped". Then `merge --ff-only --no-overwrite-ignore` (an untracked or ignored file in the way = "Update skipped: some files in the installed copy are in the way."). Then the installed copy's own selftest; on failure `reset --keep` back, checking its status **and** that HEAD is the old commit. If that roll-back fails: a `updates-paused` marker in the state folder, "Updates are paused ... Please run the Son of Anton installer again.", and no further update attempts. Status `SOA_UPDATE_RESTART` (10) = updated; `bin/soa` then restarts itself. |
 | `soa_version` | short commit id. |
+| `soa_version_number` / `soa_version_line` | the number in `VERSION` (one line, three numbers, nothing else; anything else reads `unknown`); `soa --version` prints `son of anton 0.1.0 (abc1234)`, or just the number without git. |
+| `soa_update_whats_new OLD_ID` | after an update, when the number changed: `Updated to 0.2.0.` then `What's new:` and the bullets of every `CHANGELOG.md` section newer than the old number, up to the new one, newest first. Capped at 12 lines (11 and `and more`). Changelog text is outside text: only `- ` lines, printable ASCII only, cut at 70 characters, printed through the UI helpers with a fixed format. Number unchanged: the old line `Updated to the newest version (now on ID).` |
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
 | `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built only for available providers and only for declared capabilities (a `second_opinion` command only for an installed AI, because Codex's asks its add-on list), config/history/menu round trip in a throwaway folder. |
+
+**Release line (A21).** `VERSION` and `CHANGELOG.md` (newest section first, `## 0.1.0`, a `Released YYYY-MM-DD` line, then `- ` bullets) sit at the repo root; `tests/test_release_version.sh` fails when they disagree. People follow the `stable` branch; `main` is work in progress. A fresh install (`install.sh`; the Windows installer hands over to it) is a full clone with `--branch stable` when the origin has `stable`, otherwise the default branch as before; it is not single-branch so the updater needs nothing special (its upstream is `origin/stable`). The one-line install commands and `RawBase` use `.../stable/`. `SOA_CHANNEL=stable|main` (any other word means `stable`) is a test and maintainer override, with no menu.
+A copy whose upstream is `origin/main` is moved to `stable` by the launcher's update (and by the installer's next run) when `stable` exists on the origin: only with no hand edits ("Not moved to the steady version: the installed copy has been edited by hand."), only when its HEAD is an ancestor of, or level with, `stable` (otherwise "This copy is ahead of the steady version, so it keeps following the newest changes instead." and it carries on following `main` as before), under the `install` lock, with the same pre-check in a temporary folder as any update, then one `checkout --no-overwrite-ignore -B stable --track origin/stable` that changes files and branch together, then the installed self-check, and on failure a checkout back to the old branch and `reset --keep` as the roll-back. (The "ahead" line is shown at most once a day; the stamp is `ahead-notice` in the state folder.) With no `stable` on the origin nothing differs from before. `SOA_UPDATE_STATE` is `current` after a successful check with nothing newer; Settings, Update now says `You have version N.` and `That is the newest version.` only then, else `Launcher check finished.`
+Time limits: the update's fetch and self-checks use `_su_limited` (`timeout` where it exists, the launcher's own `run_limited` otherwise, as on a Mac). If HEAD is not an ancestor of the upstream (history rewritten online, or saves of the copy's own), the launcher says "The installed copy cannot be updated in place. Please run the Son of Anton installer again. It will fix this." (not the "in the way" line, which stays for stray files); `install.sh` treats that case as needing a fresh copy (old one moved to its dated backup folder; settings live elsewhere and are untouched; nothing is reset or forced). The move from `main` to `stable` switches branch and files in one `checkout --no-overwrite-ignore -B stable --track origin/stable`, so it is never left looking like that case. Settings, Update now: after any update it shows the Updated/What's new lines (when the number changed), runs the AI updates, then restarts into the new copy with the original arguments (`exec bin/soa`, as start-up does); if there is no `SOA_ORIGINAL_ARGS` it says "Close and open Son of Anton to finish the update." and exits.
+`scripts/release.sh` (maintainer only; the self-check and installer ignore it): `--check` refuses unless the tree is clean, HEAD is `main` and level with `origin/main`, `VERSION` is valid and newer than every `vX.Y.Z` tag (here or on origin), `CHANGELOG.md` has a `## VERSION` section with a bullet, and `stable` (if it exists) is an ancestor. `--go` runs the check, needs the typed words `release X.Y.Z` read from a terminal (piped input is refused; `SOA_RELEASE_TEST_ALLOW_PIPE=yes` is a test-only override), then one atomic plain push of `HEAD` to `stable` and the tag `vX.Y.Z`. No force, no delete, nothing without `--go`.
 
 `soa_selftest` runs in a subshell with a throwaway `HOME` and `TMPDIR` (`CODEX_HOME`,
 `CLAUDE_CONFIG_DIR` unset): the person's own AI settings can never turn it red.
@@ -483,13 +497,17 @@ keys) it updates, then prints how to open it and exits 0.
 
 1. `selfupdate_launcher` (bin/soa) and restart if updated.
 2. `tools_update_background` (skipped with `--no-update`).
-3. `brain_update_at_launch` (lane 2b).
+3. `brains_settle` (`bin/soa`, lane 2i, section 22): decides which brain this window is in
+   (`--brain`, else an inherited `SOA_BRAIN`, else the usual brain), exports `SOA_BRAIN`.
+   Then `brain_update_at_launch` (lane 2b) for that brain.
 4. `ui_intro`.
 5. If `SETUP_DONE` is not `yes`: `setup_wizard`. Else if no AI is set up:
    `setup_ai_first_run` (lane 2a). **Core prints nothing here: that function
    asks "You have no AI set up yet. Which would you like?" itself, once.**
 6. Main menu: `1 chat_new`, `2 chat_carry_on`, `3 chat_older`,
    `4 projects_menu` (2c), `5 pair_menu` (2c), `S settings_menu`, `0` close.
+   With two or more brains: `B Switch brain` (after Helpers) and the Tab key
+   (section 22). With one brain the menu is exactly as before.
 
 Wizard end of input: `ui_read_key` sets `UI_EOF` to 0 before its read and to 1 only when
 that read fails (the wizard also resets it before each step). When a step returns `SOA_BACK` on
@@ -500,11 +518,19 @@ typed ahead is lost. A step that sends the person back must have read a key.
 succeeded; otherwise it says setup could not be saved and returns 1
 (`soa --setup-only` then exits non-zero).
 
-Wizard (`lib/setup.sh`), shown as `Step N of 5`, in this order:
+Wizard (`lib/setup.sh`), shown as `Step N of 8`, in this order:
 `setup_git_name_step` (2b), `setup_github_step` (2b), `brain_link_step`
-(2b), `setup_wizard_ai_step` (core: ticks off a ready AI, else calls
-`setup_ai_first_run` from 2a), `setup_shortcut_step` (2d). Each returns 0
-done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
+(2b), `name_setup_step`, `talk_setup_step`, `setup_wizard_ai_step` (core:
+ticks off a ready AI, else calls `setup_ai_first_run` from 2a),
+`careful_setup_step` (core, "How careful"), `setup_shortcut_step` (2d).
+`careful_setup_step` and Settings `5 Careful mode` call one function,
+`_careful_screen setup|settings`, so the question, the notes and the "Just go"
+warning are the same text. In setup Enter keeps `Ask first`; `Just go` needs
+the same explicit yes, and anything else leaves `Ask first`; Esc or `0`
+returns `SOA_BACK`; end of input returns 1 (skipped, CAREFUL untouched). It
+returns 0 when a choice was saved or kept. If the setting cannot be written it says so in one plain line and returns 1 (Settings, Careful mode returns 1 too); it never claims a choice that was not saved. End of input anywhere, including at the "Turn off the questions?" warning, writes nothing and returns 1 with `UI_EOF` still 1. For each set up AI without the
+`careful` capability it first prints the same line `careful_ok` uses.
+Each step returns 0 done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
 this later in Settings").
 
 Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` (2a) ·
@@ -749,7 +775,7 @@ Files: `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`,
 `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`.
 
 Functions:
-- `setup_shortcut_step` (wizard step 6 of 6: 0 / `SOA_BACK` / 1). On WSL it says
+- `setup_shortcut_step` (wizard step 8 of 8: 0 / `SOA_BACK` / 1). On WSL it says
   the Windows setup makes the shortcut and returns 0.
 
 Acceptance cases:
@@ -757,7 +783,7 @@ Acceptance cases:
 2. Says what it will install (git, curl, jq, GitHub CLI, Node when an
    npm-based AI needs it) before installing, using the system package manager; tested
    with stub package managers.
-3. Clones the launcher to `~/.local/share/son-of-anton` (plain clone) and
+3. Clones the launcher (the `stable` line when the address has it; section 8) to `~/.local/share/son-of-anton` (full clone) and
    links `~/.local/bin/soa` to `bin/soa`; an existing different file there is
    not overwritten without asking.
 4. Then starts the wizard (`soa`).
@@ -771,7 +797,7 @@ Acceptance cases:
    Windows Terminal (plain console).
 8. README (A11): two-sentence introduction, a 3-step install per system, a
    text mock-up of the real main menu and tables of the real main, Settings
-   and Helpers rows, the six first-time setup steps, adding an AI, linking or
+   and Helpers rows, the eight first-time setup steps, adding an AI, linking or
    making a brain, adding a project, Pair up, how your AI talks, keeping the
    computer tidy, helpers and messages, five likely problems, a known limits
    list, and a step-by-step "Setting this up with an AI helper" section with
@@ -974,7 +1000,7 @@ Files: `lib/brain-values.sh` (shared writer), `lib/name.sh`,
 `tests/test_name*.sh`. Core touches, each small: both files in
 `SOA_LANE_LIBS` (`lib/load.sh`, after `brain`, before `talk`), one wizard step
 `name_setup_step` (`lib/setup.sh`, between the brain step and
-`talk_setup_step`, so the wizard now has 7 steps) and one Settings row `N`,
+`talk_setup_step`, so the wizard then had 7 steps, and 8 once `careful_setup_step` was added after `setup_wizard_ai_step`) and one Settings row `N`,
 `{{NAME_LINE}}` in front of `{{TALK}}` in `briefs/solo.md`, `project.md`,
 `pair.md` and `helper.md` (never in the second AI's path: it has no brief),
 a guarded `name_block_load` call in the four callers that render them,
@@ -1077,3 +1103,164 @@ runs; a known limit, to be stated in the README).
 
 Greetings: "Good morning, Sam." names the person, not the assistant, and
 "See you soon." names nobody, so neither uses the name.
+
+## 22. More than one brain (lane 2i, A19: `lib/brains.sh`, `lib/brains-rows.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`)
+
+A person may have several brains on one computer (for example Work, Home, and
+a small one shared with a friend) and switch between them. There is still one
+launcher. Each brain already carries its own assistant name, tone, messages and
+helpers (`brain.conf`, `messages/`), so those follow once the launcher points at
+the right folder. Core touches, each small: `brains`, `brains-rows` and `brains-win` after
+`config` and `brains-ui` last in `lib/load.sh`; `brain_dir` and `projects_tsv`
+moved out of `config.sh` into `brains.sh`; `config_set_many`; the `--brain`
+option, `brains_settle` calls and the `soa msg` / `soa second-opinion` guard in
+`bin/soa`; the `B` row, Tab key and window check in `lib/menu.sh`;
+`UI_MENU_TAB` and `UI_MENU_HINT` in `ui_menu`; the banner rule in `lib/ui.sh`;
+`brains_adopt` in place of `config_set BRAIN_DIR` / `BRAIN_NAME` in
+`lib/setup-github.sh`; `brain_settings` moved from `setup-github.sh` to
+`brains-ui.sh`; `brain_name` in place of `config_get BRAIN_NAME` wherever the
+brain "I am in" is meant (banner, briefs, shortcut, remote name, settings line);
+`lib/tidy.sh` reads every brain's project list.
+
+**The list.** `<config folder>/brains.tsv`, one line per brain:
+`id<TAB>absolute folder<TAB>name`. `id` passes `slug_ok`, the folder is
+absolute and passes `tsv_field_ok`, the name is one clean line (not empty, no
+control character, well-formed UTF-8). A bad line, or a repeated id (the first
+wins), is ignored on read. Every write is a new file moved into place under lock
+`config`. `BRAIN_DIR` and `BRAIN_NAME` in the settings file stay: the brain that
+opens when you do not say. They are only written together, in one locked write
+(`config_set_many`, used by `brains_set_default ID` and `brains_adopt`).
+
+**Silent migration.** `brains_migrate` (called by `brains_settle`, and by
+`brains_adopt` when needed) adds a row for the usual brain when the list has none
+for it (folders compared with links resolved, but the row keeps the folder exactly as configured). The id comes from the name (below),
+the name from `BRAIN_NAME`, kept byte for byte when it is a usable name (only an unusable one is cleaned). When the list was empty, the old
+`<config>/projects.tsv` is COPIED to `<config>/brains/<id>/projects.tsv`; the old
+file is left in place untouched. The settings file is not changed. A person with
+one brain sees no new row, question or message on the main menu, and every
+existing screen is byte for byte as before (`tests/test_brains_screens.sh` compares
+against screens captured from the launcher before this change,
+`tests/fixtures/one-brain/`). The one new row they can see is "Add another
+brain" on the Settings, Brain screen, which is how a second brain is made.
+
+**A brain's folder is never worked out again (review D11).** Once a brain is on the
+list its folder is recorded exactly as configured (a linked folder is NOT replaced by
+what it points at: AIs, history lookups and the Settings screen all see the same
+string as before; folders are resolved only to compare). The silent migration writes
+that folder into the list and, when `BRAIN_DIR` was empty, into `BRAIN_DIR`. Changing
+the Projects folder in Settings afterwards leaves every brain where it is. It says
+"Your brain stays where it is: FOLDER" only when the setting was saved AND it is news
+(two or more brains, or the brain's folder is not inside the new Projects folder).
+**No brain inside or around another** (and no two at the same place): refused when
+adding or linking, and a list that already has one ignores the later line, with one
+plain warning when the launcher starts (`BRAINS_IGNORED`).
+
+**A window is in one brain.** `SOA_WIN_ID` (shell variable) is the brain id this window
+is in; `brains_settle` also exports `SOA_BRAIN=<id>`, so every chat, helper and
+second opinion started from the window inherits it. `brain_dir`, `brain_name` and
+`projects_tsv` read the window's row each time (so a rename shows at once). Order:
+`--brain ID-OR-NAME` (an id, or an exact name, ASCII case ignored, if only one
+brain has it), else an inherited `SOA_BRAIN`, else the usual brain. Both must pass
+`slug_ok` (an id) and be on the list. A bad `--brain`: a plain line, the brains
+listed by name, exit 1. A bad inherited `SOA_BRAIN` on a normal start: one plain
+warning, the usual brain opens. For `soa msg ...` and `soa second-opinion`
+(`SOA_BRAIN_STRICT=1`): a bad `SOA_BRAIN` is REFUSED ("This chat belongs to a brain that is not
+on this computer's list now, so I did nothing.", exit 1); they never fall back to
+another brain. With `SOA_BRAIN` unset they use the usual brain, as before.
+`soa --brain ID` does not change the usual brain. A window that has a brain id
+NEVER falls back to the usual brain: `brain_dir`, `brain_name` and `projects_tsv`
+return that brain or fail (status 1, no output), and `brains_adopt` refuses. The one
+function that notices a window whose brain was taken off the list from another
+window is `brains_window_check` (`brains_window_guard` for Settings): one line, the
+window moves to the usual brain, and that action starts nothing. It runs at the top
+of the main menu loop, before keys 1 to 6, on entering Settings, before every action
+in Settings, on entering the Brain screen and before every action there. Nothing
+outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
+the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
+`soa save`) call `brains_settle_strict || exit 1` first.
+For the branch that adds `soa save` (and any later early-exit command): put
+`brains_settle_strict || exit 1` before any use of a brain, and add the command to the
+table in `tests/test_brains_safety.sh`. Every brain-path helper now FAILS on an empty or
+unknown brain instead of using the current folder: `resolve_path ""` fails (it never
+means "here"), `brain_root` (the checked brain folder) and `brain_canonical` fail when
+this window has no brain, `_brain_is_repo ""` is false, and `brain_gone_say` is the
+one plain line to show. Callers use `brain_root` in a checked assignment and stop with that
+line, changing nothing; `tests/test_brains_gone.sh` takes the brain away from under each
+action, from a git folder and from a plain one, and compares everything on disk.
+
+**Switching** (`brains_switch ID`, main menu `B` and Tab, Settings, Brain). It never
+stops, signals or touches a running chat; chats already open stay in their own
+brain (the running-chat record keeps the old folder). It changes this window
+and writes the usual brain (`BRAIN_DIR` and `BRAIN_NAME` together), then runs
+`brain_update_at_launch` for the new brain, then the main menu draws. It leaves the
+line "2 chats are still open in Work. They carry on there." (singular: "1 chat is
+still open in Work. It carries on there."; nothing when none) in `BRAINS_NOTE` and, from the
+menu, in `SOA_NOTICE`. The count is `chats_open_in DIR`, from the running-chat
+records. The `B|Switch brain|go to another brain` row and the Tab hint line
+("Tab goes straight to the next brain.") appear only with two or more brains; Tab
+(`UI_MENU_TAB=1`, answer `TAB`) goes to the next brain in list order and does
+nothing on any other menu. The switch screen is plain lines, not menu rows: a line
+`You are in: NAME`, then `[1]  NAME` for each other brain, then `[0]  Back`. A brain
+name is always LAST on its line, never in a padded row or a box.
+
+**Banner.** The brain name stays in its box exactly as before when it is printable
+ASCII of 0 to 40 characters; for any other name (a non-ASCII or control
+character, or more than 40 characters) it is drawn on its own plain line at
+indent 4 with no box, and the assistant name or "son of anton" line follows as
+before (section 21). `tests/test_brains_screens.sh` has the sentinel proof.
+
+**Adding, renaming, taking off** (Settings, Brain, `brains_add`, `brains_remove`).
+Add asks "What do you want to call this brain?" (the cleaning and checks of
+section 21: well-formed UTF-8, 1 to 30 characters, a letter or number; it must differ
+from every brain's name, ASCII case ignored). The id comes from the name
+(`brains_id_from_name`: ASCII letters lower-cased, digits kept, anything else a
+dash, runs squeezed, ends trimmed, at most 24 characters, empty becomes `brain`;
+`brains_unique_id` adds `-2`, `-3`). The default folder is
+`<PROJECTS_HOME>/<id>-brain`: it must not exist, or be an empty folder, or already
+be a brain made by this launcher (it has `brain.conf` or the starter `AGENTS.md`
+AND is its own git top level; any other repository does not count) that no listed
+brain has; a link, a file, a folder with other things in it, or a folder that is
+the same as, inside or around another brain is refused with a plain reason.
+Adding is all or nothing: the new brain is carried only by this window
+(`SOA_PENDING_*`) and goes on the list, becomes this window's and the usual brain,
+only after the whole flow worked; Ctrl-C, a closed window or a kill (INT, TERM,
+HUP) leave the list as it was. This window moves to it, and the
+existing `brain_link_step` runs (the name typed is kept, `BRAINS_CHOSEN_NAME`; the
+folder offered by "make me a new one" and "not now" is the default folder,
+`BRAINS_SUGGEST`, `BRAINS_ADD_DIR`). When that finishes the new brain becomes the
+usual one. If the person backs out, or it fails, the window goes back to the
+previous brain, the row is dropped and the usual brain was never changed; a folder
+that was made is never deleted and the screen says where it is. The brain this
+window is in can be linked to a different folder or renamed through the existing
+flow (`brains_adopt DIR NAME`): its row is kept in step, and so is the usual
+brain when it is that brain; a folder or a name another brain has is refused with
+a plain line and nothing changes. Taking a brain off takes the row off the list
+only: the folder and everything in it stay (the screen shows the folder and says
+so), and its per-brain project list is moved (never deleted) to
+`<config>/brains/.removed-<id>-<date>/`, so a later brain with the same name does
+not inherit it; an id whose `brains/<id>/` folder exists is never reused. The
+brain name is last on each of the three lines of this flow. Refused for the brain this window
+is in ("Switch to another brain first.") and for a brain with a chat running in
+it. If the usual brain is the one taken off, this window's brain becomes the
+usual one. No desktop shortcut is offered for a new brain: `setup_shortcut_step`
+writes one fixed file name (`son-of-anton.desktop`), so a second one would replace
+the first, and on Windows the shortcut is made by the installer, not here.
+
+**Per computer, not per brain (known limits).** AI sign-ins and saved keys, the
+GitHub sign-in, careful mode, phone remote, tidy settings, `DEFAULT_AI` and
+`PROJECTS_HOME`. History (`history.tsv`) is per brain already: "Carry on", "Last
+time" and "Older chats" show only the brain the window is in.
+
+**Sharing a brain between two people (investigated, not changed).** Two computers
+that link the same GitHub brain: see `tests/test_brains_share.sh`, which pins what
+the existing saving code shows. (a) Only the other computer saved: opening the
+launcher brings their notes in ("Brain brought up to date (N new update(s) from
+GitHub)."); a Save my notes now before reopening saves here and then refuses to
+send ("The place you send to has newer notes than this computer, so nothing was
+sent. Close your AIs, open Son of Anton again to download them, then save
+again."). (b) Both saved different notes, and (c) both changed the same note: the
+launcher never merges, so both end up with "GitHub has newer notes, but I could
+not add them safely. Your files are untouched. Ask your AI to help." and "N saved
+update(s) have not been sent to GitHub yet."; Save my notes now then refuses to
+send with the "newer notes" line, whose advice (reopen the launcher) does not
+help in (b) and (c).
