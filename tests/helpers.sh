@@ -13,7 +13,8 @@ T_NAME=''
 T_JQ="$(command -v jq || true)"
 
 t_sandbox() {
-    T_TMP="$(mktemp -d "${TMPDIR:-/tmp}/soa-test.XXXXXX")"
+    T_TMP="$(mktemp -d "${TMPDIR:-/tmp}/soa-test.XXXXXX")" || { echo 'cannot make a temporary folder' >&2; exit 1; }
+    [ -d "$T_TMP" ] || { echo 'cannot make a temporary folder' >&2; exit 1; }
     export HOME="$T_TMP/home"
     mkdir -p "$HOME/Work" "$T_TMP/bin"
     export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
@@ -56,6 +57,17 @@ _t_hide_jq() {
         done
     done
     export PATH="$T_TMP/bin:$T_TMP/sys"
+}
+
+# t_wait_for COMMAND...: poll (up to 30 s) until the command succeeds. Tests
+# use this instead of a fixed sleep, so a slow machine only makes them slower.
+t_wait_for() {
+    local i
+    for ((i = 0; i < 300; i++)); do
+        "$@" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    return 1
 }
 
 t_case() { T_NAME="$1"; }

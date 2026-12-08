@@ -79,6 +79,36 @@ chat_new() {
 
 _ai_ready() { provider_known "$1" && provider_ready "$1"; }
 
+# _carry_guard AI SINCE -> CARRY_ID. A second opinion must never be reopened
+# by Carry on. When one for this AI was recorded in the brain since SINCE,
+# the AI's own "most recent chat" could be it. Then: take the newest chat
+# that is not a known second opinion (CARRY_ID), or, if one of them has no
+# known id yet (or nothing else is left), say it cannot be told (status 1).
+_carry_guard() {
+    local line row id
+    local -a skip=()
+    CARRY_ID=''
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        tsv_split "$line"
+        [ -n "${TSV_FIELDS[6]}" ] || return 1
+        skip+=("${TSV_FIELDS[6]}")
+    done < <(history_second_since "$1" "$2")
+    [ "${#skip[@]}" -gt 0 ] || return 0
+    while IFS= read -r row; do
+        id="${row%%$'\t'*}"
+        case " ${skip[*]} " in *" $id "*) continue ;; esac
+        CARRY_ID="$id"
+        return 0
+    done < <(provider_call "$1" list_chats "$(brain_dir)" 2>/dev/null)
+    return 1
+}
+
+_carry_unsure() {
+    ui_warn "I cannot tell which $(provider_call "$1" label) chat is yours, because a second opinion was asked in your brain too."
+    ui_note 'Choose Older chats to pick it yourself.'
+}
+
 # 2  Carry on: reopen the chat the launcher last started in the brain,
 # naming it first. Never opens a different chat without saying so.
 chat_carry_on() {
@@ -88,15 +118,20 @@ chat_carry_on() {
         ui_note 'No chat has been started from here yet.'
         choose_ai carry_on || return 0
         label="$(provider_call "$SOA_AI" label)"
+        _carry_guard "$SOA_AI" 0 || { _carry_unsure "$SOA_AI"; return 0; }
         ui_confirm "Open the most recent $label chat in your brain?" y || return 0
         careful_ok "$SOA_AI" || return 0
-        _chat_go carry_on "$SOA_AI" '' '' ''
+        if [ -n "$CARRY_ID" ]; then _chat_go resume "$SOA_AI" '' "$CARRY_ID" ''; else _chat_go carry_on "$SOA_AI" '' '' ''; fi
         return 0
     fi
     tsv_split "$last"
     started="${TSV_FIELDS[1]}" ai="${TSV_FIELDS[3]}" chat_id="${TSV_FIELDS[6]}" model="${TSV_FIELDS[7]}"
     _ai_ready "$ai" || { ui_warn 'The AI from your last chat is not ready on this computer.'; return 0; }
     label="$(provider_call "$ai" label)"
+    if [ -z "$chat_id" ]; then
+        _carry_guard "$ai" "$started" || { _carry_unsure "$ai"; return 0; }
+        chat_id="$CARRY_ID"
+    fi
     if [ -n "$chat_id" ]; then
         ui_say "Carry on your $label chat from $(ui_ago "$started")."
         ui_confirm 'Open it?' y || return 0

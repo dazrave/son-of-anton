@@ -76,28 +76,89 @@ _opinion_check() {
         { printf 'There is no safe place in your brain to save the answer.\n' >&2; return 2; }
 }
 
-_opinion_locked() {
-    local started entry rc tmp out
+# Lock order: "second" first, then "brain"; never the other way round, and
+# "brain" is only ever held for a short step (checks, writes), never while
+# the second AI runs. So a brain update can never be blocked for long, and
+# yet sees the whole opinion as activity in the brain: the launcher records
+# itself as a running chat in the brain until it finishes.
+
+# Is the final answer path fine to write? Absent, or a regular file that is
+# inside the brain once links are resolved. A folder, a dangling link or a
+# link to anywhere outside the brain is not.
+_opinion_dest_ok() {
+    local root real
+    [ -e "$OP_OUT" ] || [ -L "$OP_OUT" ] || return 0
+    [ -f "$OP_OUT" ] || return 1
+    root="$(resolve_path "$(brain_dir)")" || return 1
+    real="$(resolve_path "$OP_OUT")" || return 1
+    path_inside "$real" "$root"
+}
+
+# Under lock "brain": check the folder and the answer path, make the
+# temporary answer file, and record this opinion as activity in the brain.
+_opinion_prepare() {
+    OP_HANDOFF="$(brain_subdir_check handoff)" || return 2
     mkdir -p "$OP_HANDOFF" || return 2
-    out="$OP_HANDOFF/OPINION-$OP_NAME.md"
-    tmp="$(mktemp "$OP_HANDOFF/.opinion.XXXXXX")" || return 2
+    OP_HANDOFF="$(brain_subdir_check handoff)" || return 2
+    OP_OUT="$OP_HANDOFF/OPINION-$OP_NAME.md"
+    _opinion_dest_ok || return 3
+    OP_TMP="$(mktemp "$OP_HANDOFF/.opinion.XXXXXX")" || return 2
+    chat_register "$BASHPID" "$(brain_dir)" "$OP_AI" || return 2
+}
+
+# Move FROM onto TO as a file, never into a folder. GNU mv has -T; where it
+# is missing (macOS) a folder at TO is refused first.
+_opinion_move() {
+    mv -fT -- "$1" "$2" 2>/dev/null && return 0
+    [ ! -d "$2" ] || return 1
+    mv -f -- "$1" "$2" 2>/dev/null
+}
+
+# Under lock "brain": check everything again, then put the answer in place.
+_opinion_save() {
+    [ "$(brain_subdir_check handoff)" = "$OP_HANDOFF" ] || return 1
+    _opinion_dest_ok || return 1
+    [ -f "$OP_TMP" ] && [ ! -L "$OP_TMP" ] || return 1
+    _opinion_move "$OP_TMP" "$OP_OUT"
+}
+
+_opinion_cleanup() {
+    [ -z "${OP_TMP:-}" ] || rm -f "$OP_TMP"
+    chat_unregister "$BASHPID"
+}
+
+_opinion_locked() {
+    local started entry rc
+    soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" _opinion_prepare
+    rc=$?
+    case "$rc" in
+        0) ;;
+        75) ui_warn 'Your brain is being updated just now. Please try again in a moment.'; return 74 ;;
+        3) printf 'I could not save the answer: something is in the way at handoff/OPINION-%s.md in your brain.\n' "$OP_NAME" >&2
+           _opinion_cleanup; return 2 ;;
+        *) printf 'There is no safe place in your brain to save the answer.\n' >&2; _opinion_cleanup; return 2 ;;
+    esac
     started="$(date +%s)"
     SOA_EXTRA_OPTS=()
-    provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { rm -f "$tmp"; return 2; }
+    provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { _opinion_cleanup; return 2; }
     entry="$(history_add "$started" "$OP_AI" "$OP_SLUG" second '' "$OP_MODEL")" || entry=''
-    session_run "$OP_ASK" "$tmp"
+    session_run "$OP_ASK" "$OP_TMP"
     rc=$?
     # 75 belongs to the "second" lock; a busy brain is reported as 74.
     [ "$rc" -eq 75 ] && rc=74
-    if [ "$rc" -eq 0 ] && [ -s "$tmp" ]; then
-        mv -f "$tmp" "$out"
-        cat "$out"
-        printf '\n(Saved in your brain: handoff/%s)\n' "${out##*/}"
+    if [ "$rc" -eq 0 ] && [ -s "$OP_TMP" ]; then
+        cat "$OP_TMP"
+        if soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" _opinion_save; then
+            printf '\n(Saved in your brain: handoff/%s)\n' "${OP_OUT##*/}"
+        else
+            printf '\nI could not save the answer in your brain (handoff/%s). It is shown above.\n' "${OP_OUT##*/}" >&2
+            rc=1
+        fi
     else
-        rm -f "$tmp"
         [ "$rc" -eq 0 ] && { printf 'The second AI gave no answer.\n' >&2; rc=1; }
         [ "$rc" -eq 74 ] || printf 'The second AI did not finish (status %s).\n' "$rc" >&2
     fi
+    _opinion_cleanup
     [ -n "$entry" ] && _opinion_note_id "$entry" "$started"
     return "$rc"
 }

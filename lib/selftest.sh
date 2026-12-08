@@ -26,6 +26,8 @@ _selftest_providers() {
         for action in new carry_on resume second_opinion; do
             cap="$action"; [ "$cap" = resume ] && cap=older_chats
             provider_can "$id" "$cap" || continue
+            # A second opinion asks the installed AI about its add-ons first.
+            [ "$action" = second_opinion ] && ! provider_call "$id" installed && continue
             chat=''; [ "$action" = resume ] && chat='00000000-0000-4000-8000-000000000000'
             provider_call "$id" command "$action" ask '' /tmp "$chat" 'check' >/dev/null 2>&1 ||
                 { _selftest_fail "$id cannot build a $action command"; return 1; }

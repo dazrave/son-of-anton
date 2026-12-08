@@ -30,26 +30,65 @@ prov_codex_models() {
 prov_codex_opinion_model() { printf '\n'; }
 
 # prov_codex_careful_args ask|go new|resume|carry_on|second_opinion -> SOA_ARGS
-# Chats in ask mode use the read-only safe area: every change needs a yes.
+# Chats in ask mode use the read-only safe area: every change needs a yes,
+# and approvals_reviewer="user" makes sure a person (not an automatic
+# reviewer set up in the user's own config) gives that yes.
 # A second opinion (`codex exec`, which never stops to ask) always uses the
 # read-only safe area, in either mode; outside a git folder it would refuse
-# to start, hence --skip-git-repo-check (safe: nothing can be written).
+# to start, hence --skip-git-repo-check (safe: nothing can be written). The
+# safe area does not cover web search or the user's Codex add-ons (MCP
+# servers), so approval_policy is "never" and web search is disabled here;
+# `prov_codex_command` also switches off each configured add-on.
 prov_codex_careful_args() {
     case "$1:$2" in
-        ask:new|ask:resume|ask:carry_on) SOA_ARGS=(--sandbox read-only --ask-for-approval on-request) ;;
+        ask:new|ask:resume|ask:carry_on) SOA_ARGS=(--sandbox read-only --ask-for-approval on-request -c 'approvals_reviewer="user"') ;;
         go:new|go:resume|go:carry_on) SOA_ARGS=(--dangerously-bypass-approvals-and-sandbox) ;;
-        ask:second_opinion|go:second_opinion) SOA_ARGS=(--sandbox read-only --skip-git-repo-check) ;;
+        ask:second_opinion|go:second_opinion)
+            SOA_ARGS=(--sandbox read-only --skip-git-repo-check -c 'approval_policy="never"' -c 'web_search="disabled"') ;;
         *) SOA_ARGS=(); return 1 ;;
     esac
 }
 
 prov_codex_careful_note() {
     case "$1:$2" in
-        ask:second_opinion|go:second_opinion) printf '%s\n' 'As the second opinion Codex can read files and run commands that only read; it cannot change files or use the internet.' ;;
-        ask:*) printf '%s\n' 'Codex can read files and run commands that only read without asking, but asks before it changes a file or uses the internet.' ;;
+        ask:second_opinion|go:second_opinion) printf '%s\n' 'As the second opinion Codex can read files and run commands that only read; it cannot change files, use the internet or use your Codex add-ons.' ;;
+        ask:*) printf '%s\n' 'Codex can read files and run commands that only read without asking, but asks you before it changes a file or uses the internet, except for anything you have already told Codex to allow.' ;;
         go:*) printf '%s\n' 'Codex acts without asking and outside its safe area: it can change any file your account can reach, run any command and use the internet.' ;;
         *) return 1 ;;
     esac
+}
+
+# The user's Codex add-ons (MCP servers) are not covered by the read-only
+# safe area. `codex mcp list --json` (checked in `codex mcp list --help`)
+# names them; each one is switched off for a second opinion with
+# -c mcp_servers.<id>.enabled=false. (`-c mcp_servers={}` does not work and
+# `--disable mcp` is refused.) Run in the working folder, because Codex can
+# also read add-ons from a folder's own settings.
+_codex_mcp_json() { cd "$1" 2>/dev/null || return 1; codex mcp list --json 2>/dev/null; }
+
+# _codex_mcp_off_args CWD -> SOA_MCP_ARGS. Status 1 (with a plain message)
+# when the list cannot be read or holds a name that is not safe to pass on.
+_codex_mcp_off_args() {
+    local json ids id
+    SOA_MCP_ARGS=()
+    if command -v jq >/dev/null 2>&1 && json="$(run_limited 20 _codex_mcp_json "$1")"; then
+        ids="$(printf '%s' "$json" | jq -r 'if type == "array" and all(.[]; (.name | type) == "string" and (.name | length > 0 and (contains("\n") | not)))
+            then .[].name else error("not a list") end' 2>/dev/null)" || json=''
+    else
+        json=''
+    fi
+    if [ -z "$json" ]; then
+        _bad 'I could not check which Codex add-ons you have, so Codex cannot give a second opinion safely right now.'
+        return 1
+    fi
+    [ -n "$ids" ] || return 0
+    while IFS= read -r id; do
+        if ! [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            _bad "One of your Codex add-ons has a name I cannot switch off safely, so Codex cannot give a second opinion."
+            return 1
+        fi
+        SOA_MCP_ARGS+=(-c "mcp_servers.$id.enabled=false")
+    done <<<"$ids"
 }
 
 # prov_codex_command ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [EXTRA_DIR...]
@@ -59,6 +98,8 @@ prov_codex_command() {
     local action="$1" careful="$2" model="$3" cwd="$4" chat_id="$5" prompt="$6" use
     shift 6
     provider_check_command codex "$action" "$careful" "$model" "$cwd" "$chat_id" "$prompt" "$@" || return 1
+    SOA_MCP_ARGS=()
+    [ "$action" = second_opinion ] && { _codex_mcp_off_args "$cwd" || return 1; }
     SOA_CMD=(codex)
     case "$action" in
         carry_on) SOA_CMD+=(resume --last) ;;
@@ -69,7 +110,7 @@ prov_codex_command() {
     use="$action"
     [ "$use" = carry_on ] && use=resume
     prov_codex_careful_args "$careful" "$use" || return 1
-    SOA_CMD+=("${SOA_ARGS[@]}" --cd "$cwd" "${SOA_EXTRA_OPTS[@]}" --)
+    SOA_CMD+=("${SOA_ARGS[@]}" "${SOA_MCP_ARGS[@]}" --cd "$cwd" "${SOA_EXTRA_OPTS[@]}" --)
     [ "$action" = resume ] && SOA_CMD+=("$chat_id")
     # "-" is kept: `codex exec -` reads the instructions from standard input.
     [ -n "$prompt" ] && SOA_CMD+=("$prompt")

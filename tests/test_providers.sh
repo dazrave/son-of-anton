@@ -52,13 +52,13 @@ for use in new resume carry_on; do
     t_case "claude ask $use asks before edits"
     check_args claude ask "$use" '--permission-mode|default'
     t_case "codex ask $use uses the read-only safe area with questions"
-    check_args codex ask "$use" '--sandbox|read-only|--ask-for-approval|on-request'
+    check_args codex ask "$use" '--sandbox|read-only|--ask-for-approval|on-request|-c|approvals_reviewer="user"'
 done
 for mode in ask go; do
     t_case "claude second opinion is read-only in $mode mode"
     check_args claude "$mode" second_opinion '--permission-mode|plan|--restricted|--tools|Read,Grep,Glob|--strict-mcp-config'
     t_case "codex second opinion is read-only in $mode mode"
-    check_args codex "$mode" second_opinion '--sandbox|read-only|--skip-git-repo-check'
+    check_args codex "$mode" second_opinion '--sandbox|read-only|--skip-git-repo-check|-c|approval_policy="never"|-c|web_search="disabled"'
 done
 t_case 'the old builder setting is gone'
 provider_call claude careful_args ask one_shot; assert_rc $? 1
@@ -79,6 +79,12 @@ for id in claude codex; do
         done
     done
 done
+t_case 'claude ask note admits what is already always allowed'
+assert_contains "$(provider_call claude careful_note ask new)" 'except for things you have already told it to always allow'
+t_case 'codex ask note admits what is already allowed'
+assert_contains "$(provider_call codex careful_note ask new)" 'except for anything you have already told Codex to allow'
+t_case 'codex second opinion note mentions add-ons and the internet'
+assert_contains "$(provider_call codex careful_note ask second_opinion)" 'use the internet or use your Codex add-ons'
 for id in claude codex; do
     for mode in ask go; do
         t_case "$id second opinion note says it cannot change files ($mode)"
@@ -116,23 +122,53 @@ for id in claude codex; do
     assert_rc $? 1
 done
 t_case 'extra options go before the --'
-SOA_EXTRA_OPTS=(--remote-control 'my phone')
+SOA_EXTRA_OPTS=('--remote-control=my phone')
 provider_call claude command new ask '' "$T_TMP" '' 'hi'
 SOA_EXTRA_OPTS=()
-assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--permission-mode|default|--remote-control|my phone|--|hi'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'claude|--permission-mode|default|--remote-control=my phone|--|hi'
 
 t_case 'codex new chat'
 provider_call codex command new ask gpt-6-luna "$weird" '' 'hi' "$T_TMP/x"
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|--model|gpt-6-luna|--sandbox|read-only|--ask-for-approval|on-request|--cd|$weird|--|hi"
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|--model|gpt-6-luna|--sandbox|read-only|--ask-for-approval|on-request|-c|approvals_reviewer=\"user\"|--cd|$weird|--|hi"
 t_case 'codex carry on uses the last chat in this folder'
 provider_call codex command carry_on ask '' "$T_TMP" '' ''
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--last|--sandbox|read-only|--ask-for-approval|on-request|--cd|$T_TMP|--"
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--last|--sandbox|read-only|--ask-for-approval|on-request|-c|approvals_reviewer=\"user\"|--cd|$T_TMP|--"
 t_case 'codex resume by id'
 provider_call codex command resume go '' "$T_TMP" "$U2" ''
 assert_eq "$(joined "${SOA_CMD[@]}")" "codex|resume|--dangerously-bypass-approvals-and-sandbox|--cd|$T_TMP|--|$U2"
-t_case 'codex second opinion'
+ro_codex_args='--sandbox|read-only|--skip-git-repo-check|-c|approval_policy="never"|-c|web_search="disabled"'
+t_case 'codex second opinion, no add-ons configured'
 provider_call codex command second_opinion go gpt-6-luna "$weird" '' -
-assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|--sandbox|read-only|--skip-git-repo-check|--cd|$weird|--|-"
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|--model|gpt-6-luna|$ro_codex_args|--cd|$weird|--|-"
+t_case 'the add-on list is read in the working folder'
+assert_eq "$(cat "$STUB_LOG.mcp-cwd")" "$weird"
+t_case 'codex second opinion with two add-ons switches each one off'
+STUB_CODEX_MCP='[{"name":"files","enabled":true},{"name":"web-2_x","enabled":false}]' \
+    provider_call codex command second_opinion ask '' "$weird" '' -
+assert_eq "$(joined "${SOA_CMD[@]}")" "codex|exec|$ro_codex_args|-c|mcp_servers.files.enabled=false|-c|mcp_servers.web-2_x.enabled=false|--cd|$weird|--|-"
+t_case 'an unreadable add-on list refuses the second opinion, plainly'
+out="$(STUB_CODEX_MCP_RC=1 provider_call codex command second_opinion ask '' "$weird" '' - 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && [[ "$out" == *'could not check which Codex add-ons you have'* ]] && t_ok || t_bad "$rc [$out]"
+t_case 'a list that is not a list refuses too'
+STUB_CODEX_MCP='{"oops":1}' provider_call codex command second_opinion ask '' "$weird" '' - 2>/dev/null
+assert_rc $? 1
+t_case 'garbage instead of a list refuses too'
+STUB_CODEX_MCP='WARNING: nope' provider_call codex command second_opinion ask '' "$weird" '' - 2>/dev/null
+assert_rc $? 1
+t_case 'an add-on name that is not safe to pass on refuses'
+for bad in 'a b' 'x"y' 'a.b' 'a\nb' ''; do
+    STUB_CODEX_MCP="$(jq -nc --arg n "$(printf '%b' "$bad")" '[{name: $n}]')" provider_call codex command second_opinion ask '' "$weird" '' - 2>/dev/null
+    [ $? -eq 1 ] && t_ok || t_bad "accepted [$bad]"
+done
+t_case 'without jq the add-on list cannot be read, so it refuses'
+( t_only_stubs codex nojq; provider_call codex command second_opinion ask '' "$weird" '' - 2>/dev/null ); rc=$?
+[ -n "$T_JQ" ] && ln -sf "$T_JQ" "$T_TMP/bin/jq"
+t_only_stubs claude codex
+assert_rc "$rc" 1
+t_case 'chats never read the add-on list'
+rm -f "$STUB_LOG.mcp-cwd"
+provider_call codex command new ask '' "$weird" '' 'hi'
+[ ! -e "$STUB_LOG.mcp-cwd" ] && t_ok || t_bad 'asked for the list'
 
 # ---- Nothing a person or a file supplies can become a flag
 danger=(--dangerously-skip-permissions --dangerously-bypass-approvals-and-sandbox -p --add-dir=/)

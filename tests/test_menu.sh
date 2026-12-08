@@ -152,4 +152,70 @@ t_case 'no AI: new chat explains instead of starting'
 t_run_keys '1x0'
 assert_contains "$T_OUT" 'No AI is ready yet'
 
+# ---- Carry on never reopens a second opinion
+t_sandbox
+brain="$HOME/Work/brain"
+cfg="$HOME/.config/son-of-anton/config"
+mkdir -p "$(dirname "$cfg")" "$brain"
+printf 'SETUP_DONE=yes\n' >"$cfg"
+t_only_stubs claude
+hist="$HOME/.local/state/son-of-anton/history.tsv"
+mkdir -p "$(dirname "$hist")"
+cbrain="$(cd -P "$brain" && pwd)"
+M=11111111-2222-4333-8444-555555555555
+S=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+now="$(date +%s)"
+hline() { printf '%s\t%s\t%s\tclaude\t%s\t%s\t%s\t\n' "$1" "$2" "$cbrain" "$3" "$4" "$5" >>"$hist"; }
+chat_file() { mkdir -p "$HOME/.claude/projects/${brain//[^A-Za-z0-9]/-}"; printf '{"type":"user","message":{"role":"user","content":"%s"}}\n' "$2" >"$HOME/.claude/projects/${brain//[^A-Za-z0-9]/-}/$1.jsonl"; }
+
+t_case 'a main chat then an opinion, both ids known: carry on reopens the main chat'
+hline e1 "$((now - 7200))" '' solo "$M"
+hline e2 "$((now - 60))" '' second "$S"
+t_case 'the greeting talks about the main chat, not the opinion'
+t_run_keys '0'
+# The main chat is hours old, the opinion a minute old: only hours may show.
+[[ "$T_OUT" == *' h ago'* && "$T_OUT" != *'min ago'* && "$T_OUT" != *'just now'* ]] && t_ok || t_bad "$T_OUT"
+t_case 'carry on reopens the main chat'
+: >"$STUB_LOG"
+t_run_keys '2yx0'
+assert_eq "$(arg_after --resume)" "$M"
+
+t_case 'main chat without a known id, opinion with one: the other chat is chosen by name, never the opinion'
+rm -f "$hist"
+hline e1 "$((now - 7200))" '' solo ''
+hline e2 "$((now - 60))" '' second "$S"
+chat_file "$M" 'the real work'
+chat_file "$S" 'a question for you'
+: >"$STUB_LOG"
+t_run_keys '2yx0'
+assert_eq "$(arg_after --resume)" "$M"
+
+t_case 'main chat without an id, opinion id unknown: it says it cannot tell and starts nothing'
+rm -f "$hist"
+hline e1 "$((now - 7200))" '' solo ''
+hline e2 "$((now - 60))" '' second ''
+: >"$STUB_LOG"
+t_run_keys '2yx0'
+[[ "$T_OUT" == *'cannot tell which Claude chat is yours'* ]] && [ ! -s "$STUB_LOG" ] && t_ok || t_bad "$T_OUT"
+
+t_case 'only an opinion in the history: it is never reopened, the other chat is offered'
+rm -f "$hist"
+hline e2 "$((now - 60))" '' second "$S"
+: >"$STUB_LOG"
+t_run_keys '2yyx0'
+assert_eq "$(arg_after --resume)" "$M"
+t_case 'only an opinion with an unknown id: nothing is reopened'
+rm -f "$hist"
+hline e2 "$((now - 60))" '' second ''
+: >"$STUB_LOG"
+t_run_keys '2yyx0'
+[ ! -s "$STUB_LOG" ] && t_ok || t_bad "$(t_stub_log)"
+t_case 'an opinion asked in a project does not get in the way of carry on'
+rm -f "$hist"
+hline e1 "$((now - 7200))" '' solo ''
+hline e2 "$((now - 60))" my-site second ''
+: >"$STUB_LOG"
+t_run_keys '2yx0'
+assert_contains "$(t_stub_log)" 'ARG=--continue'
+
 t_finish

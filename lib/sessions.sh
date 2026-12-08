@@ -50,9 +50,25 @@ history_last() {
     file="$(history_file)"
     [ -f "$file" ] || return 0
     brain="$(brain_canonical)" || return 0
-    awk -F '\t' -v b="$brain" -v ai="$ai" -v pr="$project" '
-        $3 == b && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
+    # Values go in through the environment: awk -v would turn a backslash in
+    # a folder name into an escape. A second opinion is never "the last chat".
+    SOA_H_BRAIN="$brain" SOA_H_AI="$ai" SOA_H_PR="$project" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; pr = ENVIRON["SOA_H_PR"] }
+        $6 != "second" && $3 == b && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
     ' "$file" | sort -t $'\t' -k2,2n -s | tail -n 1
+}
+
+# history_second_since AI STARTED -> second-opinion lines for the current
+# brain and AI, with no project, started at or after STARTED.
+history_second_since() {
+    local file brain
+    file="$(history_file)"
+    [ -f "$file" ] || return 0
+    brain="$(brain_canonical)" || return 0
+    SOA_H_BRAIN="$brain" SOA_H_AI="$1" SOA_H_SINCE="$2" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; t = ENVIRON["SOA_H_SINCE"] + 0 }
+        $6 == "second" && $3 == b && $4 == ai && $5 == "" && $2 + 0 >= t { print }
+    ' "$file"
 }
 
 _history_set_locked() {
@@ -60,7 +76,8 @@ _history_set_locked() {
     file="$(history_file)"
     [ -f "$file" ] || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
-    awk -F '\t' -v OFS='\t' -v e="$entry" -v id="$chat_id" '
+    SOA_H_ENTRY="$entry" SOA_H_ID="$chat_id" awk -F '\t' -v OFS='\t' '
+        BEGIN { e = ENVIRON["SOA_H_ENTRY"]; id = ENVIRON["SOA_H_ID"] }
         $1 == e && $7 == "" { $7 = id } { print }
     ' "$file" >"$tmp" && mv -f "$tmp" "$file"
 }

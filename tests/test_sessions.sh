@@ -86,7 +86,13 @@ config_set CAREFUL ask
 t_case 'phone remote flags go before the prompt'
 config_set PHONE_REMOTE on
 session_build new claude '' '' 'hi'
-assert_eq "${SOA_CMD[*]:1:3}|${SOA_CMD[-2]}|${SOA_CMD[-1]}" '--permission-mode default --remote-control|--|hi'
+assert_eq "${SOA_CMD[*]:1:2}|${SOA_CMD[-2]}|${SOA_CMD[-1]}" '--permission-mode default|--|hi'
+t_case 'the phone-remote name is one argument that cannot become an option'
+config_set BRAIN_NAME '--dangerously-skip-permissions'
+session_build new claude '' '' 'hi'
+remote_arg="${SOA_CMD[3]}"
+[ "${remote_arg%% *}" = '--remote-control=--dangerously-skip-permissions' ] && [ "${#SOA_CMD[@]}" -eq 6 ] && t_ok || t_bad "$(printf '[%s]' "${SOA_CMD[@]}")"
+config_set BRAIN_NAME 'My brain'
 t_case 'phone remote is left out for AIs without it'
 session_build new codex '' '' ''
 assert_not_contains "${SOA_CMD[*]}" 'remote'
@@ -121,9 +127,9 @@ assert_rc $? 4
 # ---- Chat start vs brain update (item 7)
 t_case 'a chat waits while the brain is being updated, then starts'
 : >"$STUB_LOG"
-( soa_with_lock brain 5 bash -c 'sleep 1.5; date +%s%N >"$1"' _ "$T_TMP/pull-done" ) &
+( soa_with_lock brain 5 bash -c ': >"$1"; sleep 1.5; date +%s%N >"$2"' _ "$T_TMP/pull-held" "$T_TMP/pull-done" ) &
 holder=$!
-sleep 0.3
+t_wait_for test -e "$T_TMP/pull-held"
 session_build new claude '' '' ''
 session_run >/dev/null
 wait "$holder"
@@ -132,9 +138,9 @@ started_ns="$(date +%s%N)"
 
 t_case 'if the brain stays busy the chat is not started'
 : >"$STUB_LOG"
-( soa_with_lock brain 5 sleep 3 ) &
+( soa_with_lock brain 5 bash -c ': >"$1"; sleep 3' _ "$T_TMP/busy-held" ) &
 holder=$!
-sleep 0.3
+t_wait_for test -e "$T_TMP/busy-held"
 session_build new claude '' '' ''
 out="$(SOA_BRAIN_LOCK_WAIT=1 session_run 2>&1)"
 rc=$?
@@ -147,16 +153,20 @@ t_case 'an update holding the brain lock sees a starting chat'
 SOA_BRAIN_LOCK_WAIT=5
 cat >"$T_TMP/bin/claude" <<'EOF'
 #!/usr/bin/env bash
-sleep 2
+: >"$SOA_STATE_PROBE.started"
+while [ ! -e "$SOA_STATE_PROBE.release" ]; do sleep 0.1; done
 EOF
 chmod +x "$T_TMP/bin/claude"
+SOA_STATE_PROBE="$T_TMP/probe"
 session_build new claude '' '' ''
 session_run >/dev/null &
 runner=$!
-sleep 0.5
+t_wait_for test -e "$T_TMP/probe.started"
 soa_with_lock brain 5 ai_active_in "$brain"
-assert_rc $? 0
+rc=$?
+: >"$T_TMP/probe.release"
 wait "$runner"
+assert_rc "$rc" 0
 rm -f "$T_TMP/bin/claude"
 
 # ---- After a chat
@@ -195,5 +205,25 @@ session_build new claude '' '' ''
 session_run "$T_TMP/q" "$T_TMP/answer" >/dev/null
 assert_eq "$(cat "$T_TMP/answer")" 'answer to question'
 rm -f "$T_TMP/bin/claude"
+
+# ---- Backslashes in brain paths must not match another brain's history
+t_case 'a backslash in the brain path does not match a path without it'
+two="$HOME/Work/"'a\\b'
+one="$HOME/Work/"'a\b'
+mkdir -p "$two" "$one"
+config_set BRAIN_DIR "$one"
+history_add 700 claude '' solo '' '' >/dev/null
+config_set BRAIN_DIR "$two"
+assert_eq "$(history_last)" ''
+t_case 'and each path still finds its own history'
+history_add 800 claude '' solo '' '' >/dev/null
+assert_eq "$(history_last | cut -f2)" '800'
+config_set BRAIN_DIR "$one"
+assert_eq "$(history_last | cut -f2)" '700'
+t_case 'an id with a backslash is stored as it is'
+e="$(history_add 900 claude '' solo '' '')"
+history_set_chat_id "$e" 'x\ny' 
+assert_eq "$(awk -F '\t' -v e="$e" '$1 == e { print $7 }' "$(history_file)")" 'x\ny'
+config_set BRAIN_DIR "$brain"
 
 t_finish

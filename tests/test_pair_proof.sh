@@ -23,7 +23,7 @@ export SOA_TEST_PROJECT="$project"
 cat >"$T_TMP/ai-stub" <<'EOF'
 #!/usr/bin/env bash
 name="${0##*/}"
-case "$1" in auth|login|--version|update) exit 0 ;; esac
+case "$1" in auth|login|--version|update) exit 0 ;; mcp) echo '[]'; exit 0 ;; esac
 { echo "BIN=$name"; echo "CWD=$PWD"; for a in "$@"; do printf 'ARG=%s\n' "$a"; done; echo END; } >>"$STUB_LOG"
 if [ "$1" = -p ] || [ "$1" = exec ]; then
     printf 'START %s\n' "$(date +%s%N)" >>"$STUB_LOG.times"
@@ -43,7 +43,7 @@ chmod +x "$T_TMP/ai-stub"
 ln -sf "$T_TMP/ai-stub" "$T_TMP/bin/claude"
 ln -sf "$T_TMP/ai-stub" "$T_TMP/bin/codex"
 ro_claude='ARG=-p ARG=--permission-mode ARG=plan ARG=--restricted ARG=--tools ARG=Read,Grep,Glob ARG=--strict-mcp-config END'
-ro_codex='ARG=exec ARG=--sandbox ARG=read-only ARG=--skip-git-repo-check ARG=--cd'
+ro_codex='ARG=exec ARG=--sandbox ARG=read-only ARG=--skip-git-repo-check ARG=-c ARG=approval_policy="never" ARG=-c ARG=web_search="disabled" ARG=--cd'
 oneline() { tr '\n' ' ' <"$STUB_LOG"; }
 
 t_case 'the main AI starts in the brain'
@@ -116,6 +116,56 @@ soa second-opinion --ai claude --ask ask.md >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && [ -z "$(ls -A "$T_TMP/elsewhere")" ] && t_ok || t_bad "rc=$rc"
 rm "$brain/handoff"; mv "$brain/handoff.kept" "$brain/handoff"
 
+t_case 'a link to a folder in place of the answer file is refused, nothing lands outside'
+mkdir -p "$T_TMP/elsewhere2"
+ln -s "$T_TMP/elsewhere2" "$brain/handoff/OPINION-brain.md"
+out="$(soa second-opinion --ai claude --ask ask.md 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && [ -z "$(ls -A "$T_TMP/elsewhere2")" ] && [[ "$out" == *'something is in the way'* ]] && t_ok || t_bad "rc=$rc $out"
+t_case 'and no half-written file is left in handoff'
+assert_eq "$(find "$brain/handoff" -name '.opinion.*' | wc -l)" '0'
+t_case 'a link to a file outside the brain is refused too'
+rm "$brain/handoff/OPINION-brain.md"
+: >"$T_TMP/outside-file"
+ln -s "$T_TMP/outside-file" "$brain/handoff/OPINION-brain.md"
+soa second-opinion --ai claude --ask ask.md >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && [ ! -s "$T_TMP/outside-file" ] && t_ok || t_bad "rc=$rc"
+t_case 'a folder in place of the answer file is refused'
+rm "$brain/handoff/OPINION-brain.md"
+mkdir "$brain/handoff/OPINION-brain.md"
+soa second-opinion --ai claude --ask ask.md >/dev/null 2>&1; assert_rc $? 2
+rmdir "$brain/handoff/OPINION-brain.md"
+t_case 'a failed save is an error, not a success, and the answer is still shown'
+cat >"$T_TMP/bin/mv" <<'MV'
+#!/usr/bin/env bash
+exit 1
+MV
+chmod +x "$T_TMP/bin/mv"
+out="$(soa second-opinion --ai claude --ask ask.md 2>&1)"; rc=$?
+rm -f "$T_TMP/bin/mv"
+[ "$rc" -eq 1 ] && [[ "$out" == *'I could not save the answer'* ]] && [[ "$out" == *'on: Check this.'* ]] && [ ! -e "$brain/handoff/OPINION-brain.md" ] && t_ok || t_bad "rc=$rc $out"
+t_case 'and nothing is left behind after a failed save'
+assert_eq "$(find "$brain/handoff" -name '.opinion.*' | wc -l)$(find "$(state_dir)/running" -type f 2>/dev/null | wc -l)" '00'
+
+# ---- a brain update must see a second opinion as activity in the brain
+t_case 'during an opinion in a project the brain counts as busy'
+: >"$STUB_LOG.times"
+STUB_SECS=3 soa second-opinion --ai claude --project "$project" --ask ask.md >/dev/null 2>&1 &
+p1=$!
+t_wait_for grep -q START "$STUB_LOG.times"
+soa_with_lock brain 5 ai_active_in "$brain"
+assert_rc $? 0
+wait "$p1"
+t_case 'and after it the brain is free again'
+ai_active_in "$brain"; assert_rc $? 1
+t_case 'while a brain update holds the lock, an opinion does not start and says so'
+: >"$STUB_LOG"
+( soa_with_lock brain 10 bash -c ': >"$1"; sleep 4' _ "$T_TMP/held" ) &
+holder=$!
+t_wait_for test -e "$T_TMP/held"
+out="$(SOA_BRAIN_LOCK_WAIT=1 soa second-opinion --ai claude --ask ask.md 2>&1)"; rc=$?
+wait "$holder"
+[ "$rc" -eq 74 ] && [[ "$out" == *'Your brain is being updated just now'* ]] && [ ! -s "$STUB_LOG" ] && t_ok || t_bad "rc=$rc $out"
+
 t_case 'two second opinions at once run one after the other'
 : >"$STUB_LOG.times"
 STUB_SECS=1 soa second-opinion --ai claude --ask ask.md >"$T_TMP/o1" 2>&1 &
@@ -128,9 +178,10 @@ mapfile -t times < <(awk '{ print $2 }' "$STUB_LOG.times")
 t_case 'the waiting one says why'
 assert_contains "$(cat "$T_TMP/o1" "$T_TMP/o2")" 'Another second opinion is still running'
 t_case 'one still busy after the wait gives up plainly'
+: >"$STUB_LOG.times"
 STUB_SECS=3 soa second-opinion --ai claude --ask ask.md >/dev/null 2>&1 &
 p1=$!
-sleep 0.5
+t_wait_for grep -q START "$STUB_LOG.times"
 out="$(SOA_OPINION_WAIT=1 soa second-opinion --ai claude --ask ask.md 2>&1)"; rc=$?
 wait "$p1"
 [ "$rc" -eq 75 ] && [[ "$out" == *'Try again when it has finished'* ]] && t_ok || t_bad "$rc $out"

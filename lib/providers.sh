@@ -175,5 +175,5 @@ short_title() {
 # Newest chat id from "id<TAB>epoch<TAB>title" lines on stdin changed at or
 # after EPOCH, but only when exactly one chat qualifies (never guess).
 only_chat_since() {
-    awk -F '\t' -v t="$1" '$2 >= t { n++; id = $1 } END { if (n == 1) print id }'
+    SOA_T="$1" awk -F '\t' 'BEGIN { t = ENVIRON["SOA_T"] + 0 } $2 + 0 >= t { n++; id = $1 } END { if (n == 1) print id }'
 }

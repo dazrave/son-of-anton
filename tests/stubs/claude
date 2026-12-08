@@ -7,7 +7,10 @@ case "${1:-}" in
             if [ "${STUB_CLAUDE_SIGNED_IN:-1}" = 1 ]; then echo '{"loggedIn": true}'; exit 0; fi
             echo '{"loggedIn": false}'; exit 1
         fi ;;
-    update) echo "${STUB_UPDATE_MSG:-claude updated}"; exit "${STUB_UPDATE_RC:-0}" ;;
+    update)
+        # STUB_UPDATE_HOLD=FILE: wait (at most 60 s) until FILE exists.
+        for _ in $(seq 600); do [ -z "${STUB_UPDATE_HOLD:-}" ] || [ -e "$STUB_UPDATE_HOLD" ] && break; sleep 0.1; done
+        echo "${STUB_UPDATE_MSG:-claude updated}"; exit "${STUB_UPDATE_RC:-0}" ;;
 esac
 {
     echo "BIN=claude"

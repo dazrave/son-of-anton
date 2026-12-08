@@ -7,7 +7,16 @@ case "${1:-}" in
             if [ "${STUB_CODEX_SIGNED_IN:-1}" = 1 ]; then echo 'Logged in using ChatGPT'; exit 0; fi
             echo 'Not logged in'; exit 1
         fi ;;
-    update) echo 'codex updated'; exit "${STUB_UPDATE_RC:-0}" ;;
+    mcp)
+        # `codex mcp list --json`: not logged as a chat; the folder is noted.
+        printf '%s\n' "$PWD" >"${STUB_LOG:-/dev/null}.mcp-cwd"
+        [ "${2:-}" = list ] && [ "${3:-}" = --json ] || exit 2
+        printf '%s\n' "${STUB_CODEX_MCP:-[]}"
+        exit "${STUB_CODEX_MCP_RC:-0}" ;;
+    update)
+        # STUB_UPDATE_HOLD=FILE: wait (at most 60 s) until FILE exists.
+        for _ in $(seq 600); do [ -z "${STUB_UPDATE_HOLD:-}" ] || [ -e "$STUB_UPDATE_HOLD" ] && break; sleep 0.1; done
+        echo 'codex updated'; exit "${STUB_UPDATE_RC:-0}" ;;
 esac
 {
     echo "BIN=codex"

@@ -62,7 +62,7 @@ prov_claude_careful_args() {
 prov_claude_careful_note() {
     case "$1:$2" in
         ask:second_opinion|go:second_opinion) printf '%s\n' 'As the second opinion Claude can only read files; it cannot change files or run commands.' ;;
-        ask:*) printf '%s\n' 'Claude can read your files without asking, but asks before it changes a file or runs a command.' ;;
+        ask:*) printf '%s\n' 'Claude can read your files without asking, but asks before it changes a file or runs a command, except for things you have already told it to always allow.' ;;
         go:*) printf '%s\n' 'Claude acts without asking: it can change any file your account can reach and run any command.' ;;
         *) return 1 ;;
     esac
@@ -126,4 +126,4 @@ prov_claude_list_chats() {
 prov_claude_chat_since() { prov_claude_list_chats "$1" | only_chat_since "$2"; }
 
 # Phone remote: Claude Code can be followed from the Claude app.
-prov_claude_remote_args() { SOA_ARGS=(--remote-control "$1"); }
+prov_claude_remote_args() { SOA_ARGS=("--remote-control=$1"); }
