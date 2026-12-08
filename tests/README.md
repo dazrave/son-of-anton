@@ -57,12 +57,14 @@ and fails the run, naming the file, if any of these changed:
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
   `SOA_CONFIG_DIR` and `SOA_STATE_DIR` when your shell sets them;
 - the checkout's `.git`: `config`, `HEAD`, `hooks/` and `info/` (names, modes, content
-  hashes), every branch, tag, stash and notes ref with its value, and the worktree
-  list. Left out because they change on their own: the index, `FETCH_HEAD`,
+  hashes), the names of the refs (a branch, tag, note or stash that appears or
+  disappears), the value of this worktree's own checked-out branch and `HEAD`, the
+  stash value, the paths in the worktree list and, in a linked worktree, its own git
+  folder as well as the shared config, hooks and `info/`. A value change on some other
+  existing branch (another worktree committing) is not reported, so a test that commits
+  on someone else's existing branch would be missed: accepted. Left out because they change on their own: the index, `FETCH_HEAD`,
   `ORIG_HEAD`, `logs/`, `objects/`, `packed-refs` (its refs are in the list),
-  `refs/remotes` (a fetch moves them) and lock files. On a machine where someone
-  else commits to the same repository during your run (other worktrees), a ref
-  change is reported; run in a clone for a clean answer.
+  `refs/remotes` (a fetch moves them) and lock files.
 
 After each file the runner also looks for processes of yours whose environment or
 working folder points into that file's sandbox. A leftover fails the file, is named, and is stopped.

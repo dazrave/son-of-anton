@@ -361,8 +361,10 @@ guard_dir_facts() {
 }
 
 # guard_git_facts: what the checkout's .git holds that a test must not change:
-# config, HEAD, hooks, info/, every ref with its value (branches, tags, the
-# stash) and the worktree list. Left out on purpose, because they change on
+# config, HEAD, hooks, info/, the names of the refs (branches, tags, the stash),
+# the value of this worktree's own branch and of the stash, and the worktree
+# paths. A value change on another existing branch (another worktree
+# committing) is not reported. Left out on purpose, because they change on
 # their own: the index (timestamps), FETCH_HEAD, ORIG_HEAD, logs/, objects/,
 # packed-refs (its refs are in the ref list), refs/remotes (a fetch moves them),
 # gc files and lock files.
@@ -380,10 +382,26 @@ guard_git_facts() {
     cat -- "$gitdir/HEAD" || { printf '!FAIL could not inspect %s/HEAD\n' "$gitdir"; return 1; }
     printf 'git hooks:\n'; guard_dir_facts "$common/hooks" || return 1
     printf 'git info:\n'; guard_dir_facts "$common/info" || return 1
-    printf 'git refs:\n'
-    guard_git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags refs/stash refs/notes refs/replace 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    if [ "$gitdir" != "$common" ]; then
+        # A linked worktree: its own git folder holds its HEAD, and may hold its own config.
+        printf 'git worktree config: '
+        if [ -e "$gitdir/config.worktree" ]; then cksum <"$gitdir/config.worktree" || { printf '!FAIL could not inspect %s/config.worktree\n' "$gitdir"; return 1; }; else echo absent; fi
+        printf 'git worktree info:\n'; guard_dir_facts "$gitdir/info" || return 1
+    fi
+    # Which refs exist (a branch, tag, note or stash that appears or disappears), not
+    # their values: another worktree committing on its own branch must not fail a run.
+    printf 'git ref names:\n'
+    guard_git for-each-ref --format='%(refname)' refs/heads refs/tags refs/stash refs/notes refs/replace 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    # The value of this worktree's checked-out branch, and of the stash.
+    printf 'git current branch: '
+    guard_git symbolic-ref -q HEAD 2>/dev/null || echo detached
+    printf 'git current branch value: '
+    guard_git rev-parse -q --verify HEAD 2>/dev/null || echo none
+    printf 'git stash value: '
+    guard_git rev-parse -q --verify refs/stash 2>/dev/null || echo none
+    # The worktree list: only the paths, so a commit in another worktree does not show.
     printf 'git worktrees:\n'
-    guard_git worktree list --porcelain 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    guard_git worktree list --porcelain 2>/dev/null | grep -a '^worktree ' || true
 }
 
 # guard_checkout: succeeds only if git answered properly and every untracked

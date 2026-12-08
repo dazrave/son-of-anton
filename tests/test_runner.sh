@@ -428,6 +428,30 @@ out="$(fx_run)"; rc=$?
 git -C "$decoy_co" stash drop -q 2>/dev/null; git -C "$decoy_co" checkout -q -- file.txt
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitstash.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 
+t_case 'guard: another worktree committing on its own branch during the run does not fail it'
+git -C "$decoy_co" worktree add -q -b other-lane "$T_TMP/other-wt" 2>/dev/null
+export DECOY_WT="$T_TMP/other-wt"
+fx_reset; fx_test othercommit 'git -C "$DECOY_WT" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m elsewhere'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a worktree added by a test file fails the run'
+fx_reset; fx_test addwt 'git -C "$DECOY_CO" worktree add -q "$T_TMP/added-wt" -b added-lane'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" worktree remove --force "$T_TMP/added-wt" 2>/dev/null; git -C "$decoy_co" branch -q -D added-lane 2>/dev/null
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_addwt.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+git -C "$decoy_co" worktree remove --force "$T_TMP/other-wt" 2>/dev/null; git -C "$decoy_co" branch -q -D other-lane 2>/dev/null
+t_case 'guard: a branch deleted by a test file fails the run'
+git -C "$decoy_co" branch spare
+fx_reset; fx_test delbranch 'git -C "$DECOY_CO" branch -q -D spare'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" branch -q -D spare 2>/dev/null
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_delbranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: the current branch moved by a test file fails the run'
+fx_reset; fx_test movebranch 'git -C "$DECOY_CO" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m moved'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" reset -q --hard HEAD~1
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_movebranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+
 # ---- what a test file leaves running --------------------------------------------------
 t_case 'guard: a process left running in a sandbox fails that file, names the process and is stopped'
 fx_reset; fx_test leaker '( setsid sleep 47 </dev/null >/dev/null 2>&1 & )'
