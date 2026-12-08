@@ -233,11 +233,7 @@ assert_not_contains "$T_OUT" 'STILL-RUNNING'
 # ---- no `timeout` command (a Mac)
 NT="$T_TMP/notimeout"
 mkdir -p "$NT"
-for d in /usr/local/bin /usr/bin /bin; do
-    for f in "$d"/*; do
-        [ "${f##*/}" = timeout ] || [ -e "$NT/${f##*/}" ] || ln -s "$f" "$NT/${f##*/}" 2>/dev/null
-    done
-done
+t_mirror_tools "$NT" timeout
 launch_nt() {
     T_OUT="$(printf '0' | PATH="$T_TMP/bin:$TESTS_DIR/stubs:$NT" "$installed/bin/soa" 2>&1)"
 }
@@ -255,8 +251,11 @@ t_case 'with no timeout command, a hung fetch is still cut off'
 git -C "$installed" reset -q --hard "$(git -C "$seed" rev-parse HEAD~1)"
 mkdir -p "$T_TMP/hang"
 real_git="$(command -v git)"
-printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = fetch ] && exec sleep 40; done\nexec %s "$@"\n' "$real_git" >"$T_TMP/hang/git"
-chmod +x "$T_TMP/hang/git"
+t_stub_in "$T_TMP/hang" git <<EOS
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = fetch ] && exec sleep 40; done
+exec $real_git "\$@"
+EOS
 start=$SECONDS
 T_OUT="$(printf '0' | SOA_NET_TIMEOUT=2 PATH="$T_TMP/hang:$T_TMP/bin:$TESTS_DIR/stubs:$NT" "$installed/bin/soa" 2>&1)"
 [ $((SECONDS - start)) -lt 30 ] && t_ok || t_bad 'waited for the hung fetch'
