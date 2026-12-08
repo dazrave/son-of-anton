@@ -569,9 +569,13 @@ follow_stable() {
     local d="$SOA_INSTALL_DIR" stable old oldbranch tmp ok=1
     [ "$(channel_name)" = stable ] || return 0
     [ "$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/main ] || return 0
+    if [ "$DRY" = 1 ]; then
+        # A dry run only looks: nothing is fetched or changed.
+        net git -C "$d" ls-remote --exit-code --heads origin stable >/dev/null 2>&1 && dry "move the installed copy onto the steady releases"
+        return 0
+    fi
     net git -C "$d" fetch --quiet origin '+refs/heads/stable:refs/remotes/origin/stable' >/dev/null 2>&1 || return 0
     stable="$(git -C "$d" rev-parse --verify --quiet 'refs/remotes/origin/stable^{commit}')" || return 0
-    if [ "$DRY" = 1 ]; then dry "move the installed copy onto the steady releases"; return 0; fi
     if [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
         warn 'Not moved to the steady version: the installed copy has been edited by hand.'; return 0
     fi
@@ -606,6 +610,7 @@ follow_stable() {
 # unknown counts as "no".
 copy_cannot_update() {
     local d="$SOA_INSTALL_DIR"
+    [ "$DRY" = 1 ] && return 1
     git -C "$d" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || return 1
     net git -C "$d" fetch --quiet >/dev/null 2>&1 || return 1
     ! git -C "$d" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null
