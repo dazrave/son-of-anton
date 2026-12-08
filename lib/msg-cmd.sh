@@ -366,7 +366,7 @@ _msg_done_old_enough() {
     MSG_T_AT=0
     while IFS='|' read -r kind who; do
         [ "$kind" = 'done' ] || continue
-        name="$(msg_receipt_name "$id" done "$who")"
+        name="$(msg_receipt_name "$id" 'done' "$who")"
         ct="${MSG_DONE_AT["$name"]:-}"
         [ -n "$ct" ] && [ "$ct" -le "$now" ] && [ "$ct" -lt "$cutoff" ] || return 1
         [ "$ct" -le "$MSG_T_AT" ] || MSG_T_AT="$ct"
