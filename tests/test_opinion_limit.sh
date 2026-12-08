@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# D7: `soa second-opinion` has its own time limit and cleans up on every exit
+# path (time limit, signal, success). Nothing is left in the brain, and the
+# whole process group of the second AI is gone afterwards.
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
+source "$(dirname "$0")/helpers.sh"
+source "$(dirname "$0")/signin_world.sh"
+signin_world
+brain="$HOME/Work/brain"
+printf 'Question\n' >"$T_TMP/ask.txt"
+MSG='The second AI did not answer in time. Carry on without it, or ask again with a shorter question.'
+
+# A Codex stand-in that starts a grandchild, records both pids, then sleeps.
+slow_codex() {
+    cat >"$T_TMP/bin/codex" <<EOS
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
+case "\${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+( exec sleep 300 ) &
+echo "\$!" >"$T_TMP/grandchild.pid"
+echo "\$\$" >"$T_TMP/child.pid"
+ls -A "$brain/handoff" >"$T_TMP/handoff.during"
+if [ -n "\${STUB_SLEEP:-}" ]; then sleep "\$STUB_SLEEP"; fi
+cat >/dev/null
+echo 'the answer'
+exit 0
+EOS
+    chmod +x "$T_TMP/bin/codex"
+}
+alive() { [ -s "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+leftovers() {
+    { find "$brain" -name '.opinion*' 2>/dev/null
+      find "${XDG_CACHE_HOME:-$HOME/.cache}/son-of-anton" -type f -name '*opinion*' 2>/dev/null
+      find "$TMPDIR" -type f -name '*opinion*' 2>/dev/null; } | wc -l
+}
+second_lock_free() { soa_with_lock second 0 true; }
+
+# ---- the limit setting ---------------------------------------------------------
+t_case 'limit: default is a little under two minutes'
+assert_eq "$(unset SOA_OPINION_LIMIT; _opinion_limit)" '110'
+t_case 'limit: a sane setting is used'
+assert_eq "$(SOA_OPINION_LIMIT=45 _opinion_limit)" '45'
+for bad in abc 0 1 -5 99999 '' ' 7' '1e3' 4; do
+    t_case "limit: [$bad] is not a sane setting, so the default is used"
+    assert_eq "$(SOA_OPINION_LIMIT="$bad" _opinion_limit)" '110'
+done
+t_case 'brief: the pair brief tells the main AI the limit and what the line means'
+brief="$(cat "$SOA_ROOT/briefs/pair.md")"
+assert_contains "$brief" '{{OPINION_LIMIT}}'
+assert_contains "$brief" "$MSG"
+
+# ---- time runs out ----------------------------------------------------------------
+slow_codex
+rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
+start=$SECONDS
+out="$(SOA_OPINION_LIMIT=5 STUB_SLEEP=120 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+took=$((SECONDS - start))
+t_case 'time out: the one-line result is printed'
+assert_contains "$out" "$MSG"
+t_case 'time out: exit status 124'
+assert_rc "$rc" 124
+t_case 'time out: it ended soon after the limit (bounded)'
+[ "$took" -le 15 ] && t_ok || t_bad "took $took s"
+t_case 'time out: the second AI is gone'
+alive "$T_TMP/child.pid" && t_bad 'still running' || t_ok
+t_case 'time out: so is everything it started (the whole process group)'
+alive "$T_TMP/grandchild.pid" && t_bad 'grandchild still running' || t_ok
+t_case 'time out: nothing is left in the brain or the launcher folders'
+assert_eq "$(leftovers)" '0'
+t_case 'time out: while the second AI was running nothing of it was in the brain'
+assert_eq "$(cat "$T_TMP/handoff.during")" ''
+t_case 'time out: no answer file was made'
+assert_eq "$(find "$brain/handoff" -mindepth 1 | wc -l)" '0'
+t_case 'time out: the second-opinion lock is free again'
+second_lock_free; assert_rc $? 0
+t_case 'time out: the brain lock is free again'
+soa_with_lock brain 0 true; assert_rc $? 0
+
+# ---- a signal --------------------------------------------------------------------
+for sig in TERM HUP; do
+    rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
+    SOA_OPINION_LIMIT=60 STUB_SLEEP=120 "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" >"$T_TMP/sig.out" 2>&1 &
+    pid=$!
+    t_wait_for test -s "$T_TMP/child.pid"
+    kill -"$sig" "$pid" 2>/dev/null
+    t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
+    wait "$pid" 2>/dev/null; rc=$?
+    t_case "signal $sig: the command ended with a failing status"
+    [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
+    t_case "signal $sig: the second AI and what it started are gone"
+    t_wait_for bash -c "! kill -0 \$(cat $T_TMP/child.pid) 2>/dev/null && ! kill -0 \$(cat $T_TMP/grandchild.pid) 2>/dev/null"; assert_rc $? 0
+    t_case "signal $sig: nothing is left behind"
+    assert_eq "$(leftovers)" '0'
+    t_case "signal $sig: the lock is free"
+    second_lock_free; assert_rc $? 0
+done
+
+# ---- success ---------------------------------------------------------------------
+rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'success: status 0'
+assert_rc "$rc" 0
+t_case 'success: the answer is printed'
+assert_contains "$out" 'the answer'
+t_case 'success: the answer is saved in the brain'
+assert_eq "$(cat "$brain/handoff/OPINION-brain.md")" 'the answer'
+t_case 'success: no time-out line'
+assert_not_contains "$out" 'did not answer in time'
+t_case 'success: nothing but the answer is left in the brain'
+assert_eq "$(ls -A "$brain/handoff")" 'OPINION-brain.md'
+t_case 'success: and nothing in the launcher folders'
+assert_eq "$(leftovers)" '0'
+t_case 'success: the grandchild the stub left is not our concern, but the group is cleaned'
+alive "$T_TMP/grandchild.pid" && t_bad 'a leftover process survived' || t_ok
+
+t_finish

@@ -109,7 +109,9 @@ _signin_name_clean() {
 _signin_name_write() {
     local dir="$1" name="$2" tmp
     tmp="$(umask 077; mktemp "$dir/name.XXXXXX")" || return 1
-    printf '%s\n' "$name" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$dir/name" || { rm -f "$tmp"; return 1; }
+    if printf '%s\n' "$name" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$dir/name"; then return 0; fi
+    rm -f "$tmp"
+    return 1
 }
 
 _signin_make_locked() {
@@ -159,7 +161,10 @@ signin_set_name() {
 # signin_set_rename ID NAME
 signin_set_rename() {
     local dir name
-    dir="$(signin_set_path "$1")" && _signin_dir_ok "$dir" || { printf 'There is no such sign-in set.\n' >&2; return 1; }
+    if ! dir="$(signin_set_path "$1")" || ! _signin_dir_ok "$dir"; then
+        printf 'There is no such sign-in set.\n' >&2
+        return 1
+    fi
     name="$(_signin_name_clean "$2")" || { printf '%s\n' "$NAME_WHY" >&2; return 1; }
     soa_with_lock config 10 _signin_name_write "$dir" "$name" || { printf 'I could not save that name.\n' >&2; return 1; }
 }
@@ -263,7 +268,7 @@ signin_apply() {
 signin_call() {
     local ai="$1"
     shift
-    [ -n "$(signin_set_current)" ] && signin_ai_separate "$ai" || { "$@"; return; }
+    if [ -z "$(signin_set_current)" ] || ! signin_ai_separate "$ai"; then "$@"; return; fi
     ( signin_apply "$ai" || exit 1; "$@" )
 }
 

@@ -56,6 +56,7 @@ EOS
 # signin_world: the sandbox, the stubs, all providers, one brain.
 signin_world() {
     t_sandbox
+    # shellcheck disable=SC2086
     unset SOA_EXTRA_LIB SOA_SIGNIN_SET $SIGNIN_SEEN ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN GOOGLE_API_KEY
     cp "$SOA_ROOT"/providers/*.sh "$T_TMP/providers/"
     t_only_stubs

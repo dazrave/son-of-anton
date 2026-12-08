@@ -23,7 +23,7 @@ t_case 'default: a variable already in the person shell is left alone'
 ANTHROPIC_API_KEY=x run_chat claude
 assert_eq "$(signin_seen_lines)" 'ENV_ANTHROPIC_API_KEY=set'
 t_case 'default: no sign-ins folder is made by using it'
-assert_eq "$(ls "$root" 2>/dev/null | wc -l)" '0'
+assert_eq "$(find "$root" -mindepth 1 2>/dev/null | wc -l)" '0'
 
 signin_set_create work 'Work' 2>/dev/null
 signin_set_select work

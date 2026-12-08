@@ -115,6 +115,8 @@ run_limited() {
     [ "$had_m" = 1 ] || set +m
     ( exec 2>/dev/null; sleep "$secs"; : >"$flag"; _kill_group "$pid" ) &
     watcher=$!
+    # Kept so a signal handler in the caller can stop the group (see opinion.sh).
+    SOA_LIMITED_PID="$pid" SOA_LIMITED_WATCHER="$watcher"
     { wait "$pid"; rc=$?; } 2>/dev/null
     if [ -e "$flag" ]; then
         rc=124
@@ -124,6 +126,7 @@ run_limited() {
         { kill "$watcher"; wait "$watcher"; } 2>/dev/null
     fi
     rm -f "$flag"
+    SOA_LIMITED_PID='' SOA_LIMITED_WATCHER=''
     return "$rc"
 }
 

@@ -422,6 +422,20 @@ known yet; `model` empty = usual model. All writes happen under lock
 
 ### 7.1 `soa second-opinion` (`lib/opinion.sh`)
 
+Time limit and clean-up (review D7): the whole command, waiting for another
+opinion included, has one limit, `SOA_OPINION_LIMIT` seconds (default 110;
+only a whole number from 5 to 1800 is accepted, anything else means 110). The
+second AI runs under `run_limited`, so on time-out its whole process group is
+stopped. The command then prints exactly "The second AI did not answer in
+time. Carry on without it, or ask again with a shorter question." and exits 124;
+nothing is saved. TERM, INT and HUP stop the second AI's group, remove the
+working files and the running-chat record, release the lock and exit 143, 130
+or 129 (SIGKILL cannot be caught). `briefs/pair.md` tells the main AI the limit
+(`{{OPINION_LIMIT}}`) and what that line means. Before anything runs, the
+other AIs' key and sign-in folder variables are removed from this process
+(`keys_scrub_foreign`, review D6); `keys_run_with` removes them from every AI it
+starts, on every route.
+
 ```
 soa second-opinion --ai ID [--project SLUG-OR-FULL-PATH] --ask FILE [--model ID]
 ```
@@ -437,7 +451,7 @@ full path to an existing folder or a slug passed to `project_path SLUG`
 "Another second opinion is still running; waiting for it to finish.", up to
 `SOA_OPINION_WAIT`, default 900 s), runs the second AI **read-only** in the
 project folder (or the brain), no extra folders, question on standard
-input, standard output to a temporary file in `handoff`. While it runs the
+input, standard output to a temporary file in the launcher's cache folder (`<cache>/son-of-anton/second-opinion/`, mode 700; never the brain). While it runs the
 launcher records itself as a running chat **in the brain** (`chat_register`,
 removed at the end), so a brain update sees the brain as busy for the whole
 opinion even when the second AI works in a project folder. The folder and
@@ -449,7 +463,7 @@ inside the brain once links are resolved (a folder, a dangling link or a
 link to anywhere outside is refused with "I could not save the answer:
 something is in the way ...", status 2, before the AI runs). On success the
 answer is printed, then moved with `mv -T` (never into a folder) to
-`handoff/OPINION-<name>.md` in the brain (`<name>` = the project slug,
+`handoff/OPINION-<name>.md` in the brain through a short-lived `.opinion.*` file in `handoff` that is removed on every exit path (`<name>` = the project slug,
 the project folder's name made safe, or `brain`; the latest answer replaces
 the previous one), followed by "(Saved in your brain:
 handoff/OPINION-<name>.md)". History role `second` (with the slug when

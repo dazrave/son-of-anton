@@ -39,7 +39,7 @@ assert_eq "$(signin_set_name home)" 'Home and away'
 t_case 'names: an empty name is refused'
 signin_set_create empty '   ' 2>/dev/null; assert_rc $? 1
 t_case 'names: and no folder was made for it'
-assert_eq "$(ls "$root" | grep -c '^empty$')" '0'
+assert_eq "$(find "$root" -maxdepth 1 -name empty | wc -l)" '0'
 t_case 'names: a name that is too long is refused'
 signin_set_create long "$(printf 'x%.0s' $(seq 1 200))" 2>/dev/null; assert_rc $? 1
 t_case 'names: rename works'

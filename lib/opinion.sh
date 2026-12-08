@@ -9,6 +9,31 @@
 # second opinion still running.
 
 SOA_OPINION_WAIT="${SOA_OPINION_WAIT:-900}"
+SOA_OPINION_LIMIT_DEFAULT=110
+SOA_OPINION_TIMEOUT_LINE='The second AI did not answer in time. Carry on without it, or ask again with a shorter question.'
+
+# How long the whole second opinion may take, in seconds: a little under the
+# two minutes a main AI's own command tool usually allows. SOA_OPINION_LIMIT
+# may change it, but only to a whole number from 5 to 1800.
+_opinion_limit() {
+    local v="${SOA_OPINION_LIMIT:-}"
+    if [[ "$v" =~ ^[0-9]+$ ]] && [ "$((10#$v))" -ge 5 ] && [ "$((10#$v))" -le 1800 ]; then
+        printf '%s\n' "$((10#$v))"
+    else
+        printf '%s\n' "$SOA_OPINION_LIMIT_DEFAULT"
+    fi
+}
+
+# The launcher's own cache folder for the answer while it is being written:
+# never the brain. A real folder (not a link) that the person owns, mode 700.
+_opinion_work_dir() {
+    local cache="${XDG_CACHE_HOME:-}" dir
+    case "$cache" in /*) ;; *) cache="$HOME/.cache" ;; esac
+    dir="$cache/son-of-anton/second-opinion"
+    (umask 077; mkdir -p "$dir") && chmod 700 "$dir" || return 1
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] || return 1
+    printf '%s\n' "$dir"
+}
 
 _opinion_usage() {
     printf 'Usage: soa second-opinion --ai ID [--project NAME-OR-FULL-PATH] --ask FILE [--model ID]\n' >&2
@@ -102,7 +127,7 @@ _opinion_prepare() {
     OP_HANDOFF="$(brain_subdir_check handoff)" || return 2
     OP_OUT="$OP_HANDOFF/OPINION-$OP_NAME.md"
     _opinion_dest_ok || return 3
-    OP_TMP="$(mktemp "$OP_HANDOFF/.opinion.XXXXXX")" || return 2
+    OP_TMP="$(mktemp "$(_opinion_work_dir)/opinion-answer.XXXXXX")" || return 2
     chat_register "$BASHPID" "$(brain_dir)" "$OP_AI" || return 2
 }
 
@@ -119,16 +144,35 @@ _opinion_save() {
     [ "$(brain_subdir_check handoff)" = "$OP_HANDOFF" ] || return 1
     _opinion_dest_ok || return 1
     [ -f "$OP_TMP" ] && [ ! -L "$OP_TMP" ] || return 1
-    _opinion_move "$OP_TMP" "$OP_OUT"
+    # The answer is written in the launcher's cache; only now does it reach the
+    # brain, as a new file in the same folder moved into place.
+    OP_SAVE="$(mktemp "$OP_HANDOFF/.opinion.XXXXXX")" || return 1
+    if cp -- "$OP_TMP" "$OP_SAVE" && _opinion_move "$OP_SAVE" "$OP_OUT"; then OP_SAVE=''; return 0; fi
+    rm -f "$OP_SAVE"
+    OP_SAVE=''
+    return 1
 }
 
+# Safe to run more than once, and on every way out: finished, time limit, signal.
 _opinion_cleanup() {
     [ -z "${OP_TMP:-}" ] || rm -f "$OP_TMP"
+    [ -z "${OP_SAVE:-}" ] || rm -f "$OP_SAVE"
+    OP_TMP='' OP_SAVE=''
     chat_unregister "$BASHPID"
 }
 
+# A signal: stop the second AI and everything it started, clean up, leave.
+_opinion_on_signal() {
+    trap '' TERM INT HUP
+    # The timer's own sleep holds the lock too, so it goes with it.
+    [ -z "${SOA_LIMITED_WATCHER:-}" ] || { pkill -P "$SOA_LIMITED_WATCHER"; kill "$SOA_LIMITED_WATCHER"; } 2>/dev/null
+    [ -z "${SOA_LIMITED_PID:-}" ] || _kill_group "$SOA_LIMITED_PID"
+    _opinion_cleanup
+    exit "$1"
+}
+
 _opinion_locked() {
-    local started entry rc
+    local started entry rc remaining
     soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" _opinion_prepare
     rc=$?
     case "$rc" in
@@ -142,8 +186,11 @@ _opinion_locked() {
     SOA_EXTRA_OPTS=()
     provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { _opinion_cleanup; return 2; }
     entry="$(history_add "$started" "$OP_AI" "$OP_SLUG" second '' "$OP_MODEL")" || entry=''
-    session_run "$OP_ASK" "$OP_TMP"
+    remaining=$((OP_DEADLINE - SECONDS))
+    [ "$remaining" -ge 5 ] || remaining=5
+    run_limited "$remaining" session_run "$OP_ASK" "$OP_TMP"
     rc=$?
+    SOA_CMD_AI=''
     # 75 belongs to the "second" lock; a busy brain is reported as 74.
     [ "$rc" -eq 75 ] && rc=74
     if [ "$rc" -eq 0 ] && [ -s "$OP_TMP" ]; then
@@ -154,6 +201,8 @@ _opinion_locked() {
             printf '\nI could not save the answer in your brain (handoff/%s). It is shown above.\n' "${OP_OUT##*/}" >&2
             rc=1
         fi
+    elif [ "$rc" -eq 124 ]; then
+        printf '%s\n' "$SOA_OPINION_TIMEOUT_LINE"
     else
         [ "$rc" -eq 0 ] && { printf 'The second AI gave no answer.\n' >&2; rc=1; }
         [ "$rc" -eq 74 ] || printf 'The second AI did not finish (status %s).\n' "$rc" >&2
@@ -181,11 +230,30 @@ soa_opinion_main() {
     _opinion_check || return 2
     printf 'Asking %s for a second opinion. %s\n' "$(provider_call "$OP_AI" label)" \
         "$(provider_call "$OP_AI" careful_note "$(config_get CAREFUL)" second_opinion)"
+    # One time limit for the whole thing (waiting for another opinion included),
+    # and a clean exit however it ends.
+    OP_LIMIT="$(_opinion_limit)"
+    OP_DEADLINE=$((SECONDS + OP_LIMIT))
+    OP_TMP='' OP_SAVE=''
+    trap '_opinion_on_signal 143' TERM
+    trap '_opinion_on_signal 130' INT
+    trap '_opinion_on_signal 129' HUP
+    trap '_opinion_cleanup' EXIT
+    _opinion_run_locked
+    rc=$?
+    trap - TERM INT HUP EXIT
+    return "$rc"
+}
+
+# The lock dance: one second opinion at a time, waiting no longer than the limit.
+_opinion_run_locked() {
+    local rc wait_s="$SOA_OPINION_WAIT"
+    [ "$wait_s" -le "$OP_LIMIT" ] 2>/dev/null || wait_s="$OP_LIMIT"
     soa_with_lock second 0 _opinion_locked
     rc=$?
     if [ "$rc" -eq 75 ]; then
         printf 'Another second opinion is still running; waiting for it to finish.\n'
-        soa_with_lock second "$SOA_OPINION_WAIT" _opinion_locked
+        soa_with_lock second "$wait_s" _opinion_locked
         rc=$?
         [ "$rc" -eq 75 ] && printf 'Another second opinion is still running. Try again when it has finished.\n' >&2
     fi
