@@ -48,7 +48,7 @@ _selfupdate_locked() {
         return 0
     fi
     _git_root rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || return 0
-    timeout "$SOA_NET_TIMEOUT" git -C "$SOA_ROOT" fetch --quiet >/dev/null 2>&1 || return 0
+    timeout "$(soa_num "${SOA_NET_TIMEOUT:-}" 1 3600 20)" git -C "$SOA_ROOT" fetch --quiet >/dev/null 2>&1 || return 0
     [ "$(_git_root rev-list --count 'HEAD..@{u}' 2>/dev/null)" -gt 0 ] 2>/dev/null || return 0
     new="$(_git_root rev-parse '@{u}')"
     [ "$new" = "$(cat "$(_selfupdate_bad_file)" 2>/dev/null)" ] && return 0

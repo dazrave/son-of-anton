@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-update: a change on the remote is picked up on the next launch; a
 # broken new version is rolled back; offline and local edits are safe.
-# shellcheck source=tests/helpers.sh disable=SC2015,SC2016
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 
@@ -168,5 +168,17 @@ STUB_UPDATE_HOLD="$T_TMP/release" tools_update_background
 : >"$T_TMP/release"
 t_case 'and the background update then finishes on its own'
 t_wait_for grep -q 'is up to date' "$(state_dir)/tools-update.log" && t_ok || t_bad 'never finished'
+
+# The fetch always has a limit: 0, empty or hostile text means the default.
+: >"$T_TMP/to"
+for v in 0 '' 'a[$(touch '"$T_TMP"'/pwned)]' 99999999; do
+    ( SOA_ROOT="$installed" SOA_NET_TIMEOUT="$v"
+      timeout() { printf '%s\n' "$1" >>"$T_TMP/to"; return 1; }
+      _selfupdate_locked >/dev/null 2>&1 )
+done
+t_case 'the update check never runs without a time limit (0, empty, text, too big: 20 s)'
+assert_eq "$(tr '\n' ' ' <"$T_TMP/to")" '20 20 20 20 '
+t_case 'and a hostile value runs nothing'
+assert_eq "$(test -e "$T_TMP/pwned" && echo ran)" ''
 
 t_finish
