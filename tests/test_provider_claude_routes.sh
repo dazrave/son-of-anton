@@ -29,9 +29,6 @@ t_case 'every route is one line with a label and a note'
 assert_eq "$(printf '%s\n' "$lines" | awk -F'|' 'NF == 3 && $2 != "" && $3 != ""' | wc -l)" '3'
 t_case 'the key route says it costs money, by use'
 assert_contains "$(printf '%s\n' "$lines" | grep '^key|')" 'billed'
-t_case 'the account route names plans and does not promise a free account'
-acc="$(printf '%s\n' "$lines" | grep '^account|')"
-case "$acc" in *Pro*Max*) case "$acc" in *'does not'*free*|*'not list'*) t_ok ;; *) t_bad "[$acc]" ;; esac ;; *) t_bad "[$acc]" ;; esac
 t_case 'the existing route has the standard wording'
 assert_contains "$(printf '%s\n' "$lines" | grep '^existing|')" 'Use what is already set up on this computer'
 t_case 'no jargon on the route lines'
@@ -169,67 +166,111 @@ assert_contains "$out" 'already set up'
 t_case 'an unknown method is refused'
 provider_call claude sign_in nonsense >/dev/null 2>&1; assert_rc $? 1
 
-# ---- refusing at start when Claude settings would override the chosen route
-refused() { # ROUTE FILE-CONTENT [FILE]
-    reset; routes_set claude "$1"; printf '%s\n' "$2" >"${3:-$CLAUDE_USER/settings.json}"
-    out="$(build)"; rc=$?
+# ---- Claude's own settings files are never read (scope decision, 8 Dec)
+# Stand-ins that would break anything that opened them: files that name another
+# sign-in method, one that cannot be read, one that is a folder, and shims
+# for the tools a reader would use, which log what they are asked to open.
+SHIMLOG="$T_TMP/shim.log"
+# (resolved outside the sandbox bin folder, and the old entry is removed first,
+# so a link there can never be written through)
+REALPATH_="${PATH#"$T_TMP/bin:"}"
+for tool in jq cat grep sed awk head python3; do
+    real="$(PATH="$REALPATH_" command -v "$tool" 2>/dev/null)" || continue
+    rm -f "$T_TMP/bin/$tool"
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" >"$T_TMP/bin/$tool"
+    chmod +x "$T_TMP/bin/$tool"
+done
+hash -r; export SHIMLOG
+settings_case() { # ROUTE
+    reset; routes_set claude "$1"
+    printf '{"apiKeyHelper":"/bin/h","env":{"ANTHROPIC_AUTH_TOKEN":"x","CLAUDE_CODE_USE_BEDROCK":"1"}}\n' >"$CLAUDE_USER/settings.json"
+    printf '{"apiKeyHelper":"x"}\n' >"$T_TMP/proj/.claude/settings.json"
+    printf 'not json {' >"$T_TMP/proj/.claude/settings.local.json"
+    : >"$SHIMLOG"
 }
-t_case 'account route: an apiKeyHelper in user settings is refused'
-refused account '{"apiKeyHelper":"/bin/helper"}'
-assert_rc "$rc" 1
-t_case 'and the message says what to do, plainly'
-assert_contains "$out" 'settings'
-t_case 'account route: an API key set in a settings env block is refused'
-refused account '{"env":{"ANTHROPIC_API_KEY":"x"}}'; assert_rc "$rc" 1
-t_case 'account route: an auth token in a settings env block is refused'
-refused account '{"env":{"ANTHROPIC_AUTH_TOKEN":"x"}}'; assert_rc "$rc" 1
-t_case 'account route: a cloud-provider switch in settings is refused'
-refused account '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}'; assert_rc "$rc" 1
-t_case 'account route: a long-lived token in settings is refused'
-refused account '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"x"}}'; assert_rc "$rc" 1
-t_case 'account route: the project settings file is looked at'
-refused account '{"apiKeyHelper":"x"}' "$T_TMP/proj/.claude/settings.json"; assert_rc "$rc" 1
-t_case 'account route: the project local settings file is looked at'
-refused account '{"apiKeyHelper":"x"}' "$T_TMP/proj/.claude/settings.local.json"; assert_rc "$rc" 1
-t_case 'account route: settings that cannot be read as JSON are refused, never guessed'
-refused account 'not json {'; assert_rc "$rc" 1
-t_case 'account route: settings with a comment are refused'
-refused account '// c
-{}'; assert_rc "$rc" 1
-t_case 'account route: harmless settings pass'
-refused account '{"model":"sonnet","env":{"FOO":"1"}}'; assert_rc "$rc" 0
-t_case 'account route: an empty settings file passes'
-reset; routes_set claude account; : >"$CLAUDE_USER/settings.json"; build >/dev/null; assert_rc $? 0
-t_case 'account route: CLAUDE_CONFIG_DIR moves the user settings that are read'
-reset; routes_set claude account; mkdir -p "$T_TMP/cfg"; printf '{"apiKeyHelper":"x"}\n' >"$T_TMP/cfg/settings.json"
-CLAUDE_CONFIG_DIR="$T_TMP/cfg" build >/dev/null; assert_rc $? 1
-t_case 'key route: an apiKeyHelper ranks below the key and is allowed'
-refused key '{"apiKeyHelper":"x"}'; assert_rc "$rc" 0
-t_case 'key route: an auth token in a settings env block ranks above the key and is refused'
-refused key '{"env":{"ANTHROPIC_AUTH_TOKEN":"x"}}'; assert_rc "$rc" 1
-t_case 'key route: a different API key in a settings env block is refused'
-refused key '{"env":{"ANTHROPIC_API_KEY":"x"}}'; assert_rc "$rc" 1
-t_case 'key route: a cloud-provider switch is refused'
-refused key '{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}'; assert_rc "$rc" 1
-t_case 'key route: broken settings are refused'
-refused key '{'; assert_rc "$rc" 1
-t_case 'existing route: nothing is looked at, a helper is fine'
-refused existing '{"apiKeyHelper":"x"}'; assert_rc "$rc" 0
-t_case 'a refusal leaves no command behind'
-refused account '{"apiKeyHelper":"x"}'; assert_eq "${SOA_CMD_AI:-}" ''
-t_case 'without jq a route that needs settings checked is refused, not guessed'
-reset; routes_set claude account; printf '{}\n' >"$CLAUDE_USER/settings.json"
-(t_only_stubs claude nojq; build >/dev/null); assert_rc $? 1
-t_case 'sign_in key is refused while settings would override it, and saves nothing'
-refused key '{"env":{"ANTHROPIC_AUTH_TOKEN":"x"}}'
-out="$(printf '%s\n' "$KEY" | provider_call claude sign_in key 2>&1)"; rc=$?
-assert_rc "$rc" 1
-keys_get ANTHROPIC_API_KEY >/dev/null; assert_rc $? 1
-t_case 'sign_in account is refused while a helper would override it'
-refused account '{"apiKeyHelper":"x"}'
-: >"$STUB_LOG"; provider_call claude sign_in account >/dev/null 2>&1; assert_rc $? 1
-t_case 'and the sign-in was not started'
-assert_eq "$(t_stub_log)" ''
+for r in account key existing; do
+    settings_case "$r"
+    t_case "$r route: settings that name another sign-in method do not stop the command"
+    out="$(build)"; rc=$?; build >/dev/null
+    assert_eq "$rc:$out:$(joined "${SOA_CMD[@]}")" "0::$MAIN_CMD"
+    t_case "$r route: no settings file was opened to build it"
+    assert_not_contains "$(cat "$SHIMLOG")" 'settings'
+    t_case "$r route: a second opinion command builds too"
+    provider_call claude command second_opinion ask '' "$T_TMP/proj" '' - >/dev/null 2>&1; assert_rc $? 0
+    t_case "$r route: an unreadable settings file does not stop it"
+    chmod 000 "$CLAUDE_USER/settings.json" "$T_TMP/proj/.claude/settings.json"
+    build >/dev/null; assert_rc $? 0
+    chmod 600 "$CLAUDE_USER/settings.json" "$T_TMP/proj/.claude/settings.json"
+    t_case "$r route: a settings path that is a folder does not stop it"
+    rm -f "$CLAUDE_USER/settings.json"; mkdir "$CLAUDE_USER/settings.json"
+    build >/dev/null; assert_rc $? 0
+    rmdir "$CLAUDE_USER/settings.json"
+done
+t_case 'signed_in on every route opens no settings file'
+for r in account key existing; do routes_set claude "$r"; : >"$SHIMLOG"; ANTHROPIC_API_KEY="$KEY" provider_call claude signed_in; done
+assert_not_contains "$(cat "$SHIMLOG")" 'settings'
+t_case 'sign_in on every route opens no settings file and is not refused'
+printf '{"apiKeyHelper":"/bin/h"}\n' >"$CLAUDE_USER/settings.json"
+: >"$SHIMLOG"
+rc=0
+for r in account key existing; do
+    routes_set claude "$r"
+    printf '%s\n' "$KEY" | provider_call claude sign_in "$r" >/dev/null 2>&1 || rc=1
+done
+assert_eq "$rc" 0
+assert_not_contains "$(cat "$SHIMLOG")" 'settings'
+for tool in jq cat grep sed awk head python3; do rm -f "$T_TMP/bin/$tool"; done
+[ -n "$T_JQ" ] && ln -s "$T_JQ" "$T_TMP/bin/jq"; hash -r
+rm -f "$CLAUDE_USER/settings.json" "$T_TMP/proj/.claude/"settings*.json
+
+# ---- the limit is said once, in plain words, when account or key is chosen
+LIMIT="If you have changed Claude's own settings to sign in a different way, those settings still apply. Choose 'Use what is already set up on this computer' if that is what you want."
+reset
+t_case 'account route: the limit is said once'
+out="$(provider_call claude sign_in account 2>&1)"
+assert_eq "$(printf '%s\n' "$out" | grep -cF "$LIMIT")" '1'
+t_case 'key route: the limit is said once'
+out="$(printf '%s\n' "$KEY" | provider_call claude sign_in key 2>&1)"
+assert_eq "$(printf '%s\n' "$out" | grep -cF "$LIMIT")" '1'
+keys_remove ANTHROPIC_API_KEY
+t_case 'existing route: no limit sentence (nothing is changed on that route)'
+assert_not_contains "$(provider_call claude sign_in existing 2>&1)" 'those settings still apply'
+
+# ---- stripping: exactly the documented sign-in variables (code.claude.com/docs/en/authentication)
+STRIP=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE)
+t_case 'the ambient list is exactly the documented sign-in variables, nothing more'
+assert_eq "$(provider_call claude ambient_key_env | sort | tr '\n' ' ')" "$(printf '%s\n' "${STRIP[@]}" | sort | tr '\n' ' ')"
+probe() { env "$@" bash -c 'true'; }
+child_has() { # VAR -> "set" or "unset" as the child sees it (route already chosen)
+    keys_run_with claude bash -c "[ -n \"\${$1:-}\" ] && echo set || echo unset"
+}
+reset
+for v in "${STRIP[@]}"; do
+    routes_set claude account
+    t_case "account route: $v is gone from the child"
+    assert_eq "$(env "$v=x" bash -c 'source() { :; }; true' ; export "$v=x"; child_has "$v")" 'unset'
+    routes_set claude key
+    t_case "key route: $v is gone from the child (the saved key is the only one handed over)"
+    got="$(export "$v=x"; child_has "$v")"
+    [ "$v" = ANTHROPIC_API_KEY ] && assert_eq "$got" 'set' || assert_eq "$got" 'unset'
+    routes_set claude existing
+    t_case "existing route: $v is passed through"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'set'
+    rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+    t_case "no route: $v is passed through"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'set'
+done
+for r in account key existing none; do
+    if [ "$r" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set claude "$r"; fi
+    t_case "$r route: an unrelated CLAUDE_CODE_USE_POWERSHELL_TOOL survives"
+    assert_eq "$(export CLAUDE_CODE_USE_POWERSHELL_TOOL=1; child_has CLAUDE_CODE_USE_POWERSHELL_TOOL)" 'set'
+done
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+
+# ---- wording that matches the vendor
+t_case 'account line: no plan list, says it is a paid subscription'
+acc="$(provider_call claude sign_in_methods | grep '^account|')"
+assert_eq "${acc#*|*|}" 'uses your Claude subscription; Anthropic lists paid plans for this'
 
 # ---- tracing never shows a key, on every route
 reset
@@ -253,6 +294,15 @@ printf '%s\n' "$TSEC" >"$T_TMP/keyfile"
 provider_call claude sign_in key <"$T_TMP/keyfile" >/dev/null 2>&1
 set +x; exec 9>&-; unset BASH_XTRACEFD
 assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
+t_case 'nothing from the settings files reaches the trace either (they are never read)'
+printf '{"env":{"ANTHROPIC_AUTH_TOKEN":"%s"}}\n' "$TSEC" >"$CLAUDE_USER/settings.json"
+for r in key account existing; do
+    routes_set claude "$r"
+    traced provider_call claude command new ask '' "$T_TMP/proj" '' 'hi'
+    [ "$(grep -cF -- "$TSEC" "$tr_out")" = 0 ] || t_bad "$r"
+done
+t_ok
+rm -f "$CLAUDE_USER/settings.json"
 t_case 'tracing is back on afterwards when it was on before'
 case "$-" in *x*) t_bad 'still tracing' ;; *) t_ok ;; esac
 

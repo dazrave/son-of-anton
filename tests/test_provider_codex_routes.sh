@@ -56,9 +56,9 @@ t_case 'every route is one line with a label and a note'
 assert_eq "$(printf '%s\n' "$lines" | awk -F'|' 'NF == 3 && $2 != "" && $3 != ""' | wc -l)" '3'
 t_case 'the key route says it costs money, by use'
 assert_contains "$(printf '%s\n' "$lines" | grep '^key|')" 'billed'
-t_case 'the account route does not promise a free plan (OpenAI page does not say)'
+t_case 'account line: no plan list and no claim about a free plan being unknown'
 acc="$(printf '%s\n' "$lines" | grep '^account|')"
-case "$acc" in *'does not say'*free*|*'not say'*) t_ok ;; *) t_bad "[$acc]" ;; esac
+assert_eq "${acc#*|*|}" 'uses your ChatGPT plan; how much you can use depends on the plan'
 t_case 'the existing route has the standard wording'
 assert_contains "$(printf '%s\n' "$lines" | grep '^existing|')" 'Use what is already set up on this computer'
 t_case 'no jargon on the route lines'
@@ -66,8 +66,9 @@ case "$lines" in *CLI*|*env\ *|*token*|*API\ key*) t_bad "[$lines]" ;; *) t_ok ;
 t_case 'Codex keeps its own key, so no key variable is handed over'
 provider_has codex key_env; assert_rc $? 1
 amb="$(provider_call codex ambient_key_env | tr '\n' ' ')"
-t_case 'ambient variables include OPENAI_API_KEY and CODEX_API_KEY'
-assert_eq "$amb" 'OPENAI_API_KEY CODEX_API_KEY '
+STRIP=(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT)
+t_case 'the ambient list is exactly the documented sign-in variables, nothing more'
+assert_eq "$(provider_call codex ambient_key_env | sort | tr '\n' ' ')" "$(printf '%s\n' "${STRIP[@]}" | sort | tr '\n' ' ')"
 
 # ---- NO route recorded: exactly as before
 reset
@@ -104,37 +105,26 @@ provider_call codex signed_in; assert_rc $? 0
 t_case 'account route: signed in follows codex login status (out)'
 STUB_CODEX_SIGNED_IN=0 provider_call codex signed_in; assert_rc $? 1
 t_case 'account route: sign_in account runs codex login'
-: >"$STUB_LOG"; provider_call codex sign_in account >/dev/null 2>&1
+: >"$STUB_LOG"; STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in account >/dev/null 2>&1
 assert_eq "$(grep '^ARG=' "$STUB_LOG" | tr '\n' ' ')" 'ARG=login '
 t_case 'account route: a failed sign-in keeps its own status'
-STUB_CHAT_RC=42 provider_call codex sign_in account >/dev/null 2>&1; assert_rc $? 42
+STUB_CODEX_SIGNED_IN=0 STUB_CHAT_RC=42 provider_call codex sign_in account >/dev/null 2>&1; assert_rc $? 42
+t_case 'account route: when Codex is signed in it says plainly that the old sign-in goes first, and asks (default no)'
+: >"$STUB_LOG"
+out="$(printf 'n' | provider_call codex sign_in account 2>&1)"; rc=$?
+assert_rc "$rc" 1
+assert_contains "$out" 'first signs Codex out of its current sign-in'
+assert_contains "$out" 'If you stop half-way, Codex will be signed out and you will need to sign in again.'
+t_case 'and nothing was started when the answer was no'
+assert_eq "$(grep -c '^ARG=' "$STUB_LOG")" '0'
+t_case 'Enter also means no'
+printf '\n' | provider_call codex sign_in account >/dev/null 2>&1; assert_rc $? 1
+t_case 'saying yes runs the sign-in'
+printf 'y' | provider_call codex sign_in account >/dev/null 2>&1; assert_rc $? 0
 t_case 'account route: key variables are stripped from the child'
 mkcodex; : >"$STUB_LOG"
 build >/dev/null && OPENAI_API_KEY="$KEY" CODEX_API_KEY="$KEY" keys_run_with codex "${SOA_CMD[@]}"
 assert_not_contains "$(t_stub_log)" 'ENVSET'
-t_case 'account route: a config that forces key sign-in is refused at start'
-printf 'forced_login_method = "api"\n' >"$CODEX_DIR/config.toml"
-out="$(build)"; rc=$?; assert_rc "$rc" 1
-t_case 'and the message says what to do'
-assert_contains "$out" 'forced_login_method'
-t_case 'account route: sign_in account is refused too, and not started'
-: >"$STUB_LOG"; provider_call codex sign_in account >/dev/null 2>&1; assert_rc $? 1
-assert_eq "$(t_stub_log)" ''
-t_case 'account route: a config that forces the account login is fine'
-printf 'forced_login_method = "chatgpt"\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
-t_case 'account route: a commented-out line and other settings are fine'
-printf 'model = "x"\n# forced_login_method = "api"\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
-t_case 'account route: a forced value under another table is not the top-level one'
-printf '[profiles.x]\nforced_login_method = "api"\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
-t_case 'account route: a forced value that cannot be understood is refused, never guessed'
-printf 'forced_login_method = something\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 1
-t_case 'account route: a config that cannot be read is refused'
-rm -f "$CODEX_DIR/config.toml"; mkdir "$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 1
-rmdir "$CODEX_DIR/config.toml"
-t_case 'account route: CODEX_HOME moves the config that is read'
-mkdir -p "$T_TMP/ch"; printf 'forced_login_method = "api"\n' >"$T_TMP/ch/config.toml"
-CODEX_HOME="$T_TMP/ch" build >/dev/null; assert_rc $? 1
-
 # ---- key route (Codex's own store, key on standard input)
 reset; mkcodex
 routes_set codex key
@@ -182,16 +172,6 @@ t_case 'key route: shell key variables are stripped from the child, Codex uses i
 : >"$STUB_LOG"
 build >/dev/null && OPENAI_API_KEY="$KEY" CODEX_API_KEY="$KEY" keys_run_with codex "${SOA_CMD[@]}"
 assert_not_contains "$(t_stub_log)" 'ENVSET'
-t_case 'key route: a config that forces the account login is refused at start'
-printf 'forced_login_method = "chatgpt"\n' >"$CODEX_DIR/config.toml"
-out="$(build)"; rc=$?; assert_rc "$rc" 1
-t_case 'key route: sign_in key is refused then, and Codex is not called'
-: >"$STUB_LOG"; STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in key <<<"$KEY" >/dev/null 2>&1; assert_rc $? 1
-assert_eq "$(grep -c '^LOGIN' "$STUB_LOG")" '0'
-t_case 'key route: a config that forces the key login is fine'
-printf 'forced_login_method = "api"\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
-rm -f "$CODEX_DIR/config.toml"
-
 # ---- existing route
 reset; mkcodex
 routes_set codex existing
@@ -205,9 +185,6 @@ t_case 'existing route: the environment is passed through untouched'
 : >"$STUB_LOG"
 build >/dev/null && OPENAI_API_KEY="$KEY" keys_run_with codex "${SOA_CMD[@]}"
 assert_contains "$(t_stub_log)" 'ENVSET=OPENAI_API_KEY'
-t_case 'existing route: a forcing config is not looked at'
-printf 'forced_login_method = "api"\n' >"$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
-rm -f "$CODEX_DIR/config.toml"
 t_case 'an unknown method is refused'
 provider_call codex sign_in nonsense >/dev/null 2>&1; assert_rc $? 1
 
@@ -219,10 +196,96 @@ provider_call codex command second_opinion ask '' "$T_TMP/proj" '' - >/dev/null 
     && OPENAI_API_KEY="$KEY" keys_run_with codex "${SOA_CMD[@]}" </dev/null
 assert_contains "$(t_stub_log)" 'ARG=exec'
 assert_not_contains "$(t_stub_log)" 'ENVSET'
-t_case 'second opinion: a forcing config refuses it as well'
+# ---- Codex's own config.toml is never read (scope decision, 8 Dec)
+SHIMLOG="$T_TMP/shim.log"; export SHIMLOG
+REALPATH_="${PATH#"$T_TMP/bin:"}"
+for tool in jq cat grep sed awk head python3; do
+    real="$(PATH="$REALPATH_" command -v "$tool" 2>/dev/null)" || continue
+    rm -f "$T_TMP/bin/$tool"
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" >"$T_TMP/bin/$tool"
+    chmod +x "$T_TMP/bin/$tool"
+done
+hash -r
+CFGSECRET='sk-CONFIGSECRETbbbbbbbbbbbbbbbbbbbb'
+for r in account key existing; do
+    reset; mkcodex; routes_set codex "$r"
+    printf 'forced_login_method = "%s"\nmodel_provider = "x"\n[model_providers.x]\nexperimental_bearer_token = "%s"\n' "$([ "$r" = key ] && echo chatgpt || echo api)" "$CFGSECRET" >"$CODEX_DIR/config.toml"
+    : >"$SHIMLOG"
+    t_case "$r route: a config that names another sign-in method does not stop the command"
+    out="$(build)"; rc=$?; build >/dev/null
+    assert_eq "$rc:$out:$(joined "${SOA_CMD[@]}")" "0::$MAIN_CMD"
+    t_case "$r route: no config file was opened to build it"
+    assert_not_contains "$(cat "$SHIMLOG")" 'config.toml'
+    t_case "$r route: a second opinion command builds too"
+    provider_call codex command second_opinion ask '' "$T_TMP/proj" '' - >/dev/null 2>&1; assert_rc $? 0
+    t_case "$r route: an unreadable config does not stop it"
+    chmod 000 "$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
+    chmod 600 "$CODEX_DIR/config.toml"
+    t_case "$r route: a config path that is a folder does not stop it"
+    rm -f "$CODEX_DIR/config.toml"; mkdir "$CODEX_DIR/config.toml"; build >/dev/null; assert_rc $? 0
+    rmdir "$CODEX_DIR/config.toml"
+    t_case "$r route: tracing never shows what is in the config"
+    printf 'bearer = "%s"\n' "$CFGSECRET" >"$CODEX_DIR/config.toml"
+    tr_out="$T_TMP/ctrace"; : >"$tr_out"; exec 9>"$tr_out"; BASH_XTRACEFD=9; set -x
+    provider_call codex signed_in >/dev/null 2>&1
+    provider_call codex command new ask '' "$T_TMP/proj" '' 'hi' >/dev/null 2>&1
+    provider_call codex sign_in existing >/dev/null 2>&1
+    set +x; exec 9>&-; unset BASH_XTRACEFD
+    assert_eq "$(grep -cF -- "$CFGSECRET" "$tr_out")" '0'
+done
+t_case 'sign_in account and key are not refused by a config that names the other method'
+reset; mkcodex; printf 'forced_login_method = "api"\n' >"$CODEX_DIR/config.toml"
+routes_set codex account; : >"$SHIMLOG"
+STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in account >/dev/null 2>&1; rc1=$?
 printf 'forced_login_method = "chatgpt"\n' >"$CODEX_DIR/config.toml"
-provider_call codex command second_opinion ask '' "$T_TMP/proj" '' - >/dev/null 2>&1; assert_rc $? 1
+routes_set codex key
+STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in key <<<"$KEY" >/dev/null 2>&1; rc2=$?
+assert_eq "$rc1$rc2" '00'
+t_case 'and no config file was opened by either'
+assert_not_contains "$(cat "$SHIMLOG")" 'config.toml'
+for tool in jq cat grep sed awk head python3; do rm -f "$T_TMP/bin/$tool"; done
+[ -n "$T_JQ" ] && ln -s "$T_JQ" "$T_TMP/bin/jq"; hash -r
 rm -f "$CODEX_DIR/config.toml"
+
+# ---- the limit is said once, in plain words, when account or key is chosen
+LIMIT="If you have changed Codex's own settings to sign in a different way, those settings still apply. Choose 'Use what is already set up on this computer' if that is what you want."
+reset; mkcodex
+t_case 'account route: the limit is said once'
+out="$(STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in account 2>&1)"
+assert_eq "$(printf '%s\n' "$out" | grep -cF "$LIMIT")" '1'
+t_case 'key route: the limit is said once'
+out="$(STUB_CODEX_SIGNED_IN=0 provider_call codex sign_in key 2>&1 <<<"$KEY")"
+assert_eq "$(printf '%s\n' "$out" | grep -cF "$LIMIT")" '1'
+t_case 'existing route: no limit sentence'
+assert_not_contains "$(provider_call codex sign_in existing 2>&1)" 'those settings still apply'
+
+# ---- stripping: exactly the documented sign-in variables
+# https://learn.chatgpt.com/docs/config-file/environment-variables (CODEX_API_KEY,
+# CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
+# OPENAI_WORKLOAD_IDENTITY_CONTEXT) and https://learn.chatgpt.com/docs/auth (OPENAI_API_KEY)
+child_has() { keys_run_with codex bash -c "[ -n \"\${$1:-}\" ] && echo set || echo unset"; }
+reset
+for v in "${STRIP[@]}"; do
+    routes_set codex account
+    t_case "account route: $v is gone from the child"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'unset'
+    routes_set codex key
+    t_case "key route: $v is gone from the child"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'unset'
+    routes_set codex existing
+    t_case "existing route: $v is passed through"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'set'
+    rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+    t_case "no route: $v is passed through"
+    assert_eq "$(export "$v=x"; child_has "$v")" 'set'
+done
+t_case 'an unrelated variable survives on every route'
+rc=0
+for r in account key existing none; do
+    if [ "$r" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set codex "$r"; fi
+    [ "$(export CODEX_HOME_NOTE=1; child_has CODEX_HOME_NOTE)" = set ] || rc=1
+done
+assert_eq "$rc" 0
 
 # ---- tracing never shows a key
 reset; mkcodex

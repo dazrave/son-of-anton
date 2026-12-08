@@ -84,28 +84,36 @@ assert_eq "$(check antigravity agy-1.5.25-help.txt)" ''
 # Claude and Codex: every action, so resume, second opinion and the sign-in
 # routes are covered, on every route (a route can add or refuse a flag).
 gather_core() {
-    local ai="$1" careful action dir="$T_TMP" id
+    local ai="$1" careful action dir="$T_TMP" id route="${2:-none}" extra
     local uuid=11111111-2222-4333-8444-555555555555
     for careful in ask go; do
         for action in new carry_on resume second_opinion; do
             id=''; [ "$action" = resume ] && id="$uuid"
-            provider_call "$ai" command "$action" "$careful" '' "$dir" "$id" 'hi' "$dir/extra" >/dev/null 2>&1 \
-                && printf '%s\n' "${SOA_CMD[@]}"
-            provider_call "$ai" command "$action" "$careful" '' "$dir" "$id" - >/dev/null 2>&1 \
-                && printf '%s\n' "${SOA_CMD[@]}"
+            extra=("$dir/extra"); [ "$action" = second_opinion ] && extra=()   # a second opinion works in one folder only
+            for prompt in hi -; do
+                if provider_call "$ai" command "$action" "$careful" '' "$dir" "$id" "$prompt" "${extra[@]}" >/dev/null 2>&1; then
+                    printf '%s\n' "${SOA_CMD[@]}"
+                else
+                    printf 'BUILD-FAILED:%s:%s:%s:%s:%s\n' "$ai" "$route" "$action" "$careful" "$prompt" >>"$T_TMP/buildfail"
+                fi
+            done
         done
     done
-    provider_call "$ai" command new ask '' "$dir" "$uuid" 'hi' >/dev/null 2>&1 && printf '%s\n' "${SOA_CMD[@]}"
+    provider_call "$ai" command new ask '' "$dir" "$uuid" 'hi' >/dev/null 2>&1 && printf '%s\n' "${SOA_CMD[@]}" \
+        || printf 'BUILD-FAILED:%s:%s:new-id\n' "$ai" "$route" >>"$T_TMP/buildfail"
 }
 check_core() { # AI CAPTUREFILE
     local ai="$1" flag missing='' route sub
+    : >"$T_TMP/buildfail"
     sub="$(mktemp "$T_TMP/core.XXXXXX")"
     for route in none account key existing; do
         if [ "$route" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set "$ai" "$route"; fi
-        gather_core "$ai" >>"$sub"
+        gather_core "$ai" "$route" >>"$sub"
     done
     rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
     [ "$(wc -l <"$sub")" -ge 20 ] || missing+='NOTHING-GATHERED '
+    # every action x careful x prompt x route must BUILD (failures are never discarded)
+    missing+="$(tr '\n' ' ' <"$T_TMP/buildfail")"
     while IFS= read -r flag; do
         [ -n "$flag" ] || continue
         in_capture "$2" "$flag" || missing+="$flag "
@@ -113,9 +121,9 @@ check_core() { # AI CAPTUREFILE
     printf '%s' "$missing"
 }
 # Words that are subcommands, not flags: each must be a command in the capture.
-t_case 'claude: every flag it emits (every action and route) is in the captured help'
+t_case 'claude: every action on every route builds, and every flag it emits is in the captured help'
 assert_eq "$(check_core claude claude-2.1.339-help.txt)" ''
-t_case 'codex: every flag it emits (every action and route) is in the captured help'
+t_case 'codex: every action on every route builds, and every flag it emits is in the captured help'
 assert_eq "$(check_core codex codex-0.174.0-help.txt)" ''
 t_case 'claude and codex: the flag finder sees flags (not passing on an empty set)'
 rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"

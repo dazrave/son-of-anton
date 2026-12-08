@@ -137,13 +137,26 @@ _setup_ai_finished() {
     esac
 }
 
+# After a failed attempt, an AI whose sign-in can sign the person out first
+# (it offers `sign_in_replaces`) has its REAL state checked: restoring the earlier
+# route is only honest while the credentials it points at are still there. If
+# they are gone, the route is cleared and the person is told plainly. $3 = 1
+# when the AI was signed in before the attempt.
+_setup_ai_after_failure() {
+    [ "$3" = 1 ] || return 0
+    provider_call "$1" signed_in >/dev/null 2>&1 && return 0
+    routes_clear "$1" >/dev/null 2>&1
+    ui_warn "$2 is now signed out. Open Add an AI to sign in again."
+}
+
 # Sign-in step. Needs a good ending (its own status, never a leftover login)
 # AND the AI's credentials for the chosen route being there. If any step of
 # changing the route fails, the earlier route is put back (a key is only ever
 # replaced by one that passed its shape check).
 _setup_ai_sign_in() {
-    local id="$1" label="$2" prev
+    local id="$1" label="$2" prev was_in=0
     prev="$(routes_get "$id")"
+    if provider_has "$id" sign_in_replaces && provider_call "$id" signed_in >/dev/null 2>&1; then was_in=1; fi
     _setup_ai_route "$id" || { ui_note 'No problem. You can sign in later from this list.'; return 1; }
     _setup_ai_switch_ok "$id" "$SETUP_AI_ROUTE" "$label" || return 1
     _setup_ai_remember_route "$id" || return 1
@@ -154,6 +167,7 @@ _setup_ai_sign_in() {
         _setup_ai_rollback "$id" "$prev"
         ui_warn "Sign-in to $label did not finish."
         ui_note 'You can try again from this list whenever you like.'
+        _setup_ai_after_failure "$id" "$label" "$was_in"
         return 1
     fi
     hash -r 2>/dev/null
@@ -162,6 +176,7 @@ _setup_ai_sign_in() {
         _setup_ai_rollback "$id" "$prev"
         ui_warn "I could not find a sign-in for $label."
         ui_note 'If you did finish signing in, try again from this list, or pick another AI.'
+        _setup_ai_after_failure "$id" "$label" "$was_in"
         return 1
     fi
     _setup_ai_finished "$id" "$label"

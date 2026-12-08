@@ -202,9 +202,15 @@ out="$(soa_opinion_main --ai gemini --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
 t_case 'second opinion: an AI that cannot give one is refused and never started'
 [ "$rc" -ne 0 ] && assert_eq "$(t_stub_log)" '' || t_bad "rc $rc"
 
-# ---- second opinion from a core AI follows its chosen route ---------------
-# Claude keeps its key in the launcher (ANTHROPIC_API_KEY); Codex keeps its own.
+# ---- second opinion from BOTH core AIs on ALL routes ------------------------
+# Real `soa_opinion_main`: the opinion really runs (-p / exec logged, exit 0, the
+# answer shown and saved) and the child sees the right environment for the route.
+# Claude keeps its key in the launcher (ANTHROPIC_API_KEY); Codex keeps its own
+# (nothing is handed over, the shell variables are removed). The stubs report
+# variable NAMES, and whether the key is the saved one, never a value.
 CKEY='sk-ant-TESTKEYONLYFORTHISTEST0123456789'
+SHELLKEY='sk-ant-SHELLKEYONLYFORTHISTEST0123456789'
+printf '%s' "$CKEY" >"$T_TMP/expected.key"
 cat >"$T_TMP/bin/claude" <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -214,59 +220,18 @@ esac
 {
     echo "BIN=claude"
     for a in "$@"; do printf 'ARG=%s\n' "$a"; done
-    for v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK; do
+    for v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK \
+             CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID \
+             ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE CLAUDE_CODE_USE_POWERSHELL_TOOL; do
         [ -n "${!v:-}" ] && echo "ENVSET=$v"
     done
+    [ "${ANTHROPIC_API_KEY:-}" = "$(cat "$T_TMP_KEYFILE")" ] && echo "KEYIS=saved"
     echo "END"
 } >>"$STUB_LOG"
 cat >/dev/null
 echo 'CLAUDE SECOND ANSWER'
 exit 0
 EOS
-chmod +x "$T_TMP/bin/claude"; hash -r
-reset
-unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY OPENAI_API_KEY
-routes_set claude key
-save_key ANTHROPIC_API_KEY "$CKEY"
-rm -f "$HOME/Work/brain/handoff/OPINION-brain.md"
-out="$(ANTHROPIC_AUTH_TOKEN=shellvalue CLAUDE_CODE_USE_BEDROCK=1 soa_opinion_main --ai claude --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
-t_case 'second opinion, Claude on the key route: the command finished well'
-assert_rc "$rc" 0
-t_case 'second opinion, Claude on the key route: Claude really ran, read-only, with -p'
-assert_contains "$(t_stub_log)" 'ARG=-p'
-assert_contains "$(t_stub_log)" 'ARG=--restricted'
-t_case 'second opinion, Claude on the key route: the answer was shown and saved in the brain'
-assert_contains "$out" 'CLAUDE SECOND ANSWER'
-assert_contains "$(cat "$HOME/Work/brain/handoff/OPINION-brain.md" 2>/dev/null)" 'CLAUDE SECOND ANSWER'
-t_case 'second opinion, Claude on the key route: Claude sees the saved key variable'
-assert_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_API_KEY'
-t_case 'second opinion, Claude on the key route: its other key variables were stripped'
-assert_not_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_AUTH_TOKEN'
-assert_not_contains "$(t_stub_log)" 'ENVSET=CLAUDE_CODE_USE_BEDROCK'
-t_case 'second opinion, Claude on the key route: the key is not on screen'
-assert_not_contains "$out" "$CKEY"
-t_case 'second opinion, Claude on the key route: the key is not in argv, logs, history or the brain'
-no_leak "$CKEY"
-assert_eq "$(grep -cF "$CKEY" "$HOME/.local/state/son-of-anton/history.tsv" 2>/dev/null)" '0'
-t_case 'second opinion, Claude on the account route: no key variable is delivered at all'
-routes_set claude account; : >"$STUB_LOG"
-out="$(ANTHROPIC_API_KEY="$CKEY" ANTHROPIC_AUTH_TOKEN=x soa_opinion_main --ai claude --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
-assert_rc "$rc" 0
-assert_not_contains "$(t_stub_log)" 'ENVSET='
-t_case 'second opinion, Claude on the account route: the shell key is not on screen or in the log'
-case "$out" in *"$CKEY"*) t_bad 'key printed' ;; *) no_leak "$CKEY" ;; esac
-t_case 'second opinion, Claude with no route: the environment is untouched (as before)'
-rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; : >"$STUB_LOG"
-ANTHROPIC_API_KEY="$CKEY" soa_opinion_main --ai claude --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null
-assert_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_API_KEY'
-t_case 'second opinion, Claude: a settings file that would override the route refuses, and Claude is not started'
-routes_set claude account; mkdir -p "$HOME/.claude"; printf '{"apiKeyHelper":"x"}\n' >"$HOME/.claude/settings.json"
-: >"$STUB_LOG"
-soa_opinion_main --ai claude --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null; rc=$?
-[ "$rc" -ne 0 ] && assert_eq "$(t_stub_log)" '' || t_bad "rc $rc"
-rm -f "$HOME/.claude/settings.json"
-t_case 'second opinion, Codex on the key route: Codex own store is used, shell key variables are stripped'
-routes_set codex key; : >"$STUB_LOG"
 cat >"$T_TMP/bin/codex" <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
@@ -277,20 +242,74 @@ esac
 {
     echo "BIN=codex"
     for a in "$@"; do printf 'ARG=%s\n' "$a"; done
-    for v in OPENAI_API_KEY CODEX_API_KEY; do [ -n "${!v:-}" ] && echo "ENVSET=$v"; done
+    for v in OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID \
+             OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT CODEX_UNRELATED_NOTE; do
+        [ -n "${!v:-}" ] && echo "ENVSET=$v"
+    done
     echo "END"
 } >>"$STUB_LOG"
 cat >/dev/null
 echo 'CODEX SECOND ANSWER'
 exit 0
 EOS
-chmod +x "$T_TMP/bin/codex"; hash -r
-out="$(OPENAI_API_KEY="$CKEY" CODEX_API_KEY="$CKEY" soa_opinion_main --ai codex --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
-assert_rc "$rc" 0
-assert_contains "$(t_stub_log)" 'ARG=exec'
-assert_not_contains "$(t_stub_log)" 'ENVSET='
-t_case 'second opinion, Codex on the key route: the key is not on screen or in the log'
-case "$out" in *"$CKEY"*) t_bad 'key printed' ;; *) no_leak "$CKEY" ;; esac
+chmod +x "$T_TMP/bin/claude" "$T_TMP/bin/codex"; hash -r
+export T_TMP_KEYFILE="$T_TMP/expected.key"
+printf 'a question\n' >"$T_TMP/q.md"
+CLAUDE_VARS=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE)
+CODEX_VARS=(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT)
+
+run_opinion() { # AI -> sets out, rc; every sign-in variable and an unrelated one are set in the shell
+    local ai="$1"
+    rm -f "$HOME/Work/brain/handoff/OPINION-brain.md"; : >"$STUB_LOG"
+    out="$(
+        if [ "$ai" = claude ]; then
+            export ANTHROPIC_API_KEY="$SHELLKEY" ANTHROPIC_AUTH_TOKEN=x CLAUDE_CODE_OAUTH_TOKEN=x CLAUDE_CODE_USE_BEDROCK=1 \
+                CLAUDE_CODE_USE_VERTEX=1 CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_PROFILE=x ANTHROPIC_FEDERATION_RULE_ID=x \
+                ANTHROPIC_ORGANIZATION_ID=x ANTHROPIC_IDENTITY_TOKEN_FILE=/x CLAUDE_CODE_USE_POWERSHELL_TOOL=1
+        else
+            export OPENAI_API_KEY="$SHELLKEY" CODEX_API_KEY=x CODEX_ACCESS_TOKEN=x OPENAI_FEDERATION_RULE_ID=x \
+                OPENAI_IDENTITY_TOKEN_FILE=/x OPENAI_WORKLOAD_IDENTITY_CONTEXT=x CODEX_UNRELATED_NOTE=1
+        fi
+        soa_opinion_main --ai "$ai" --ask "$T_TMP/q.md" 2>&1 </dev/null
+    )"; rc=$?
+}
+for ai in claude codex; do
+    for route in none account key existing; do
+        reset
+        if [ "$route" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set "$ai" "$route"; fi
+        [ "$ai/$route" = claude/key ] && save_key ANTHROPIC_API_KEY "$CKEY"
+        run_opinion "$ai"
+        log="$(t_stub_log)"
+        up="$(printf '%s' "$ai" | tr '[:lower:]' '[:upper:]')"
+        flag=ARG=exec; [ "$ai" = claude ] && flag=ARG=-p
+        t_case "second opinion, $ai, $route route: it really ran ($flag logged) and exited 0"
+        [ "$rc" = 0 ] && assert_contains "$log" "$flag" || t_bad "rc $rc: $out"
+        t_case "second opinion, $ai, $route route: the answer was shown and saved in the brain"
+        assert_contains "$out" "$up SECOND ANSWER"
+        assert_contains "$(cat "$HOME/Work/brain/handoff/OPINION-brain.md" 2>/dev/null)" "$up SECOND ANSWER"
+        # which sign-in variables the child must see
+        if [ "$ai" = claude ]; then vars=("${CLAUDE_VARS[@]}"); else vars=("${CODEX_VARS[@]}"); fi
+        for v in "${vars[@]}"; do
+            [ -n "$v" ] || continue
+            case "$route" in
+                none|existing) want=yes ;;
+                key) want=no; [ "$ai/$v" = claude/ANTHROPIC_API_KEY ] && want=yes ;;
+                account) want=no ;;
+            esac
+            t_case "second opinion, $ai, $route route: $v is $([ "$want" = yes ] && echo passed through || echo removed)"
+            case "$log" in *"ENVSET=$v"*) got=yes ;; *) got=no ;; esac
+            assert_eq "$got" "$want"
+        done
+        t_case "second opinion, $ai, $route route: an unrelated variable always survives"
+        if [ "$ai" = claude ]; then assert_contains "$log" 'ENVSET=CLAUDE_CODE_USE_POWERSHELL_TOOL'; else assert_contains "$log" 'ENVSET=CODEX_UNRELATED_NOTE'; fi
+        if [ "$ai/$route" = claude/key ]; then
+            t_case 'second opinion, claude, key route: the key it sees is the SAVED one, not the shell one'
+            assert_contains "$log" 'KEYIS=saved'
+        fi
+        t_case "second opinion, $ai, $route route: no key is on screen, in argv, logs, history or the brain"
+        case "$out" in *"$CKEY"*|*"$SHELLKEY"*) t_bad 'key printed' ;; *) no_leak "$CKEY"; ;; esac
+    done
+done
 rm -f "$T_TMP/bin/claude" "$T_TMP/bin/codex"; hash -r
 
 # ---- Remove a saved key, from Settings ------------------------------------

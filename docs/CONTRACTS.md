@@ -103,6 +103,7 @@ Optional:
 | `sign_in_methods` | | Prints `id\|Label\|note` lines for the ways to sign in (`account`, `key`, `existing`). Add an AI asks which one when there is more than one, remembers the choice (`routes_set`) and calls `sign_in ROUTE`. |
 | `key_env` | | Prints the names of the variables that hold this AI's key (for example `GEMINI_API_KEY`). The saved key is handed to the AI as one of these, only on the `key` route (9.2). |
 | `ambient_key_env` | | Prints every variable that could make the AI sign in differently from the chosen route; they are removed from its environment on the `key` and `account` routes. Defaults to `key_env`. |
+| `sign_in_replaces` | | Status 0 when a sign-in attempt can sign the person out first. Add an AI then checks the real state after a failed attempt (see the A14 section). |
 | `refresh_signin` | | Re-checks a sign-in that is expensive to look at (Antigravity). Run only when a person picks that AI in Add an AI, never while a menu is drawn. |
 | `signin_unchecked` | | Status 0 when `signed_in` said yes only because the check could not be made (Antigravity's cached "unknown"). Used by `provider_state` (3.4) so screens say "not checked yet". Never means signed out. |
 | `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
@@ -226,28 +227,48 @@ Update: `claude update`, `codex update`.
 
 Sign-in routes for Claude and Codex (A14), evidence in the header of each
 provider and in `tests/fixtures/vendor-help/claude-2.1.339-help.txt` and
-`codex-0.174.0-help.txt` (a test checks every emitted flag against them).
-Both declare `sign_in_methods` (`account`, `key`, `existing`), `ambient_key_env`
-and `sign_in [METHOD]`. **With no route recorded, nothing changes**: `signed_in`
-is still `claude auth status` / `codex login status`, the command is the same,
-the environment is untouched, no question and no refusal (tests in
-`tests/test_provider_claude_routes.sh` and `test_provider_codex_routes.sh`).
+`codex-0.174.0-help.txt` (a test checks that every action on every route
+builds and that every emitted flag is in a capture). Both declare
+`sign_in_methods` (`account`, `key`, `existing`), `ambient_key_env`,
+`sign_in [METHOD]` and `sign_in_replaces`. **With no route recorded nothing
+changes** in any flow that starts or lists AIs (first run, main menu, New chat,
+Carry on, project chat, Pair up, second opinion, Settings): `signed_in` is
+still `claude auth status` / `codex login status`, the command and the
+environment are the same, and there is no question or refusal
+(`tests/test_no_route_flows.sh`). The one place a no-route person may be asked
+is Add an AI, after picking an AI that is already set up: "Change how you sign
+in?", default No; No, Enter, or Yes then backing out records no route.
+
+The launcher does three things and no more for these two AIs: it runs the
+tool's own sign-in for the chosen route; on the key route it keeps the key safely;
+and on the account and key routes it removes the documented sign-in variables
+from the child's environment. **It does not read, parse or judge the tools' own
+settings** (Claude's settings files, Codex's `config.toml`), so no file content
+is ever read into a shell variable by these providers. Stated limit, said once
+when account or key is chosen: "If you have changed <AI>'s own settings to sign
+in a different way, those settings still apply. Choose 'Use what is already set
+up on this computer' if that is what you want."
 
 | | Claude | Codex |
 |---|---|---|
-| account | `claude auth login --claudeai` (a Claude plan) | `codex login` (a ChatGPT plan) |
+| account | `claude auth login --claudeai` ("uses your Claude subscription; Anthropic lists paid plans for this") | `codex login` ("uses your ChatGPT plan; how much you can use depends on the plan"); asks first when Codex is signed in, because its browser sign-in signs the current login out first |
 | key | the launcher keeps `ANTHROPIC_API_KEY` (`key_env`), handed over by `keys_run_with`; Claude has no standard-input or prompt way to take a key | `codex login --with-api-key`, key on standard input, kept by Codex itself (no `key_env`; one login, so it asks before replacing an existing one) |
 | existing | counts as signed in without checking; environment untouched | the same |
-| `signed_in` | key: a key of plain shape in the environment or saved; account / none: `claude auth status` | account / key / none: `codex login status` (it cannot tell a key login from an account login; not verified) |
-| removed from the child on `account` and `key` | `ANTHROPIC_API_KEY` (not on `key`), `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
-| refused at start (and at sign-in) | account: `apiKeyHelper` or an env block setting a key, token, cloud switch, long-lived token or profile; key: an env block setting a token, cloud switch or another key. Looked at: user settings (`CLAUDE_CONFIG_DIR` aware), project `.claude/settings.json` and `.local.json`. Unreadable or non-JSON settings, or no `jq`, also refuse | `forced_login_method` in `<CODEX_HOME>/config.toml` that disagrees (`api` on account, `chatgpt` on key); an unreadable file or an unclear value also refuses |
+| `signed_in` | key: a key of plain shape in the environment or saved; account / none: `claude auth status` | account / key / none: `codex login status`. Codex's status command can tell an account sign-in from a key sign-in (read in the 0.174.0 source); the launcher does not rely on that |
+| removed from the child on `account` and `key` (nothing on `existing` or no route) | exactly: `ANTHROPIC_API_KEY` (kept on `key`, where the saved key is handed over), `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_IDENTITY_TOKEN_FILE` (code.claude.com/docs/en/authentication). Other names, such as `CLAUDE_CODE_USE_POWERSHELL_TOOL`, are not sign-in and are left alone | exactly: `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `OPENAI_FEDERATION_RULE_ID`, `OPENAI_IDENTITY_TOKEN_FILE`, `OPENAI_WORKLOAD_IDENTITY_CONTEXT` (learn.chatgpt.com/docs/config-file/environment-variables and /docs/auth) |
+
+`sign_in_replaces` (optional, no arguments): status 0 when a sign-in attempt can
+leave the AI signed out. Add an AI then records whether it was signed in before;
+after a failed or cancelled attempt it checks `signed_in` for real. Still signed
+in: the earlier route is restored. Signed out: the route is cleared and it says
+"<AI> is now signed out. Open Add an AI to sign in again." It never reports an
+old route as restored when the credentials are gone.
 
 The route applies to second opinions too (they start through `keys_run_with`).
-Not verified, so not relied on: managed (organisation) Claude settings, a
-declined "use this key?" answer, a key saved by Claude's own `/login`, Codex
-settings from a project folder or a system file, which Codex credential wins
-when a login and a key variable are both present, and whether a free plan
-works for either.
+Not verified, so not relied on: what Claude does after a declined "use this
+key?" answer, a key saved by Claude's own `/login`, an active profile or gateway
+session that outranks the choice, which Codex credential wins when a login and
+a variable are both present, and whether a free plan is enough for either.
 
 Past chats: Claude keeps `~/.claude/projects/<DIR with every
 non-alphanumeric changed to ->/<id>.jsonl` (honours `CLAUDE_CONFIG_DIR`).

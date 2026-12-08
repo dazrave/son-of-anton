@@ -14,24 +14,26 @@
 #  - https://learn.chatgpt.com/docs/auth (the old developers.openai.com/codex/
 #    auth address redirects there): "Sign in with ChatGPT for subscription
 #    access" and "Sign in with an API key for usage-based access". The page does
-#    not say whether a free ChatGPT plan works, so no route here promises it.
+#    not name plans, and neither does the screen.
 #    It documents `printenv OPENAI_API_KEY | codex login --with-api-key` ("Pipe
 #    the key to `codex login` through stdin"), so Codex has its own safe store
 #    and the launcher gives it the key only on standard input. Codex keeps ONE
 #    login: "a plaintext file at ~/.codex/auth.json or in your OS-specific
 #    credential store" (cli_auth_credentials_store), so saving a key replaces
 #    an account sign-in; the key route asks before doing that.
-#    `forced_login_method = "chatgpt" # or "api"` in config.toml: "If the active
-#    credentials don't match the configured restrictions, Codex logs the user
-#    out and exits". So the launcher never forces it; it refuses at start when
-#    that setting disagrees with the chosen route.
-#  - NOT verified, so not relied on: which of a saved login and OPENAI_API_KEY
-#    / CODEX_API_KEY wins (the page does not say), whether those variables
-#    work in a chat at all, whether `codex login status` tells a key login from
-#    an account login (it was not run; only help screens were), settings read
-#    from a project folder or a system file, and whether a free plan works.
-#    Hence: the key variables are removed from Codex's environment on the
-#    account and key routes, and no sign-in is described as checked.
+#    Codex's status command can tell an account sign-in from a key sign-in
+#    (read in the 0.174.0 source by the reviewer); the launcher does not rely
+#    on it. Codex's own browser sign-in signs the current login out first.
+#  - Codex's own settings (config.toml, including forced_login_method and
+#    custom providers) are deliberately NOT read or judged by the launcher
+#    (decided 8 Dec): the limit is said once when account or key is chosen,
+#    and "existing" is the way to use whatever they set.
+#  - NOT verified, so not relied on: which of a saved login and an environment
+#    variable wins (the page does not say), whether those variables work in a
+#    chat at all, and whether a free plan is enough (OpenAI's pricing page
+#    lists a Free plan for Codex; the screen only says usage depends on the plan).
+#    Hence the documented sign-in variables are removed from Codex's environment
+#    on the account and key routes, and no sign-in is described as checked.
 
 prov_codex_label() { printf 'Codex\n'; }
 prov_codex_about() { printf 'Codex by OpenAI\n'; }
@@ -70,40 +72,11 @@ prov_codex_signed_in() {
     codex login status >/dev/null 2>&1
 }
 
-# ---- the chosen route must be the one that runs
-# forced_login_method in <CODEX_HOME>/config.toml (top level, before the first
-# [table]). Prints api | chatgpt | none; status 2 = cannot tell (unreadable, or
-# a value that is not a plain quoted word).
-_codex_forced_login() {
-    local file="${CODEX_HOME:-$HOME/.codex}/config.toml" text line val=none
-    [ -e "$file" ] || { printf 'none\n'; return 0; }
-    text="$(cat -- "$file" 2>/dev/null && printf x)" || return 2
-    text="${text%x}"
-    while IFS= read -r line || [ -n "$line" ]; do
-        [[ "$line" =~ ^[[:space:]]*\[ ]] && break
-        [[ "$line" =~ ^[[:space:]]*forced_login_method[[:space:]]*= ]] || continue
-        if [[ "$line" =~ ^[[:space:]]*forced_login_method[[:space:]]*=[[:space:]]*\"(api|chatgpt)\"[[:space:]]*(#.*)?$ ]]; then
-            val="${BASH_REMATCH[1]}"
-        else
-            return 2
-        fi
-    done <<<"$text"
-    printf '%s\n' "$val"
-}
-
-# _codex_competes ROUTE: 0 = Codex's own settings force the other kind of
-# sign-in (or cannot be read), so the chosen route would not be what runs.
-_codex_competes() {
-    local forced rc
-    case "$1" in account|key) ;; *) return 1 ;; esac
-    forced="$(_codex_forced_login)"; rc=$?
-    [ "$rc" -eq 0 ] || return 0
-    case "$1:$forced" in account:api|key:chatgpt) return 0 ;; *) return 1 ;; esac
-}
-
-_codex_competes_say() {
-    printf 'Codex is set up, in its own settings file, to sign in a different way than the one you chose (the forced_login_method line in %s).\n' "${CODEX_HOME:-$HOME/.codex}/config.toml" >&2
-    printf 'Remove or change that line, then choose how you sign in again in Add an AI. Or choose "Use what is already set up on this computer".\n' >&2
+# The launcher does not read, parse or judge Codex's own settings file
+# (config.toml): what is in it is Codex's business. The limit is said once, in
+# plain words, when the account or key route is chosen.
+_codex_limit_say() {
+    printf "If you have changed Codex's own settings to sign in a different way, those settings still apply. Choose 'Use what is already set up on this computer' if that is what you want.\n"
 }
 
 # Routes (see the evidence above):
@@ -112,15 +85,28 @@ _codex_competes_say() {
 #  - existing: whatever is already set up on this computer.
 prov_codex_sign_in_methods() {
     printf '%s\n' \
-        'account|Sign in with my ChatGPT account|uses your ChatGPT plan; OpenAI does not say whether a free plan works' \
+        'account|Sign in with my ChatGPT account|uses your ChatGPT plan; how much you can use depends on the plan' \
         'key|Use a key|pay as you go, billed by OpenAI; you create the key on the OpenAI website' \
         'existing|Use what is already set up on this computer|for a sign-in or key you have already added'
 }
 
-# Both variables are removed from Codex's environment on the account and key
-# routes, so a stray one in the person's shell cannot change which login runs.
+# Exactly the sign-in variables OpenAI documents, removed from Codex's
+# environment on the account and key routes so a stray one in the person's
+# shell cannot change which login runs:
+#  https://learn.chatgpt.com/docs/config-file/environment-variables :
+#   CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID,
+#   OPENAI_IDENTITY_TOKEN_FILE, OPENAI_WORKLOAD_IDENTITY_CONTEXT
+#  https://learn.chatgpt.com/docs/auth (the piped-login example): OPENAI_API_KEY
 # There is no key_env: the key is kept by Codex, never handed over.
-prov_codex_ambient_key_env() { printf '%s\n' OPENAI_API_KEY CODEX_API_KEY; }
+prov_codex_ambient_key_env() {
+    printf '%s\n' OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN \
+        OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT
+}
+
+# Both sign-in kinds can end with Codex signed out (an account sign-in signs
+# Codex out of the current login first), so Add an AI checks the real state
+# after a failed attempt (lib/setup-ai.sh).
+prov_codex_sign_in_replaces() { return 0; }
 
 # Reads one hidden line and gives it to `codex login --with-api-key` on
 # standard input (a builtin printf into a pipe: never in argv). Runs under
@@ -160,16 +146,26 @@ _codex_key_replace_ok() {
     ui_confirm 'Replace it with a key?' n || { printf 'Okay, nothing was changed.\n'; return 1; }
 }
 
+# Codex's own browser sign-in signs the current login out first (the
+# 0.174.0 source, cli/src/login.rs), so stopping half-way leaves Codex signed out.
+_codex_account_replace_ok() {
+    codex login status >/dev/null 2>&1 || return 0
+    printf 'Signing in with your account first signs Codex out of its current sign-in, such as a key. If you stop half-way, Codex will be signed out and you will need to sign in again.\n'
+    declare -F ui_confirm >/dev/null 2>&1 || return 1
+    ui_confirm 'Go ahead?' n || { printf 'Okay, nothing was changed.\n'; return 1; }
+}
+
 # prov_codex_sign_in [METHOD]: account | key | existing. No method = the plain
 # sign-in as before routes existed. A failed sign-in keeps its own status.
 prov_codex_sign_in() {
     case "${1:-}" in
         '') codex login ;;
         account)
-            if _codex_competes account; then _codex_competes_say; return 1; fi
+            _codex_limit_say
+            _codex_account_replace_ok || return 1
             codex login ;;
         key)
-            if _codex_competes key; then _codex_competes_say; return 1; fi
+            _codex_limit_say
             _codex_key_replace_ok || return 1
             printf 'Create a key on the OpenAI website (it is billed by use), then paste it here. Codex keeps it in its own store.\n'
             _codex_quiet _codex_store_key ;;
@@ -261,11 +257,6 @@ prov_codex_command() {
     local action="$1" careful="$2" model="$3" cwd="$4" chat_id="$5" prompt="$6" use
     shift 6
     provider_check_command codex "$action" "$careful" "$model" "$cwd" "$chat_id" "$prompt" "$@" || return 1
-    if _codex_competes "$(_codex_route)"; then
-        _bad 'Codex is set to sign in a different way than the one you chose. Open Add an AI and choose how you sign in again, or change forced_login_method in its settings file.'
-        _codex_competes_say
-        return 1
-    fi
     SOA_MCP_ARGS=()
     [ "$action" = second_opinion ] && { _codex_mcp_off_args "$cwd" || return 1; }
     SOA_CMD=(codex)

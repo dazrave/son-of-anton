@@ -122,11 +122,98 @@ t_case 'Codex: the existing route is remembered with the cannot-check note'
 assert_eq "$(routes_get codex)" 'existing'
 assert_contains "$out" 'I cannot check this from here.'
 
-reset; mkcodex; mkdir -p "$HOME/.codex"; printf 'forced_login_method = "api"\n' >"$HOME/.codex/config.toml"
-STUB_CODEX_SIGNED_IN=1 run_add '2y1'
-t_case 'Codex: an account choice refused because its settings force a key login is rolled back with a plain message'
-assert_contains "$out" 'forced_login_method'
+# ---- after a failed attempt the REAL state is checked (item: sign-in replaces login)
+# Stand-ins whose sign-in state is a file, so a cancelled sign-in can sign out.
+mkstate() {
+    cat >"$T_TMP/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+ST="$T_TMP_STATE"
+case "${1:-}" in
+    --version) echo 'codex-cli 9.9.9'; exit 0 ;;
+    login)
+        case "${2:-}" in
+            status) [ -e "$ST" ] && exit 0; exit 1 ;;
+            --with-api-key) cat >/dev/null
+                [ "${STUB_STORE:-ok}" = ok ] && { touch "$ST"; exit 0; }
+                [ "${STUB_STORE:-}" = signout ] && rm -f "$ST"; exit 7 ;;
+            *) case "${STUB_LOGIN:-ok}" in
+                   ok) touch "$ST"; exit 0 ;;
+                   cancel) rm -f "$ST"; exit 1 ;;
+                   fail) exit 1 ;;
+               esac ;;
+        esac ;;
+esac
+exit 0
+EOS
+    cat >"$T_TMP/bin/claude" <<'EOS'
+#!/usr/bin/env bash
+ST="$T_TMP_STATE_CLAUDE"
+case "${1:-}" in
+    --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
+    auth)
+        case "${2:-}" in
+            status) [ -e "$ST" ] && exit 0; exit 1 ;;
+            login) case "${STUB_LOGIN:-ok}" in
+                       ok) touch "$ST"; exit 0 ;;
+                       cancel) rm -f "$ST"; exit 1 ;;
+                       fail) exit 1 ;;
+                   esac ;;
+        esac ;;
+esac
+exit 0
+EOS
+    chmod +x "$T_TMP/bin/codex" "$T_TMP/bin/claude"; hash -r
+    export T_TMP_STATE="$T_TMP/codex.state" T_TMP_STATE_CLAUDE="$T_TMP/claude.state"
+}
+mkstate
+signed_in_codex() { touch "$T_TMP_STATE"; }
+SIGNEDOUT_MSG='Codex is now signed out. Open Add an AI to sign in again.'
+
+reset; signed_in_codex; routes_set codex key
+STUB_LOGIN=cancel run_add '2y1y'
+t_case 'Codex key -> account, cancelled half-way: it said the old sign-in goes first and asked'
+assert_contains "$out" 'first signs Codex out of its current sign-in'
+t_case 'Codex key -> account, cancelled half-way: the route is cleared, not pointed at nothing'
 assert_eq "$(routes_get codex)" ''
+t_case 'Codex key -> account, cancelled half-way: it says plainly that Codex is signed out'
+assert_contains "$out" "$SIGNEDOUT_MSG"
+t_case 'Codex key -> account, cancelled half-way: it never says the earlier choice was restored'
+assert_not_contains "$out" 'restored'
+reset; signed_in_codex; routes_set codex key
+STUB_LOGIN=fail run_add '2y1y'
+t_case 'Codex key -> account, failed but still signed in: the earlier route is put back'
+assert_eq "$(routes_get codex)" 'key'
+t_case 'and it does not say Codex is signed out'
+assert_not_contains "$out" 'is now signed out'
+reset; signed_in_codex; routes_set codex key
+run_add '2y1n'
+t_case 'Codex key -> account, answering no to the warning changes nothing'
+assert_eq "$(routes_get codex):$([ -e "$T_TMP_STATE" ] && echo in || echo out)" 'key:in'
+assert_not_contains "$out" 'is now signed out'
+reset; signed_in_codex; routes_set codex key
+STUB_STORE=signout run_add '2y2y'"$OKEY"'\n'
+t_case 'Codex key replacement that fails and leaves Codex signed out: route cleared and said plainly'
+assert_eq "$(routes_get codex)" ''
+assert_contains "$out" "$SIGNEDOUT_MSG"
+reset; signed_in_codex; routes_set codex account
+STUB_STORE=fail run_add '2y2y'"$OKEY"'\n'
+t_case 'Codex key replacement that fails but leaves the sign-in: the earlier route is put back'
+assert_eq "$(routes_get codex)" 'account'
+assert_not_contains "$out" 'is now signed out'
+reset; touch "$T_TMP_STATE_CLAUDE"
+STUB_LOGIN=cancel run_add '1y1'
+t_case 'Claude account sign-in that ends signed out: said plainly, route cleared'
+assert_contains "$out" 'Claude is now signed out. Open Add an AI to sign in again.'
+assert_eq "$(routes_get claude)" ''
+reset; touch "$T_TMP_STATE_CLAUDE"; routes_set claude existing
+STUB_LOGIN=fail run_add '1y1'
+t_case 'Claude account sign-in that fails but the earlier choice still stands: put back, nothing said about signing out'
+assert_eq "$(routes_get claude)" 'existing'
+assert_not_contains "$out" 'is now signed out'
+reset
+STUB_LOGIN=fail run_add '11'
+t_case 'a person who was signed out is not told they are now signed out'
+assert_not_contains "$out" 'is now signed out'
 
 rm -f "$T_TMP/bin/codex"; hash -r
 t_finish
