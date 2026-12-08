@@ -56,20 +56,31 @@ and fails the run, naming the file, if any of these changed:
   the global git config file (size and time); the same folders under
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
   `SOA_CONFIG_DIR` and `SOA_STATE_DIR` when your shell sets them;
-- the checkout's `.git`: `config`, `HEAD`, `hooks/` and `info/` (names, modes, content
-  hashes), the names of the refs (a branch, tag, note or stash that appears or
-  disappears), the value of this worktree's own checked-out branch and `HEAD`, the
-  stash value, the paths in the worktree list and, in a linked worktree, its own git
-  folder as well as the shared config, hooks and `info/`. A value change on some other
-  existing branch (another worktree committing) is not reported, so a test that commits
-  on someone else's existing branch would be missed: accepted. Left out because they change on their own: the index, `FETCH_HEAD`,
-  `ORIG_HEAD`, `logs/`, `objects/`, `packed-refs` (its refs are in the list),
-  `refs/remotes` (a fetch moves them) and lock files.
+- the checkout's `.git`, in two levels. Always compared: this worktree's `HEAD` and
+  its checked-out branch's value, its own git folder (`config.worktree`, `info/`
+  except `info/refs`, a rebase, merge, cherry-pick, revert or bisect left in progress)
+  and the `hooks/` folder (names, modes, content hashes). Compared only when the
+  repository has exactly one worktree (a plain clone, the hosted runner): the shared
+  `config`, `info/` (never `info/refs`, which `git gc` rewrites), `objects/info/alternates`,
+  the names of branches, tags, notes and `refs/bisect` or `refs/original` refs, the stash
+  and the worktree list. When other worktrees share the repository (as on a machine with
+  one worktree per builder) the shared part is not compared at all, and the run prints
+  one line saying so; a test that makes a branch or edits the shared config would be missed
+  there (accepted: neighbours doing ordinary git work must not turn every local run red).
+  Left out everywhere because it changes on its own: the index, `FETCH_HEAD`, `ORIG_HEAD`,
+  `logs/`, `objects/`, `packed-refs`, `refs/remotes` and lock files.
 
-After each file the runner also looks for processes of yours whose environment or
-working folder points into that file's sandbox. A leftover fails the file, is named, and is stopped.
+Every test file is started with a token in its environment that is unique to the run
+and the file. After each file the runner looks for processes of yours that carry that exact
+token (so forked subshells are found too), or whose environment holds the path of one of
+this run's sandboxes (the path must be followed by `/` or end the value), or whose working
+folder is inside one. It waits up to 5 s for such a process to go, then fails the file,
+names what is left, and stops it. A leftover that holds the file's output open does not hang
+the run: the runner stops waiting a few seconds after the file itself has exited. On a
+system without `/proc` the check is off and the run says so.
 The helpers stop and reap a file's own background jobs before removing its sandbox, and a test that
-starts background work waits for it with `t_wait_background`.
+starts background work waits for it with `t_wait_background` (which only sees children of the
+test shell; work started by a program the test ran is caught by the token instead).
 
 Links are followed: it records a link and what it points at (type, size, mode,
 time and, for a regular file up to 64 MB, a content hash; above that only size,

@@ -149,12 +149,61 @@ export TMPDIR="$RUN_DIR"
 # ---- the test file in flight, and what it may leave behind
 test_pid=''
 
-# runner_leftovers: "pid command" for every process of this user whose
-# environment or working folder points into one of this run's sandboxes (the
-# path is unique to this run). The runner itself is never listed.
+# Without /proc (a Mac) the leftover check cannot work: say so once, never
+# pretend it ran.
+have_proc=1
+[ -r /proc/self/stat ] || have_proc=0
+[ "$have_proc" -eq 1 ] || echo 'leftover check is off: this system has no /proc, so processes a test file leaves behind are not looked for'
+
+# The token of the test file in flight: unique to this run and file, put in the
+# file's own environment at start (so every process it forks carries it).
+test_mark=''
+mark_index=0
+
+# proc_stat_fields PID: the stat fields after the command name into the array
+# _pf (_pf[0] is the state, _pf[1] the parent pid, _pf[19] the start time).
+proc_stat_fields() {
+    local line
+    _pf=()
+    { line="$(<"/proc/$1/stat")"; } 2>/dev/null || return 1
+    read -ra _pf <<<"${line##*) }"
+}
+
+# proc_children PID: the pids whose parent is PID.
+proc_children() {
+    local p pid
+    for p in /proc/[0-9]*; do
+        pid="${p#/proc/}"
+        proc_stat_fields "$pid" && [ "${_pf[1]:-}" = "$1" ] && printf '%s\n' "$pid"
+    done
+}
+
+# env_matches TOKEN FILE: the environment file holds SOA_TEST_MARK=TOKEN as a
+# whole entry, or a path of one of this run's sandboxes (the path must be
+# followed by "/" or end the value, so soa-test.AB never matches soa-test.ABC).
+env_matches() {
+    local token="$1" file="$2" e rest name
+    {
+        while IFS= read -r -d '' e; do
+            [ -n "$token" ] && [ "$e" = "SOA_TEST_MARK=$token" ] && return 0
+            rest="$e"
+            while [[ "$rest" == *"$RUN_DIR/soa-test."* ]]; do
+                rest="${rest#*"$RUN_DIR/soa-test."}"
+                name="${rest%%[!A-Za-z0-9]*}"
+                case "${rest:${#name}:1}" in '' | /) return 0 ;; esac
+            done
+        done <"$file"
+    } 2>/dev/null
+    return 1
+}
+
+# runner_leftovers: "pid command" for every process of this user that carries
+# the current file's token, or whose environment or working folder points into
+# one of this run's sandboxes. The runner itself is never listed.
 runner_leftovers() {
-    local p pid e hit cmd
+    local p pid cmd
     local -A seen=()
+    [ "$have_proc" -eq 1 ] || return 0
     while IFS= read -r p; do
         pid="${p#/proc/}"
         [ -n "$pid" ] && [ "$pid" != "$$" ] && [ "$pid" != "$BASHPID" ] && seen[$pid]=1
@@ -163,11 +212,7 @@ runner_leftovers() {
         pid="${p#/proc/}"
         [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
         [ -O "$p" ] || continue
-        hit=0
-        while IFS= read -r -d '' e; do
-            case "$e" in *"$RUN_DIR/soa-test."*) hit=1; break ;; esac
-        done <"$p/environ" 2>/dev/null
-        [ "$hit" -eq 1 ] && seen[$pid]=1
+        env_matches "$test_mark" "$p/environ" && seen[$pid]=1
     done
     for pid in "${!seen[@]}"; do
         [ -d "/proc/$pid" ] || continue
@@ -192,18 +237,28 @@ default_signals() {
 }
 
 # kill_leftovers: stop what runner_leftovers lists, by pid (TERM, then KILL).
+# A pid is only KILLed if it is still the same process (same start time) and
+# still carries the token or a sandbox path.
 kill_leftovers() {
-    local line pids=() p i live
-    while IFS= read -r line; do [ -n "$line" ] && pids+=("${line%% *}"); done < <(runner_leftovers)
+    local line pid pids=() starts=() i p n live
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        pid="${line%% *}"
+        pids+=("$pid")
+        proc_stat_fields "$pid" && starts+=("${_pf[19]:-}") || starts+=('')
+    done < <(runner_leftovers)
     [ "${#pids[@]}" -gt 0 ] || return 0
     kill -TERM "${pids[@]}" 2>/dev/null
     for i in 1 2 3 4 5 6 7 8 9 10; do
-        live=()
-        for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && live+=("$p"); done
-        [ "${#live[@]}" -eq 0 ] && return 0
+        live=0
+        for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && live=1; done
+        [ "$live" -eq 0 ] && return 0
         sleep 0.1
     done
-    kill -KILL "${live[@]}" 2>/dev/null
+    for n in "${!pids[@]}"; do
+        p="${pids[$n]}"
+        proc_stat_fields "$p" && [ "${_pf[19]:-}" = "${starts[$n]}" ] && env_matches "$test_mark" "/proc/$p/environ" && kill -KILL "$p" 2>/dev/null
+    done
     return 0
 }
 
@@ -212,12 +267,11 @@ kill_leftovers() {
 stop_test_file() {
     local c i
     [ -n "$test_pid" ] || return 0
-    for c in $(pgrep -P "$test_pid" 2>/dev/null); do kill -TERM "$c" 2>/dev/null; done
+    for c in $(proc_children "$test_pid"); do kill -TERM "$c" 2>/dev/null; done
     for i in $(seq 1 50); do
         kill -0 "$test_pid" 2>/dev/null || break
         sleep 0.1
     done
-    for c in $(pgrep -P "$test_pid" 2>/dev/null); do kill -KILL "$c" 2>/dev/null; done
     kill_leftovers
 }
 on_signal() { stop_test_file; exit "$1"; }
@@ -361,60 +415,78 @@ guard_place() {
 # guard_dir_facts DIR: names, kinds and modes of everything under DIR, and a
 # content hash of every file; or "absent". A failure to inspect is a failure.
 guard_dir_facts() {
-    local d="$1" rc names files f
+    local d="$1" skip="${2:-}" rc names files f
     guard_exists "$d"; rc=$?
     if [ "$rc" -eq 1 ]; then printf 'absent %s\n' "$d"; return 0; fi
     [ "$rc" -eq 0 ] || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
     names="$(find -H "$d" -mindepth 1 -printf '%P %y %m\n' 2>/dev/null)" || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
     files="$(find -H "$d" -type f -printf '%P\n' 2>/dev/null)" || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
-    printf '%s\n' "$names" | LC_ALL=C sort
+    printf '%s\n' "$names" | LC_ALL=C sort | { grep -av "^${skip:-@@none@@} " || true; }
     while IFS= read -r f; do
         [ -n "$f" ] || continue
+        [ "$f" = "$skip" ] && continue
         printf 'content %s ' "$f"
         cksum <"$d/$f" || { printf '!FAIL could not inspect %s/%s\n' "$d" "$f"; return 1; }
     done < <(printf '%s\n' "$files" | LC_ALL=C sort)
 }
 
-# guard_git_facts: what the checkout's .git holds that a test must not change:
-# config, HEAD, hooks, info/, the names of the refs (branches, tags, the stash),
-# the value of this worktree's own branch and of the stash, and the worktree
-# paths. A value change on another existing branch (another worktree
-# committing) is not reported. Left out on purpose, because they change on
-# their own: the index (timestamps), FETCH_HEAD, ORIG_HEAD, logs/, objects/,
-# packed-refs (its refs are in the ref list), refs/remotes (a fetch moves them),
-# gc files and lock files.
+# guard_git_facts: the checkout's own git state, always compared strictly: the
+# HEAD of this worktree and the value of its checked-out branch, its own git
+# folder (config.worktree, info/ except info/refs, a rebase, merge, cherry-pick,
+# revert or bisect left in progress) and the hooks folder (names, modes and
+# content hashes). The shared state is in guard_git_shared.
 guard_git_facts() {
-    local common gitdir
+    local common gitdir n rc
     if ! { gitdir="$(guard_git rev-parse --absolute-git-dir 2>/dev/null)" && common="$(guard_git rev-parse --git-common-dir 2>/dev/null)"; }; then
         printf '!FAIL git could not read the working checkout\n'
         return 1
     fi
     case "$common" in /*) ;; *) common="$GUARD_CHECKOUT/$common" ;; esac
-    printf 'git config: '
-    stat -c '%a %s' -- "$common/config" | tr '\n' ' ' || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
-    cksum <"$common/config" || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
     printf 'git HEAD: '
     cat -- "$gitdir/HEAD" || { printf '!FAIL could not inspect %s/HEAD\n' "$gitdir"; return 1; }
-    printf 'git hooks:\n'; guard_dir_facts "$common/hooks" || return 1
-    printf 'git info:\n'; guard_dir_facts "$common/info" || return 1
-    if [ "$gitdir" != "$common" ]; then
-        # A linked worktree: its own git folder holds its HEAD, and may hold its own config.
-        printf 'git worktree config: '
-        if [ -e "$gitdir/config.worktree" ]; then cksum <"$gitdir/config.worktree" || { printf '!FAIL could not inspect %s/config.worktree\n' "$gitdir"; return 1; }; else echo absent; fi
-        printf 'git worktree info:\n'; guard_dir_facts "$gitdir/info" || return 1
-    fi
-    # Which refs exist (a branch, tag, note or stash that appears or disappears), not
-    # their values: another worktree committing on its own branch must not fail a run.
-    printf 'git ref names:\n'
-    guard_git for-each-ref --format='%(refname)' refs/heads refs/tags refs/stash refs/notes refs/replace 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
-    # The value of this worktree's checked-out branch, and of the stash.
     printf 'git current branch: '
     guard_git symbolic-ref -q HEAD 2>/dev/null || echo detached
     printf 'git current branch value: '
     guard_git rev-parse -q --verify HEAD 2>/dev/null || echo none
+    printf 'git worktree config: '
+    if [ -e "$gitdir/config.worktree" ]; then cksum <"$gitdir/config.worktree" || { printf '!FAIL could not inspect %s/config.worktree\n' "$gitdir"; return 1; }; else echo absent; fi
+    printf 'git worktree info:\n'; guard_dir_facts "$gitdir/info" refs || return 1
+    printf 'git in progress:\n'
+    for n in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG BISECT_START; do
+        guard_exists "$gitdir/$n"; rc=$?
+        [ "$rc" -eq 2 ] && { printf '!FAIL could not inspect %s/%s\n' "$gitdir" "$n"; return 1; }
+        [ "$rc" -eq 0 ] && printf '%s\n' "$n"
+    done
+    printf 'git hooks:\n'; guard_dir_facts "$common/hooks" || return 1
+}
+
+# guard_git_shared: the state every worktree of the repository shares: config,
+# objects/info/alternates, info/ (not info/refs, which gc rewrites), the names of
+# branches, tags, notes, replace, bisect and original refs, the stash and the
+# worktree list. Only compared when the repository has exactly one worktree: with
+# neighbours doing ordinary git work (a branch, a tag, a worktree, an upstream, a
+# stash, gc) it would fail for reasons that are not the test's. Then it says
+# "multiple" and nothing is compared. Left out because it changes on its own: the
+# index, FETCH_HEAD, ORIG_HEAD, logs/, objects/, packed-refs (its refs are in the
+# list), refs/remotes (a fetch moves them), gc files and lock files.
+guard_git_shared() {
+    local common n
+    if [ ! -e "$GUARD_CHECKOUT/.git" ]; then echo none; return 0; fi
+    common="$(guard_git rev-parse --git-common-dir 2>/dev/null)" || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    case "$common" in /*) ;; *) common="$GUARD_CHECKOUT/$common" ;; esac
+    n="$(guard_git worktree list --porcelain 2>/dev/null | grep -ac '^worktree ')" || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    if [ "$n" -ne 1 ]; then echo multiple; return 0; fi
+    echo single
+    printf 'git config: '
+    stat -c '%a %s' -- "$common/config" | tr '\n' ' ' || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
+    cksum <"$common/config" || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
+    printf 'git info:\n'; guard_dir_facts "$common/info" refs || return 1
+    printf 'git alternates: '
+    if [ -e "$common/objects/info/alternates" ]; then cksum <"$common/objects/info/alternates" || return 1; else echo absent; fi
+    printf 'git ref names:\n'
+    guard_git for-each-ref --format='%(refname)' refs/heads refs/tags refs/stash refs/notes refs/replace refs/bisect refs/original 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
     printf 'git stash value: '
     guard_git rev-parse -q --verify refs/stash 2>/dev/null || echo none
-    # The worktree list: only the paths, so a commit in another worktree does not show.
     printf 'git worktrees:\n'
     guard_git worktree list --porcelain 2>/dev/null | grep -a '^worktree ' || true
 }
@@ -483,6 +555,7 @@ guard_part() {
 guard_take() {
     set -o pipefail
     guard_part checkout guard_checkout || return 1
+    guard_part gitshared guard_git_shared || return 1
     guard_part stubfolder guard_stubs || return 1
     guard_part home-folders guard_place "$GUARD_HOME/.config/son-of-anton" "$GUARD_HOME/.local/state/son-of-anton" \
         "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" "${GUARD_EXTRA_HOME[@]}" || return 1
@@ -493,7 +566,7 @@ guard_take() {
 
 guard_label() {
     case "$1" in
-        checkout) echo 'the working checkout' ;;
+        checkout | gitshared) echo 'the working checkout' ;;
         stubfolder) echo 'the checked-in tests/stubs folder' ;;
         home-folders) echo "the launcher's folders in the real home" ;;
         home-soa) echo 'the soa program in the real ~/.local/bin' ;;
@@ -520,6 +593,9 @@ guard_baseline() {
     now="$(guard_take)"; rc=$?
     if [ "$rc" -ne 0 ]; then GUARD_ERR="$(guard_err_of "$now")"; return 1; fi
     GUARD_BEFORE="$now"
+    case "$(guard_section gitshared "$now")" in
+        multiple*) echo "other worktrees share this repository: only this worktree's own git state is checked" ;;
+    esac
 }
 
 # guard_compare TESTNAME: report what changed since the last snapshot, then
@@ -534,9 +610,11 @@ guard_compare() {
         echo "FAIL guard: could not look after $name ($(guard_err_of "$now"))"
         return 2
     fi
-    for label in checkout stubfolder home-folders home-soa home-local-bin git-config; do
+    for label in checkout gitshared stubfolder home-folders home-soa home-local-bin git-config; do
         a="$(guard_section "$label" "$GUARD_BEFORE")"
         b="$(guard_section "$label" "$now")"
+        # With other worktrees sharing the repository, the shared state is not compared.
+        [ "$label" = gitshared ] && case "$a" in multiple* | none*) continue ;; esac
         if [ "$a" != "$b" ]; then
             bad=1
             echo "FAIL guard: $name changed $(guard_label "$label"):"
@@ -590,15 +668,35 @@ while IFS= read -r t; do
     # Run from the run folder, not from the checkout, so a stray relative path
     # in a test cannot land in the checkout. Output is read as it arrives, so a
     # signal reaches the runner at once.
-    exec {tfd}< <(cd "$RUN_DIR" || exit 99; default_signals bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
+    mark_index=$((mark_index + 1))
+    test_mark="$$.${EPOCHREALTIME:-$SECONDS}.$mark_index.$RANDOM$RANDOM"
+    exec {tfd}< <(cd "$RUN_DIR" || exit 99; SOA_TEST_MARK="$test_mark" default_signals bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
     test_pid=$!
     out=''
-    while IFS= read -r -u "$tfd" line; do out+="$line"$'\n'; done
+    rc_seen=''
+    while :; do
+        IFS= read -r -t 1 -u "$tfd" line; rd=$?
+        if [ "$rd" -eq 0 ]; then out+="$line"$'\n'; continue; fi
+        [ "$rd" -gt 128 ] || break
+        out+="$line"
+        # The file has finished but something it started still holds its output
+        # open: wait a few seconds, then stop waiting for the end of the output.
+        if [[ "$out" == *__SOA_RC__=* ]]; then
+            [ -n "$rc_seen" ] || rc_seen=$SECONDS
+            [ $((SECONDS - rc_seen)) -ge 3 ] && break
+        fi
+    done
     exec {tfd}<&-
-    wait "$test_pid" 2>/dev/null
+    if [[ "$out" == *__SOA_RC__=* ]]; then
+        rc="${out##*__SOA_RC__=}"; rc="${rc%%$'\n'*}"
+        out="${out%__SOA_RC__=*}"
+    else
+        rc=255
+        out+=$'\nFAIL guard: no exit status came back from '"$(basename "$t")"
+    fi
+    [[ "$rc" =~ ^[0-9]+$ ]] || rc=255
+    kill -0 "$test_pid" 2>/dev/null && wait "$test_pid" 2>/dev/null
     test_pid=''
-    rc="${out##*__SOA_RC__=}"; rc="${rc%%$'\n'*}"
-    out="${out%__SOA_RC__=*}"
     out="${out%"${out##*[!$'\n']}"}"
     [ $((SECONDS - t_start)) -ge 20 ] && echo "  ($(basename "$t") took $((SECONDS - t_start)) s)"
     printf '%s\n' "$out" | grep -av '^ok ' || true
@@ -607,16 +705,20 @@ while IFS= read -r t; do
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }
+    # Blame only what is still alive after a bounded wait (up to 5 s, checked every
+    # 0.1 s), so a child that is merely still exiting does not fail the file.
     left="$(runner_leftovers)"
-    if [ -n "$left" ]; then
-        sleep 0.5
+    poll_start=$SECONDS
+    while [ -n "$left" ] && [ $((SECONDS - poll_start)) -lt 5 ]; do
+        sleep 0.1
         left="$(runner_leftovers)"
-    fi
+    done
     if [ -n "$left" ]; then
         echo "FAIL guard: $(basename "$t") left a process running in its sandbox: $(printf '%s\n' "$left" | tr '\n' ';')"
         total_fail=$((total_fail + 1))
         kill_leftovers
     fi
+    test_mark=''
     guard_compare "$(basename "$t")"; grc=$?
     if [ "$grc" -ne 0 ]; then
         total_fail=$((total_fail + 1))

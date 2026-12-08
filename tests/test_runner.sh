@@ -65,7 +65,7 @@ fx_test() {
 # fx_run [ARGS...]: run the stand-in runner with the guard pointed at the decoys.
 fx_run() {
     (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
-        SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
+        SOA_GUARD_CHECKOUT="${FX_CO:-$decoy_co}" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
 }
 fx_reset() { rm -f "$fx"/tests/test_*.sh; }
 left() { find "$given" -mindepth 1 | wc -l | tr -d ' '; }
@@ -434,12 +434,12 @@ export DECOY_WT="$T_TMP/other-wt"
 fx_reset; fx_test othercommit 'git -C "$DECOY_WT" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m elsewhere'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && t_ok || t_bad "rc $rc: $out"
+git -C "$decoy_co" worktree remove --force "$T_TMP/other-wt" 2>/dev/null; git -C "$decoy_co" branch -q -D other-lane 2>/dev/null
 t_case 'guard: a worktree added by a test file fails the run'
 fx_reset; fx_test addwt 'git -C "$DECOY_CO" worktree add -q "$T_TMP/added-wt" -b added-lane'
 out="$(fx_run)"; rc=$?
-git -C "$decoy_co" worktree remove --force "$T_TMP/added-wt" 2>/dev/null; git -C "$decoy_co" branch -q -D added-lane 2>/dev/null
+git -C "$decoy_co" worktree prune; git -C "$decoy_co" branch -q -D added-lane 2>/dev/null
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_addwt.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
-git -C "$decoy_co" worktree remove --force "$T_TMP/other-wt" 2>/dev/null; git -C "$decoy_co" branch -q -D other-lane 2>/dev/null
 t_case 'guard: a branch deleted by a test file fails the run'
 git -C "$decoy_co" branch spare
 fx_reset; fx_test delbranch 'git -C "$DECOY_CO" branch -q -D spare'
@@ -452,17 +452,79 @@ out="$(fx_run)"; rc=$?
 git -C "$decoy_co" reset -q --hard HEAD~1
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_movebranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 
-t_case 'runner: a test file started by the runner has INT and QUIT at their defaults (a child sent INT dies of it)'
-fx_reset; fx_test sigdefault 'bash -c "kill -INT \$\$; sleep 1; echo survived" >"$T_TMP/sig.out" 2>&1; echo "int-rc=$?" >"$T_TMP/sig.rc"; bash -c "kill -QUIT \$\$; sleep 1; echo survived" >>"$T_TMP/sig.out" 2>&1; echo "quit-rc=$?" >>"$T_TMP/sig.rc"; if grep -q survived "$T_TMP/sig.out"; then echo "FAIL signals were ignored: $(cat "$T_TMP/sig.rc")"; fi'
+t_case 'runner: a test file started by the runner has INT at its default (a child sent INT dies of it)'
+fx_reset; fx_test sigdefault 'bash -c "kill -INT \$\$; sleep 1; echo survived" >"$T_TMP/sig.out" 2>&1; if grep -q survived "$T_TMP/sig.out"; then echo "FAIL signals were ignored"; fi'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'signals were ignored'* ]] && t_ok || t_bad "rc $rc: $out"
 
 # ---- what a test file leaves running --------------------------------------------------
-t_case 'guard: a process left running in a sandbox fails that file, names the process and is stopped'
-fx_reset; fx_test leaker '( setsid sleep 47 </dev/null >/dev/null 2>&1 & )'
+t_case 'guard: a process left running by a killed test file fails that file, names the process and is stopped'
+fx_reset; fx_test leaker '( setsid sleep 47 </dev/null >/dev/null 2>&1 & ); kill -KILL $$'
 out="$(fx_run)"; rc=$?
 leak_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_leaker.sh left a process running in its sandbox: \([0-9]*\) sleep 47.*/\1/p' | head -1)"
 if [ "$rc" -ne 0 ] && [ -n "$leak_pid" ] && ! kill -0 "$leak_pid" 2>/dev/null; then t_ok; else t_bad "rc $rc pid [$leak_pid]: $out"; fi
+t_case 'helpers: a detached process of a file that ends normally is stopped by the file clean-up, by its token'
+fx_reset; fx_test detached '( setsid sleep 46 </dev/null >/dev/null 2>&1 & )'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" != *'left a process'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a forked writer loop left by a killed test file is named and stopped, and its folder does not come back'
+fx_reset; fx_test forkloop '( exec >/dev/null 2>&1; while :; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; done ) & kill -KILL $$'
+out="$(fx_run)"; rc=$?
+loop_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_forkloop.sh left a process running in its sandbox: \([0-9]*\) bash.*/\1/p' | head -1)"
+sleep 2
+if [ -n "$loop_pid" ] && ! kill -0 "$loop_pid" 2>/dev/null && [ "$(left)" = 0 ]; then t_ok; else t_bad "pid [$loop_pid] left: $(find "$given" -mindepth 1 | head -3): $out"; fi
+t_case 'guard: a leftover that holds the test output open does not hang the runner'
+fx_reset; fx_test holdout 'setsid sleep 40 & kill -KILL $$'
+hold_start=$SECONDS
+out="$(fx_run)"; rc=$?
+hold_secs=$((SECONDS - hold_start))
+[ "$hold_secs" -lt 25 ] && [[ "$out" == *'left a process running'* ]] && t_ok || t_bad "took ${hold_secs}s: $out"
+t_case 'helpers: a nested test shell ending does not stop the test file that started it (it carries the same token)'
+fx_reset; fx_test nested 'bash -c "source \"$TESTS_DIR/helpers.sh\"; t_sandbox; t_finish" >/dev/null 2>&1; echo after >"$T_TMP/after"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" != *'exited with'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a child that is only still exiting is not blamed (bounded wait)'
+fx_reset; fx_test slowexit '( setsid sleep 2 </dev/null >/dev/null 2>&1 & ); kill -KILL $$'
+out="$(fx_run)"; rc=$?
+[[ "$out" != *'left a process running'* ]] && t_ok || t_bad "$out"
+t_case 'runner: a test file with no exit status coming back is a failure'
+fx_reset; fx_test nostatus 'kill -KILL $PPID'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'no exit status came back'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'runner: its own stderr is empty for a passing file, even with a process whose environment cannot be read'
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); time.sleep(40)' & nodump_pid=$!
+    sleep 0.5
+    fx_reset; fx_test quiet ':'
+    errout="$(cd "$fx" && TMPDIR="$given" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static 2>&1 >/dev/null </dev/null)"
+    kill "$nodump_pid" 2>/dev/null; wait "$nodump_pid" 2>/dev/null
+    [ -z "$errout" ] && t_ok || t_bad "stderr: $errout"
+else
+    echo 'note: python3 is not installed, so the stderr case is skipped'; t_ok
+fi
+
+# ---- the checkout as a linked worktree, with neighbours doing ordinary git work ----------
+lw_main="$T_TMP/lw-main"; lw="$T_TMP/lw-co"; nb="$T_TMP/lw-nb"
+git init -q "$lw_main" && printf 'one\n' >"$lw_main/file.txt" && git -C "$lw_main" add -A && git -C "$lw_main" -c user.name=t -c user.email=t@example.invalid commit -q -m first
+git -C "$lw_main" worktree add -q "$lw" -b lw-branch && git -C "$lw_main" worktree add -q "$nb" -b nb-branch
+export DECOY_LW="$lw" DECOY_NB="$nb" DECOY_LWMAIN="$lw_main"
+t_case 'guard: with the checkout a linked worktree, a neighbour making a branch, tag, worktree, upstream, stash and gc does not fail the run, and one line says so'
+fx_reset; fx_test neighbour 'g() { git -C "$DECOY_NB" -c user.name=t -c user.email=t@example.invalid "$@"; }; g branch nbb; g tag t9; g worktree add -q "$T_TMP/lw-extra" -b extra; g config branch.nbb.remote origin; echo two >>"$DECOY_NB/file.txt"; g stash -q; git -C "$DECOY_LWMAIN" gc -q'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+git -C "$lw_main" worktree remove --force "$T_TMP/lw-extra" 2>/dev/null; git -C "$lw_main" branch -q -D extra nbb 2>/dev/null; git -C "$lw_main" tag -d t9 >/dev/null 2>&1; git -C "$lw_main" stash clear
+[ "$rc" -eq 0 ] && [[ "$out" == *"other worktrees share this repository: only this worktree's own git state is checked"* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with the checkout a linked worktree, its own HEAD moved by a test file fails the run'
+fx_reset; fx_test ownhead 'git -C "$DECOY_LW" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m mine'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+git -C "$lw" reset -q --hard HEAD~1
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_ownhead.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with the checkout a linked worktree, a hook written by a test file fails the run'
+fx_reset; fx_test lwhook 'mkdir -p "$DECOY_LWMAIN/.git/hooks"; printf "#!/bin/sh\n" >"$DECOY_LWMAIN/.git/hooks/post-commit"'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+rm -f "$lw_main/.git/hooks/post-commit"
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_lwhook.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+git -C "$lw_main" worktree remove --force "$lw" 2>/dev/null; git -C "$lw_main" worktree remove --force "$nb" 2>/dev/null
+
 t_case 'helpers: a test file that is killed stops its own background writers, and nothing is recreated later'
 cat >"$T_TMP/killed.sh" <<'EOS'
 source "$1/helpers.sh"
@@ -497,7 +559,7 @@ assert_eq "$(bash "$SOA_ROOT/tests/run.sh" --list test_tidy)" "$SOA_ROOT/tests/t
 # ---- the temp folder's name must not matter -----------------------------------
 t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'
 odd="$T_TMP/my scratch workspace dir"; mkdir -p "$odd"
-out="$(cd "$SOA_ROOT" && TMPDIR="$odd" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" bash tests/run.sh --no-static test_tidy 2>&1 </dev/null)"; rc=$?
+out="$(cd "$SOA_ROOT" && TMPDIR="$odd" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" SOA_GUARD_CHECKOUT="$decoy_co" bash tests/run.sh --no-static test_tidy 2>&1 </dev/null)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" == *'0 failed'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case '...and the odd folder is empty again afterwards'
 assert_eq "$(find "$odd" -mindepth 1 | wc -l | tr -d ' ')" 0

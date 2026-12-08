@@ -127,6 +127,35 @@ _t_descendants() {
     for pid in "${!inset[@]}"; do [ "$pid" = "$root" ] || [ "$pid" = "$BASHPID" ] || printf '%s\n' "$pid"; done
 }
 
+# _t_parent_marked: this shell's parent process carries this file's token.
+_t_parent_marked() {
+    local e
+    { while IFS= read -r -d '' e; do
+        [ "$e" = "SOA_TEST_MARK=${SOA_TEST_MARK:-}" ] && return 0
+    done <"/proc/$PPID/environ"; } 2>/dev/null
+    return 1
+}
+
+# _t_marked: the pids of every process of this user that carries this test
+# file's token (SOA_TEST_MARK, put in its environment by the runner), including
+# forked subshells whose parent has gone. Nothing without the exact token.
+_t_marked() {
+    local p pid e
+    [ -n "${SOA_TEST_MARK:-}" ] || return 0
+    # Only the test file the runner started sweeps by token. A helpers.sh loaded
+    # by a child of a test file (a nested test shell) has a parent that carries
+    # the token too; it must not stop its own ancestors and siblings.
+    _t_parent_marked && return 0
+    for p in /proc/[0-9]*; do
+        pid="${p#/proc/}"
+        [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
+        [ -O "$p" ] || continue
+        { while IFS= read -r -d '' e; do
+            [ "$e" = "SOA_TEST_MARK=$SOA_TEST_MARK" ] && { printf '%s\n' "$pid"; break; }
+        done <"$p/environ"; } 2>/dev/null
+    done
+}
+
 # t_wait_background [SECONDS]: wait (default 30 s) until everything this test
 # file started, background jobs and detached helpers alike, has finished on its
 # own. A test that starts background work calls this before it ends; if
@@ -147,12 +176,26 @@ t_wait_background() {
 # still running (its background jobs and whatever they started), before
 # anything is removed. TERM first, KILL for what is left after a short wait.
 # The pids come from the file's own process tree, never from a name pattern.
+_t_starttime() {
+    local line f
+    { line="$(<"/proc/$1/stat")"; } 2>/dev/null || return 1
+    read -ra f <<<"${line##*) }"
+    printf '%s' "${f[19]:-}"
+}
+
 _t_reap_jobs() {
-    local p tries _t_pids=() _t_live
+    local p tries _t_pids=() _t_live=()
+    local -A _t_seen=() _t_start=()
+    # Never from a shell someone is typing in (a test file sourced by hand).
+    [[ $- == *i* ]] && return 0
     while IFS= read -r p; do
-        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && _t_pids+=("$p")
+        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && [ -z "${_t_seen[$p]:-}" ] && { _t_seen[$p]=1; _t_pids+=("$p"); }
     done < <(_t_descendants "$$")
+    while IFS= read -r p; do
+        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && [ -z "${_t_seen[$p]:-}" ] && { _t_seen[$p]=1; _t_pids+=("$p"); }
+    done < <(_t_marked)
     [ "${#_t_pids[@]}" -gt 0 ] || return 0
+    for p in "${_t_pids[@]}"; do _t_start[$p]="$(_t_starttime "$p")"; done
     kill -TERM "${_t_pids[@]}" 2>/dev/null
     for tries in 1 2 3 4 5 6 7 8 9 10; do
         _t_live=()
@@ -160,7 +203,10 @@ _t_reap_jobs() {
         [ "${#_t_live[@]}" -eq 0 ] && break
         sleep 0.1
     done
-    [ "${#_t_live[@]}" -gt 0 ] && kill -KILL "${_t_live[@]}" 2>/dev/null
+    # KILL only a process that is still the same one (same start time).
+    for p in "${_t_live[@]}"; do
+        [ "$(_t_starttime "$p")" = "${_t_start[$p]}" ] && kill -KILL "$p" 2>/dev/null
+    done
     wait 2>/dev/null
     return 0
 }
