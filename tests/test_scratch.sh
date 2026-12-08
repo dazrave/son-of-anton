@@ -167,7 +167,7 @@ cwd_is_set() { [ "$(readlink "/proc/$sleeper/cwd")" = "$root/$N1/sub" ]; }
 t_wait_for cwd_is_set
 scratch_remove "$root/$N1"
 rc=$?
-if [ "$rc" -ne 0 ] && [ -f "$root/$N1/file" ] && [ "$SCRATCH_WHY" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY dbg: cwd=$(readlink "/proc/$sleeper/cwd") alive=$(kill -0 "$sleeper" 2>&1 && echo yes) root=$root real=$(resolve_path "$root") seen=$(readlink /proc/[0-9]*/cwd 2>&1 | grep -c soa-test) sub=$(ls -d "$root/$N1/sub" 2>&1)"; fi
+if [ "$rc" -ne 0 ] && [ -f "$root/$N1/file" ] && [ "$SCRATCH_WHY" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
 release_holders
 
 t_case 'rule 4: the lock is released again after a refusal for a program'

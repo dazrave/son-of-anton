@@ -128,11 +128,15 @@ _scratch_lock_drop() {
 
 # Does any process of this user have its current folder inside DIR?
 _scratch_cwd_inside() {
-    local dir="$1" cwd
+    local dir="$1" cwd n=0
     [ -d /proc/self ] || return 0
     while IFS= read -r cwd; do
+        n=$((n + 1))
         path_inside "$cwd" "$dir" && return 0
-    done < <(readlink /proc/[0-9]*/cwd 2>/dev/null)
+    done < <(find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -printf "%l\n" 2>/dev/null)
+    # This very process always has a current folder; seeing none means the
+    # scan did not work, so say "in use" rather than guess.
+    [ "$n" -gt 0 ] || return 0
     return 1
 }
 
