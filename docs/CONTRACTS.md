@@ -817,10 +817,11 @@ Acceptance cases:
     |---|---|---|
     | yes | none | `[ok]`, carry on |
     | yes | any | `[ok]`, marker cleared, carry on |
-    | no | none | ask to switch on (UAC); on success save marker = this boot, ask for a restart; a failed or cancelled prompt saves nothing and stops |
+    | no | none | ask to switch on (UAC); on success ALWAYS save marker = this boot, save the restart marker and ask for a restart, whatever `wsl --status` says afterwards (it exits 0 while a restart is still pending); Ubuntu is never tried in that boot; a failed or cancelled prompt saves nothing and stops |
     | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
     | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
     | no | `after:B`, same boot | carry on |
+    | any | plain marker `B`, Ubuntu fails to install or start, same boot as `B` | save the restart marker, ask for a restart (plain words). With `after:` or no marker, or a later boot, this does nothing, so it cannot loop |
     | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart", naming two things to try: Turn Windows features on or off, and virtualization in the computer's own start-up settings (BIOS or UEFI); the next run asks again |
     | no | `unreadable` (the switch-on boot could not be read) | carry on once; the marker becomes `after:<this boot>` (or `after:unreadable` when this boot cannot be read either) |
     | no | `after:unreadable`, or this boot cannot be read now | carry on every run: there is no boot to compare, so it never stops and never asks again |
@@ -866,6 +867,24 @@ Acceptance cases:
     runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`, passed to it as a PowerShell parameter; the PowerShell parts
     need `SOA_TEST_WINDOWS=1`). `docs/WINDOWS-VM-CHECKS.md` lists what only a
     clean Windows 11 machine can prove.
+
+21. Found on a real Windows 11 VM. (a) WSL's own installer runs `msiexec ... /L*V <log
+    path>` with the path unquoted, so a space in the temp folder (a user folder such
+    as `josé café`) hangs it. The switch-on step and the Ubuntu install run through
+    `Invoke-WithSafeTemp`: when `TEMP` or `TMP` has a space, both point at a new
+    folder under `%ProgramData%\SonOfAnton\tmp\<random>` with no space, checked as a real
+    folder (not a link) owned by this user, SYSTEM or administrators, locked to this
+    user, SYSTEM and administrators, and removed afterwards. The switch-on step is
+    stopped after 20 minutes (the process object we started, never by name) with
+    "Windows is taking too long to switch WSL on". (b) Programs in `/usr/sbin`
+    (`adduser`, `usermod`) are run by full path: `wsl --exec` has no `/usr/sbin` on
+    its PATH. (c) `wsl --status` exit 0 is not proof WSL is ready (see the table).
+    (d) A progress file that cannot be saved is a plain message naming the file,
+    never a raw .NET error. (e) `Setup-Windows.bat` ends with the installer's exit
+    code, after its `pause`. (f) Everything the setup script starts goes through the
+    one `Start-Program` function; the Desktop shortcut targets `launch.bat` itself
+    (no `cmd /c` string), and Windows Terminal is given `-d "<folder>"` and
+    `"<cmd.exe>" /c launch.bat` by plain name.
 
 ### Lane 2f: how your AI talks (A16)
 

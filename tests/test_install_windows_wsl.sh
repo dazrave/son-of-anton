@@ -83,6 +83,21 @@ for tok in 'Start-Process' 'Process]::Start' 'ProcessStartInfo' 'Invoke-Expressi
     assert_not_contains "$OUTSIDE" "$tok"
 done
 assert_not_contains "$(printf '%s\n' "$OUTSIDE" | grep -E '^[[:space:]]*(\$[A-Za-z_:]+ *= *)?& ' | grep -v 'StageProof\|StageActions')" '&'
+t_case 'V2: programs in /usr/sbin are run by full path, and no bare adduser/usermod is left'
+assert_contains "$CODE" "'/usr/sbin/adduser'"; assert_contains "$CODE" "'/usr/sbin/usermod'"
+assert_not_contains "$CODE" "@('adduser'"; assert_not_contains "$CODE" "@('usermod'"; assert_not_contains "$CODE" "'chpasswd'"; assert_not_contains "$CODE" "'visudo'"
+t_case 'V1: the switch-on step and the Ubuntu install run through the safe temp folder; the switch-on has a time limit'
+assert_contains "$CODE" 'Invoke-WithSafeTemp { Start-ElevatedWsl }'
+assert_contains "$CODE" 'Invoke-WithSafeTemp { Invoke-Native $script:WslProgram @('"'"'--install'"'"', '"'"'-d'"'"''
+assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Wait-ForOurProcess'
+assert_not_contains "$(sed -n '/^function Wait-ForOurProcess/,/^}/p' "$PS1")" 'taskkill'
+assert_not_contains "$(sed -n '/^function Wait-ForOurProcess/,/^}/p' "$PS1")" 'Stop-Process'
+t_case 'V3: after the switch-on step setup always asks for a restart (no Test-WslReady shortcut) and the Ubuntu step checks for a pending restart'
+assert_not_contains "$(sed -n '/^function Invoke-WslFeature/,/^}/p' "$PS1")" "-not (Test-WslReady)) { Stop-ForRestart"
+assert_contains "$CODE" 'function Stop-IfRestartStillPending'
+t_case 'V5: Setup-Windows.bat passes on the installer exit code after its pause'
+assert_contains "$(tr -d '\r' <"$SETUP")" 'set "SOA_SETUP_RC=%errorlevel%"'
+assert_contains "$(tr -d '\r' <"$SETUP")" 'exit /b %SOA_SETUP_RC%'
 t_case 'N8: launch.bat quotes %ComSpec%'
 assert_contains "$LB" '"%ComSpec%" /c %~nx0'
 t_case 'N7: setup and launch.bat use the same test for Windows Terminal (the Store alias path)'
@@ -91,7 +106,7 @@ assert_contains "$(sed -n '/^function Test-StoreTerminal/,/^}/p' "$PS1")" 'Micro
 assert_contains "$LB" 'WindowsApps\wt.exe'
 t_case 'the real-wsl harness refuses without SOA_TEST_REAL_WSL=1 and every harness goes through the guard'
 assert_contains "$(cat "$FIX/real-wsl.ps1")" 'Initialize-Harness $Dir -RealWsl'
-for f in wsl-io states fetch capture launch decoy real-wsl; do
+for f in wsl-io states fetch capture launch decoy real-wsl vm batexit; do
     t_case "harness $f.ps1 starts with the guard"
     assert_contains "$(cat "$FIX/$f.ps1")" 'Initialize-Harness'
 done
@@ -118,7 +133,7 @@ work="$wbase/$tag"
 winwork="$base\\$tag"
 mkdir -p "$work" || { t_bad 'could not make the work folder'; t_finish; exit; }
 cp "$PS1" "$work/new.ps1"
-cp "$FIX"/*.ps1 "$FIX"/launch-before-2n.bat "$work/"
+cp "$FIX"/*.ps1 "$FIX"/launch-before-2n.bat "$SETUP" "$work/"
 runps() { (cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\$1" -Dir "$winwork" "${@:2}" 2>&1 | tr -d '\r'); }
 
 stubs_out="$(runps make-stubs.ps1 2>&1 | head -5)"
@@ -201,6 +216,50 @@ assert_contains "$cp_" 'batch-name-accent=Zo Brain'; assert_contains "$cp_" 'bat
 assert_contains "$cp_" 'brain-shortcut-keeps-accent=True'
 
 [ "$T_FAIL" -gt "$cp_fail0" ] && { echo '--- full output of the capture harness (a check above failed) ---'; printf '%s\n' "$cp_"; echo '--- end ---'; }
+
+# ---- V1 to V4: what a real Windows 11 VM showed ----
+vm="$(runps vm.ps1 -Script "$winwork\\new.ps1")"
+printf '%s\n' "$vm" >"${SOA_HOUT_DUMP7:-/dev/null}"
+vm_fail0=$T_FAIL
+t_case 'baseline: with WSL not installed the stand-in answers like the real one (exit 50 / 1, UTF-16 message on standard error), and setup says not ready'
+assert_contains "$vm" 'base-notinst-status-code=50'; assert_contains "$vm" 'base-notinst-text-empty=True'; assert_contains "$vm" 'base-notinst-err-is-readable-utf16=True'
+assert_contains "$vm" 'base-notinst-list-code=1'; assert_contains "$vm" 'base-notinst-ready=False'
+t_case 'baseline: installed but not restarted, "wsl --status" exits 0 (so exit 0 is not proof), -l -v exits -1, a distro start says WSL_E_DISTRO_NOT_FOUND'
+assert_contains "$vm" 'base-unable-status-code=0'; assert_contains "$vm" 'base-unable-says=True'; assert_contains "$vm" 'base-unable-list-v-code=-1'
+assert_contains "$vm" 'base-unable-looks-ready=True'; assert_contains "$vm" 'base-unable-distro-code=-1 names-the-error=True'
+t_case 'V2: the stand-in fails a bare adduser/usermod like the real wsl.exe, and the installer makes the user by full path'
+assert_contains "$vm" 'v2-bare-adduser-fails=True'; assert_contains "$vm" 'v2-bare-usermod-fails=True'; assert_contains "$vm" 'v2-full-adduser-works=True'
+assert_contains "$vm" 'v2-new-user=zed'; assert_contains "$vm" 'v2-adduser-by-full-path=True'; assert_contains "$vm" 'v2-usermod-by-full-path=True'
+t_case 'V3: WSL answering "fine" right after the switch-on still means restart: marker saved, Ubuntu not tried, same boot says restart first'
+assert_contains "$vm" 'v3-after-switch-on=restart elevated=1'; assert_contains "$vm" 'v3-status-now-says-ready=True'
+assert_contains "$vm" 'v3-restart-marker-saved=True'; assert_contains "$vm" 'v3-feature-marker-saved=True'
+assert_contains "$vm" 'v3-rerun-same-boot=STOP: Windows still needs a restart to finish switching on WSL. Please restart, then run this again. elevated=1'
+t_case 'V3: after the restart setup carries on and does not ask for the switch-on again'
+assert_contains "$vm" 'v3-after-restart=continued elevated=1'; assert_contains "$vm" 'v3-after-restart-marker-cleared=[]'
+t_case 'V3: Ubuntu failing in the boot of the switch-on is "restart" (marker saved); after a restart or with no marker it is the plain install message'
+assert_contains "$vm" 'v3-ubuntu-same-boot=restart marker-saved=True'
+assert_contains "$vm" 'v3-ubuntu-after-restart=STOP: Installing Ubuntu did not work (code -1)'
+assert_contains "$vm" 'v3-ubuntu-later-boot=STOP: Installing Ubuntu did not work (code -1)'
+assert_contains "$vm" 'v3-ubuntu-no-marker=STOP: Installing Ubuntu did not work (code -1)'
+t_case 'V1: a space in the temp folder is detected; one without is left alone'
+assert_contains "$vm" 'v1-space-detected=True plain=False'; assert_contains "$vm" 'v1-no-space-left-alone=C:\Temp'
+t_case 'V1: the step gets a private folder with no space (real folder, not a link, access rules protected), TEMP and TMP restored, folder removed, also when the step fails'
+assert_contains "$vm" 'v1-private-folder-under-base=True'; assert_contains "$vm" 'v1-private-folder-no-space=True'; assert_contains "$vm" 'v1-tmp-too=True'
+assert_contains "$vm" 'v1-not-a-link=False acl-protected=True'; assert_contains "$vm" 'v1-env-restored=True'; assert_contains "$vm" 'v1-folder-removed=True'
+assert_contains "$vm" 'v1-failing-step=boom env-restored=True left=0'
+t_case 'V1: a pre-planted link where the private folder should be is refused and nothing is made through it'
+assert_contains "$vm" 'v1-planted-link-refused=True'; assert_contains "$vm" 'v1-nothing-made-in-link-target=True'
+t_case 'V1: the time limit stops our own process object with a plain message; a quick step is fine'
+assert_contains "$vm" 'v1-limit-message=Windows is taking too long to switch WSL on (more than 1 minute), so setup stopped waiting. That step was stopped.'
+assert_contains "$vm" 'v1-our-process-stopped=True'; assert_contains "$vm" 'v1-quick-step-fine=ok'; assert_contains "$vm" 'v1-test-folders-removed=True'
+t_case 'V4: a read-only progress file gives a plain message naming the file, keeps the old state, leaves no temp file'
+assert_contains "$vm" 'v4-message=STOP: Setup could not save its progress to'; assert_contains "$vm" 'v4-no-dotnet-text=True'; assert_contains "$vm" 'v4-names-the-file=True'
+assert_contains "$vm" 'v4-state-unchanged=True'; assert_contains "$vm" 'v4-no-temp-left=True'
+[ "$T_FAIL" -gt "$vm_fail0" ] && { echo '--- full output of the vm harness (a check above failed) ---'; printf '%s\n' "$vm"; echo '--- end ---'; }
+be="$(runps batexit.ps1 -Bat "$winwork\\Setup-Windows.bat")"
+t_case 'V5: Setup-Windows.bat exits with the installer exit code (0, 1, 7), and says "Setup stopped" only for a non-zero one'
+assert_contains "$be" 'bat-one-powershell-line=True'
+assert_contains "$be" 'bat-exit-0=0 said-stopped=False'; assert_contains "$be" 'bat-exit-1=1 said-stopped=True'; assert_contains "$be" 'bat-exit-7=7 said-stopped=True'
 
 # ---- D1: text and paths to and from wsl.exe ----
 io="$(runps wsl-io.ps1 -Script "$winwork\\new.ps1")"
@@ -384,6 +443,11 @@ for k in plain parens amp quote percent accent mixed semi semimix bang caret ban
     t_case "launch.bat reaches wsl.exe from a folder named: $k (with SOA_WSL_EXE and SOA_WT_EXE planted in the environment)"
     assert_contains "$lnew" "launch-new-$k=True"
 done
+t_case 'launch.bat gives Windows Terminal -d "<folder>" (; written \;) and "<cmd.exe>" /c launch.bat by plain name, for every folder name'
+for k in plain parens amp quote percent accent mixed semi semimix bang caret bangcaret; do assert_contains "$lnew" "launch-new-$k-wt-cmdline-form=True"; done
+t_case 'the Desktop shortcut points straight at launch.bat (Windows quotes it itself): no cmd /c string and no arguments are built'
+assert_contains "$CODE" '$lnk.TargetPath = Join-Path $StateDir '"'"'launch.bat'"'"
+assert_not_contains "$CODE" '$lnk.Arguments'
 t_case 'M1/S2: a wt.exe and wsl.exe planted in the launcher folder are never started; the stand-ins are'
 assert_contains "$lnew" 'launch-new-planted-never-started=True'; assert_contains "$lnew" 'launch-new-planted-stand-in-was-started=True'
 assert_contains "$lnew" 'launch-new-planted-reached=True'

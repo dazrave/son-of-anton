@@ -74,6 +74,10 @@ foreach ($k in $names.Keys) {
     "launch-$Tag-$k=" + (Wait-ForWsl $log)
     $logLines = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log -Encoding UTF8) } else { @() }
     "launch-$Tag-$k-wt-used=" + [bool]($logLines -match '^wt ')
+    # the form Windows Terminal is given: -d "<folder>" (a ; written \;) and "<cmd>" /c launch.bat by plain name
+    $wtLine = @($logLines | Where-Object { $_ -like 'wt *' })[0]
+    $expectDir = '-d "' + (($d + '\.') -replace ';', '\;') + '"'
+    "launch-$Tag-$k-wt-cmdline-form=" + ([bool]$wtLine -and $wtLine.Contains($expectDir) -and $wtLine.EndsWith(' /c launch.bat'))
     # what the runner would show if the old launcher does not find the stand-in Terminal
     "launch-$Tag-$k-diag=where[" + ((Get-Resolved 'wt.exe' $path $d) -join ';').Replace($Dir, 'DIR') + "] log[" + (($logLines | ForEach-Object { if ($_.Length -gt 90) { $_.Substring(0, 90) } else { $_ } }) -join ' / ').Replace($Dir, 'DIR') + "]"
 }

@@ -124,15 +124,16 @@ function Move-IntoPlace([string]$Temp, [string]$Target) {
 
 function Save-Value([string]$Key, [string]$Value) {
     if ($DryRun) { Dry "remember $Key=$Value in $StateFile"; return }
-    New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
     $kept = @(Read-StateLines | Where-Object { $_ -notmatch "^$Key=" })
     $temp = "$StateFile.$([guid]::NewGuid().ToString('N')).tmp"
     try {
+        New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
         Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
         Move-IntoPlace $temp $StateFile
     } catch {
+        $why = "$($_.Exception.Message)".Trim()
         Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
-        throw
+        Stop-Setup "Setup could not save its progress to $StateFile (Windows said: $why). Nothing was changed there. Check that the file is not read-only and that you may write to that folder, then run this again."
     }
 }
 
@@ -255,7 +256,8 @@ function Start-Program([string]$Program, [string]$Arguments, [string]$Mode) {
         return [Diagnostics.Process]::Start($psi)
     }
     if ($Mode -eq 'attached') { return (Start-Process -FilePath $Program -ArgumentList $Arguments -NoNewWindow -Wait -PassThru -ErrorAction Stop) }
-    if ($Mode -eq 'elevated') { return (Start-Process -FilePath $Program -ArgumentList $Arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop) }
+    # not waited for here: the caller waits with a time limit (Wait-ForOurProcess)
+    if ($Mode -eq 'elevated') { return (Start-Process -FilePath $Program -ArgumentList $Arguments -Verb RunAs -PassThru -ErrorAction Stop) }
     throw "Start-Program: unknown mode '$Mode'"
 }
 if ($TestStubDir) { Enable-TestStubs $TestStubDir }
@@ -445,6 +447,76 @@ function Save-RestartMarker {
     Save-Value 'restart-after' $(if ($stamp) { $stamp } else { 'unreadable' })
 }
 
+# ---- a step that must not hang for ever, and WSL's installer with a space in the temp folder ----
+
+$script:ElevatedLimitMs = 20 * 60 * 1000
+
+# Wait for a process WE started. At the limit, stop that process object (never a
+# program found by name) and say so plainly. An elevated process may refuse to be
+# stopped by a normal one; then the message says it may still be running.
+function Wait-ForOurProcess($Process, [int]$LimitMs, [string]$What) {
+    if ($Process.WaitForExit($LimitMs)) { $Process.WaitForExit(); return }
+    $stopped = $false
+    try { $Process.Kill(); $stopped = $true } catch { }
+    $minutes = [Math]::Max(1, [int][Math]::Round($LimitMs / 60000))
+    $unit = $(if ($minutes -eq 1) { 'minute' } else { 'minutes' })
+    $tail = $(if ($stopped) { 'That step was stopped.' } else { 'If it is still running in the background, give it a few more minutes or restart your PC.' })
+    Stop-Setup "Windows is taking too long to $What (more than $minutes $unit), so setup stopped waiting. $tail Then run this again."
+}
+
+# WSL's own installer runs msiexec with its log path unquoted, so a space in the temp
+# folder (a user folder like "John Smith") makes it wait for ever. For that step only,
+# TEMP and TMP point at a folder with no space that this run makes, locks to this user,
+# SYSTEM and administrators, and removes afterwards.
+$script:SafeTempBase = ''
+function Test-HasSpace([string]$Path) { return [bool]($Path -match '\s') }
+
+function Assert-RealFolder([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (-not $item.PSIsContainer) { throw "$Path is not a folder" }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Path is a link, not a real folder" }
+    $owner = (Get-Acl -LiteralPath $Path).Owner
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    if (@($me, 'BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM', 'NT SERVICE\TrustedInstaller') -notcontains $owner) { throw "$Path belongs to $owner" }
+}
+
+function New-PrivateTempFolder {
+    $base = $script:SafeTempBase
+    if (-not $base) { $base = Join-Path $env:ProgramData 'SonOfAnton' }
+    $root = Join-Path $base 'tmp'
+    foreach ($d in @($base, $root)) {
+        if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null }
+        Assert-RealFolder $d
+    }
+    $leaf = Join-Path $root ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $leaf -ErrorAction Stop | Out-Null
+    $acl = Get-Acl -LiteralPath $leaf
+    $acl.SetAccessRuleProtection($true, $false)
+    $sids = @([Security.Principal.WindowsIdentity]::GetCurrent().User, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    foreach ($sid in $sids) {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    Set-Acl -LiteralPath $leaf -AclObject $acl -ErrorAction Stop
+    Assert-RealFolder $leaf
+    if (Test-HasSpace $leaf) { throw "$leaf has a space in it" }
+    return $leaf
+}
+
+function Invoke-WithSafeTemp([scriptblock]$Action) {
+    if (-not ((Test-HasSpace $env:TEMP) -or (Test-HasSpace $env:TMP))) { return (& $Action) }
+    $folder = ''
+    try { $folder = New-PrivateTempFolder }
+    catch { Stop-Setup "Your Windows user folder has a space in its name, and WSL's installer cannot cope with that. Setup could not make a safe temporary folder to work around it ($($_.Exception.Message)). Please run this from a Windows user whose name has no space, or ask for help." }
+    Say 'Your Windows user folder has a space in its name, which stops WSL''s installer. Using a private temporary folder for this step.'
+    $oldTemp = $env:TEMP; $oldTmp = $env:TMP
+    $env:TEMP = $folder; $env:TMP = $folder
+    try { return (& $Action) }
+    finally {
+        $env:TEMP = $oldTemp; $env:TMP = $oldTmp
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Stop-ForRestart {
     Save-RestartMarker
     Say ''
@@ -470,6 +542,7 @@ function Start-ElevatedWsl {
         Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on. Run this again and choose Yes when Windows asks.'
     }
     if ($null -eq $p) { Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on.' }
+    Wait-ForOurProcess $p $script:ElevatedLimitMs 'switch WSL on'
     return $p.ExitCode
 }
 
@@ -513,26 +586,38 @@ function Invoke-WslFeature {
     Say 'Windows will ask for your permission once, to switch it on.'
     if (-not (Confirm-Step 'Switch on WSL now?' $true)) { Stop-Setup 'OK. Run this again whenever you want to continue.' }
     if ($DryRun) { Dry 'run as administrator (the only elevated step): wsl.exe --install --no-distribution'; return }
-    $code = Start-ElevatedWsl
+    $code = Invoke-WithSafeTemp { Start-ElevatedWsl }
     $result = Resolve-FeatureExit $code
     if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $code). Try the steps at https://aka.ms/wsl, then run this again." }
     $stamp = Get-BootStamp
     Save-Value 'feature-on' $(if ($stamp) { $stamp } else { 'unreadable' })
-    if ($result -eq 'restart' -or -not (Test-WslReady)) { Stop-ForRestart }
-    Ok 'WSL is switched on.'
+    # The switch-on step ran in this boot, so Windows needs a restart whatever 'wsl --status'
+    # says now: it answered "all fine" (exit 0) while virtualization was still off and a restart
+    # was pending. So: always save the boot marker and ask, and never try Ubuntu in this boot.
+    Stop-ForRestart
 }
 
 # ---- stage 3: Ubuntu (installed and first run as YOU) ----------------------------
+
+# Ubuntu failed to install or start. If WSL was switched on in THIS boot and Windows has not
+# restarted since, that is the likely reason ("no distribution" and similar): say so, save
+# the restart marker and stop, in plain words. After a restart (marker 'after:' or empty)
+# this does nothing, so it cannot loop.
+function Stop-IfRestartStillPending {
+    $m = (Get-Saved)['feature-on']
+    if (-not $m -or $m.StartsWith('after:')) { return }
+    if ((Compare-BootStamp $m (Get-BootStamp)) -eq 'same') { Stop-ForRestart }
+}
 
 function Invoke-UbuntuInstall {
     if (Test-DistroInstalled) { Ok "$Distro is already installed."; return }
     Say "Installing $Distro (a free Linux, about 1 GB). This can take a few minutes."
     if ($DryRun) { Dry "wsl.exe --install -d $Distro --no-launch"; Dry "wsl.exe -d $Distro --exec true   (first start, as you)"; return }
-    $code = Invoke-Native $script:WslProgram @('--install', '-d', $Distro, '--no-launch')
-    if ($code -ne 0) { Stop-Setup "Installing $Distro did not work (code $code). If WSL needs a restart, restart your PC. If WSL was turned off or removed since, run this again with -Reset. Otherwise run this again, or see https://aka.ms/wsl." }
+    $code = Invoke-WithSafeTemp { Invoke-Native $script:WslProgram @('--install', '-d', $Distro, '--no-launch') }
+    if ($code -ne 0) { Stop-IfRestartStillPending; Stop-Setup "Installing $Distro did not work (code $code). If WSL needs a restart, restart your PC. If WSL was turned off or removed since, run this again with -Reset. Otherwise run this again, or see https://aka.ms/wsl." }
     Say "Starting $Distro for the first time. If it asks for a user name and password, pick ones you will remember."
     $startCode = Invoke-Native $script:WslProgram @('-d', $Distro, '--exec', 'true')
-    if (-not (Test-DistroInstalled)) { Stop-Setup "$Distro did not start (code $startCode). If Windows needs a restart, restart your PC. Then run this again." }
+    if (-not (Test-DistroInstalled)) { Stop-IfRestartStillPending; Stop-Setup "$Distro did not start (code $startCode). If Windows needs a restart, restart your PC. Then run this again." }
     Ok "$Distro is installed."
 }
 
@@ -650,12 +735,12 @@ function New-LinuxUser {
     Say "$Distro has no everyday user yet (it would run as 'root', which is risky)."
     $name = Read-LinuxUserName
     if (Test-LinuxAccount $name) { Say "The account '$name' already exists. Carrying on with it." }
-    elseif (-not (Invoke-AsRoot @('adduser', '--disabled-password', '--gecos', $name, $name))) { Stop-Setup 'Making the user did not work. Run this again to retry.' }
+    elseif (-not (Invoke-AsRoot @('/usr/sbin/adduser', '--disabled-password', '--gecos', $name, $name))) { Stop-Setup 'Making the user did not work. Run this again to retry.' }
     if (-not (Test-LinuxPassword $name)) {
         Say 'Choose a password for it. Typing it shows nothing.'
         if (-not (Invoke-AsRoot @('passwd', $name))) { Stop-Setup 'The password was not set. Run this again to retry.' }
     }
-    if (-not (Invoke-AsRoot @('usermod', '-aG', 'sudo', $name))) { Stop-Setup 'Could not give the user administrator rights inside Ubuntu.' }
+    if (-not (Invoke-AsRoot @('/usr/sbin/usermod', '-aG', 'sudo', $name))) { Stop-Setup 'Could not give the user administrator rights inside Ubuntu.' }
     if (-not (Write-WslConf $name)) { Stop-Setup 'Could not save the default user in /etc/wsl.conf. Your old file was kept.' }
     [void](Invoke-Native $script:WslProgram @('--terminate', $Distro))
     if (-not (Confirm-LinuxUserReady $name)) { Stop-Setup "The user '$name' is not ready (password, administrator rights or default user). Run this again." }

@@ -1,5 +1,5 @@
 # Builds tiny stand-in programs for the Windows tests (real compiled .exe files
-# in a folder the test made): wsl.exe (answers --soa-stand-in with SOA-STAND-IN-WSL; logs its arguments and prints what a file
+# in a folder the test made): wsl.exe (answers --soa-stand-in with SOA-STAND-IN-WSL; fails "--exec adduser" and other /usr/sbin names by bare name like the real one; SOA_STUB_MODE not-installed / unable-to-start copies the real messages and exit codes; logs its arguments and prints what a file
 # says, writes a file to standard error, can sleep), and wt.exe (logs, then runs the "<shell> /c ..." part of its command line in
 # the folder given by -d, the way Windows Terminal does; checked against the real
 # one for names with & ; ( ) ' and %). Usage: make-stubs.ps1 -Dir <work folder>   (builds <work folder>\stubs)
@@ -20,6 +20,41 @@ public static class P {
       foreach (var x in a) { sb.Append("[").Append(x).Append("]"); }
       File.AppendAllText(log, "exe " + System.Reflection.Assembly.GetEntryAssembly().Location + "\n", new UTF8Encoding(false));
       File.AppendAllText(log, "wsl" + sb.ToString() + "\n", new UTF8Encoding(false));
+    }
+    // Behaviour measured on a real Windows 11 VM (see docs/WINDOWS-VM-CHECKS.md):
+    // 1. programs in /usr/sbin are NOT found by "--exec <bare name>" (execvpe fails), only by full path
+    string[] sbin = { "adduser", "usermod", "useradd", "groupadd", "addgroup", "deluser", "chpasswd", "visudo", "groupmod", "userdel" };
+    for (int i = 0; i + 1 < a.Length; i++) {
+      if (a[i] == "--exec") {
+        if (a[i + 1].IndexOf('/') < 0 && Array.IndexOf(sbin, a[i + 1]) >= 0) {
+          var er = Console.OpenStandardError();
+          var eb = Encoding.UTF8.GetBytes("<3>WSL (457 - Relay) ERROR: CreateProcessCommon:881: execvpe(" + a[i + 1] + ") failed: No such file or directory\n");
+          er.Write(eb, 0, eb.Length); er.Flush();
+          return 1;
+        }
+        break;
+      }
+    }
+    // 2. SOA_STUB_MODE shapes what wsl.exe says. Real wsl.exe writes its messages as UTF-16 (no BOM)
+    //    to standard error, except "--status" and "-l -v" text after install, which go to standard output.
+    string mode = Environment.GetEnvironmentVariable("SOA_STUB_MODE");
+    if (mode == "not-installed") {
+      var u16 = new UnicodeEncoding(false, false);
+      var eb2 = u16.GetBytes("The Windows Subsystem for Linux is not installed. You can install by running 'wsl.exe --install'.\r\nFor more information please visit https://aka.ms/wslinstall\r\n");
+      var er2 = Console.OpenStandardError(); er2.Write(eb2, 0, eb2.Length); er2.Flush();
+      return (a.Length > 0 && a[0] == "--status") ? 50 : 1;
+    }
+    if (mode == "unable-to-start") {
+      var u16 = new UnicodeEncoding(false, false);
+      var so = Console.OpenStandardOutput();
+      if (a.Length > 0 && a[0] == "--status") { var b1 = u16.GetBytes("WSL2 is unable to start since virtualization is not enabled.\r\nEnable Virtual Machine Platform by running wsl.exe --install --no-distribution\r\n"); so.Write(b1, 0, b1.Length); so.Flush(); return 0; }
+      if (a.Length > 0 && a[0] == "--version") return 0;
+      if (a.Length > 1 && a[0] == "-l" && a[1] == "-q") return 0;
+      if (a.Length > 1 && a[0] == "-l" && a[1] == "-v") { var b2 = u16.GetBytes("Windows Subsystem for Linux has no installed distributions.\r\n"); so.Write(b2, 0, b2.Length); so.Flush(); return -1; }
+      if (a.Length > 0 && (a[0] == "-d" || a[0] == "--install")) {
+        var b3 = u16.GetBytes("There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n");
+        var er3 = Console.OpenStandardError(); er3.Write(b3, 0, b3.Length); er3.Flush(); return -1;
+      }
     }
     string outFile = Environment.GetEnvironmentVariable("SOA_STUB_OUT");
     if (!string.IsNullOrEmpty(outFile) && File.Exists(outFile)) {

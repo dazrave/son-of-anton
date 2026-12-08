@@ -36,7 +36,11 @@ assert_contains "$(grep -F 'StateDir' "$PS1" | head -3)" 'LOCALAPPDATA'
 t_case 'only one place asks for administrator rights'
 assert_eq "$(grep -c -- '-Verb RunAs' "$PS1")" 1
 t_case 'the elevated step is the WSL feature, without installing a distro'
-assert_contains "$(grep -B2 -- '-Verb RunAs' "$PS1")" '--no-distribution'
+ELEV_BODY="$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")"
+[ "${#ELEV_BODY}" -gt 300 ] && t_ok || t_bad "the elevated-step function was not found or is too short (${#ELEV_BODY} characters)"
+assert_contains "$ELEV_BODY" "'--install --no-distribution' 'elevated'"
+assert_not_contains "$ELEV_BODY" 'Distro'
+assert_contains "$(grep -B1 -- '-Verb RunAs' "$PS1")" "'elevated'"
 t_case 'Ubuntu is installed without elevation and first run is as the person'
 assert_contains "$(cat "$PS1")" '--install -d $Distro --no-launch'
 t_case 'a non-root default user is verified'

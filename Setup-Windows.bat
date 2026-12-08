@@ -10,8 +10,11 @@ if not exist "%~dp0install-windows.ps1" (
     exit /b 1
 )
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps1" -UseLocalFiles %*
-if errorlevel 1 (
+set "SOA_SETUP_RC=%errorlevel%"
+if not "%SOA_SETUP_RC%"=="0" (
     echo.
     echo Setup stopped. Read the message above, then double-click this file again.
 )
 pause
+rem pause resets the error level, so the installer's own exit code is passed on here.
+exit /b %SOA_SETUP_RC%

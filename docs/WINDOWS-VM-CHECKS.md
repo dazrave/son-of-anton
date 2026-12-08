@@ -4,6 +4,13 @@ These cannot be proved on a developer PC or on the hosted CI runner. Do them on 
 Windows 11 VM with a snapshot to go back to. Each step says what to do and what must be seen.
 Write down the result of each, and the exit codes where asked.
 
+**Running the real thing.** The installer refuses to run as administrator, and an SSH session for an
+administrator is always elevated, so do not edit the script to get past that: use a standard
+(non-administrator) user and a desktop session, or a scheduled task started from a desktop logon of
+that user. Checks marked **needs a person at the screen** cannot be done over SSH: a Terminal window,
+the shortcut double-click, the ZIP opened in Explorer, Ctrl+C during a download, the system proxy, and
+virtualization switched off.
+
 1. **Accented profile, both routes.**
    Make a local user called `José Café` (profile `C:\Users\José Café`). Sign in as that user.
    Run the README one-line install from PowerShell. Then, on a second snapshot, unzip the
@@ -104,3 +111,42 @@ Write down the result of each, and the exit codes where asked.
     Sign in with `LOCALAPPDATA` redirected to another drive, then to a UNC share
     (`\\server\share\AppData\Local`), and run setup and the shortcut. Write down what the
     person sees at each step (a plain message is fine; a crash or a half-made state is not).
+
+16. **A space in the Windows user folder (needs a person at the screen for the permission prompt).**
+    Make a standard user `John Smith` (profile `C:\Users\John Smith`) or use `josé café`. Run
+    Setup-Windows.bat and answer Yes to the permission prompt. Must see: "Using a private temporary
+    folder for this step", WSL switches on in a few minutes, no hang. Check afterwards that the log
+    `wsl-install-logs.txt` was written in a folder under `C:\ProgramData\SonOfAnton\tmp\`
+    (proof that the elevated step really used the changed TEMP; this was NOT proved by the stand-in
+    tests), and that the folder is gone afterwards. If the step hangs, setup must stop by itself
+    after 20 minutes with "Windows is taking too long to switch WSL on"; write down whether the
+    elevated process could be stopped. Also try with `C:\ProgramData\SonOfAnton` made beforehand
+    as a junction: setup must refuse with a plain message.
+
+17. **The restart after switching WSL on.**
+    On a clean VM, run setup, answer Yes, wait. Must see: setup asks for a restart straight away
+    (even though `wsl --status` now exits 0), does not try Ubuntu, and a re-run before restarting
+    says "Windows still needs a restart". After the restart it carries on and installs Ubuntu. Repeat
+    by restarting NOT at all and running `wsl -d Ubuntu --exec true`: note the exact text and code
+    (`WSL_E_DISTRO_NOT_FOUND`, -1).
+
+18. **Making the Linux user.**
+    On a fresh Ubuntu run setup through step 4. Must see: the user is made by setup itself (no manual
+    adduser); then `wsl -d Ubuntu -u root --exec adduser x` (bare name) must fail and
+    `--exec /usr/sbin/adduser x` must work, to confirm the stand-in copies the real behaviour.
+
+19. **Read-only progress file.**
+    Make `%LOCALAPPDATA%\SonOfAnton\setup-state.txt` read-only and run setup. Must see a plain
+    message naming the file and what to do, not a .NET error, and the file unchanged.
+
+20. **Exit code of Setup-Windows.bat.**
+    From `cmd.exe`: run `Setup-Windows.bat`, let it stop at an error (for example answer No to the
+    first question), press a key at "pause", then `echo %errorlevel%`. Must print the installer's
+    code (non-zero after a stop), not 0.
+
+21. **How launch.bat is started (needs a person at the screen).**
+    For folders named `semi;colon`, `x (a) & (b)`, `50%off`, `bang!`: double-click the Desktop
+    shortcut (it points straight at launch.bat, so Windows quotes the path) and, with Terminal
+    installed, check the Terminal tab opens in that folder. Run by hand from cmd the form that
+    works is `cmd /c ""<folder>\launch.bat""` (doubled outer quotes); single outer quotes fail for
+    `;` and `&`, but nothing in setup builds such a string.

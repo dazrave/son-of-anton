@@ -8,6 +8,9 @@ $refused = Initialize-Harness $Dir
 if ($refused) { "harness-refused=$refused"; return }
 . $Script -NoRun -StateDir "$Dir\st-states" -TestStubDir "$Dir\stubs"
 $script:WslProgram = "$Dir\stubs\wsl.exe"
+# the private temp folder of a step is made here, never in ProgramData, and removed at the end
+$safeRoot = Join-Path $env:SystemDrive ("soa-2n-st-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$script:SafeTempBase = Join-Path $safeRoot 'SonOfAnton'
 $realCapture = ${function:Invoke-WslCapture}
 $u16 = New-Object Text.UnicodeEncoding($false, $false)
 $u8 = New-Object Text.UTF8Encoding($false)
@@ -151,3 +154,4 @@ $script:useRealBoot = $false
 "I-unknown-saved=" + (Compare-BootStamp 'unreadable' 'cim:2026-01-01T10:00:00.0000000Z')
 "I-unknown-now=" + (Compare-BootStamp 'cim:2026-01-01T10:00:00.0000000Z' '')
 "I-legacy=" + (Compare-BootStamp 'unknown' 'unknown')
+Remove-Item -LiteralPath $safeRoot -Recurse -Force -ErrorAction SilentlyContinue
