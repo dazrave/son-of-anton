@@ -20,22 +20,59 @@ for dir in /usr/bin /bin; do
     done
 done
 printf '#!/bin/sh\necho "gh version 2.0.0"\n' >"$T_TMP/bin/gh"; chmod +x "$T_TMP/bin/gh"
-git clone -q --bare "$SOA_ROOT" "$T_TMP/origin.git"
+# The "internet": a bare repository made from the working tree as it is now
+# (committed or not), so these tests judge the files being changed.
+work="$T_TMP/origin-work"
+git clone -q "$SOA_ROOT" "$work" 2>/dev/null
+find "$work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+(cd "$SOA_ROOT" && tar --exclude=.git -cf - .) | tar -xf - -C "$work"
+git -C "$work" add -A >/dev/null 2>&1
+git -C "$work" -c user.name=t -c user.email=t@example.invalid commit -qm 'working tree' >/dev/null 2>&1
+git clone -q --bare "$work" "$T_TMP/origin.git"
 : >"$T_TMP/answers"
+
+# What this project's temporary files are called in the SYSTEM temp folder
+# (mktemp default names and the chat-build file). Nothing of ours may appear
+# there: every subprocess below gets TMPDIR inside the sandbox.
+sys_temp_list() { find /tmp -maxdepth 1 \( -name 'tmp.*' -o -name 'soa-build.*' \) 2>/dev/null | sort; }
+TEMP_BEFORE="$(sys_temp_list)"
 
 # Run install.sh in a clean world (EXTRA_ENV adds settings). Output in IO, status in IRC.
 EXTRA_ENV=(X_UNUSED=1)
 run_install() {
-    IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" SOA_REPO_URL="$T_TMP/origin.git" \
+    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_REPO_URL="$T_TMP/origin.git" \
         SOA_TTY="$T_TMP/answers" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm SOA_FAST=1 SHELL=/bin/bash "${EXTRA_ENV[@]}" \
         bash "$INSTALL" "$@" </dev/null 2>&1)"
     IRC=$?
 }
-# Every file under HOME (not git internals) with size and link target.
-snapshot() { (cd "$HOME" && find . ! -path '*/.git/*' ! -name .git \( -type f -o -type l \) -printf '%p %T@ %s %l\n' | sort); }
+# Everything under HOME, folders included: type, permissions, size, time and
+# link target of every entry (git internals too), plus, for a git checkout,
+# HEAD, every ref and a checksum of the index.
+snapshot() {
+    (cd "$HOME" && find . -printf '%p %y %m %s %T@ %l\n' | sort)
+    local g="$HOME/.local/share/son-of-anton"
+    if [ -d "$g/.git" ]; then
+        git -C "$g" rev-parse HEAD 2>/dev/null
+        git -C "$g" for-each-ref 2>/dev/null
+        cksum <"$g/.git/index" 2>/dev/null
+    fi
+}
 
 DATA="$HOME/.local/share/son-of-anton"
 LINK="$HOME/.local/bin/soa"
+
+# ---- nothing installed yet: --check and --dry-run change nothing ----------
+before="$(snapshot)"
+run_install --check
+t_case '--check on a home with nothing installed says so and fails'
+assert_rc "$IRC" 1
+t_case '--check on a home with nothing installed changes nothing (folders, modes, links)'
+assert_eq "$(snapshot)" "$before"
+run_install --dry-run
+t_case '--dry-run on a home with nothing installed changes nothing (folders, modes, links)'
+assert_eq "$(snapshot)" "$before"
+t_case '--dry-run on a home with nothing installed creates no soa command or launcher'
+if [ ! -e "$HOME/.local" ]; then t_ok; else t_bad 'a .local folder appeared'; fi
 
 # ---- install once, for real, into the temporary home ----------------------
 run_install --yes --no-start
@@ -46,25 +83,25 @@ if [ -f "$DATA/bin/soa" ] && [ -d "$DATA/.git" ]; then t_ok; else t_bad 'not the
 t_case 'the soa command is a link to the installed launcher'
 if [ -L "$LINK" ] && [ "$(readlink -f "$LINK")" = "$(readlink -f "$DATA/bin/soa")" ]; then t_ok; else t_bad 'not linked'; fi
 t_case 'the installed copy passes its own self-check through the link'
-out="$(env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest 2>&1)"
+out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest 2>&1)"
 assert_contains "$out" 'Self-check passed.'
 t_case 'the launcher works out its root from the link as the installed folder'
-root="$(env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" bash -c 'SOA_ROOT="$(cd "$(dirname "$(readlink -f "$1")")/.." && pwd)"; echo "$SOA_ROOT"' _ "$LINK")"
+root="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" bash -c 'SOA_ROOT="$(cd "$(dirname "$(readlink -f "$1")")/.." && pwd)"; echo "$SOA_ROOT"' _ "$LINK")"
 assert_eq "$root" "$(readlink -f "$DATA")"
 t_case 'the installed folder has the file the launcher offers to run for Node'
 if [ -f "$DATA/install.sh" ]; then t_ok; else t_bad 'missing'; fi
 
 # ---- config and state folders: installer and launcher use the same ones ---
 t_case 'launcher config folder is ~/.config/son-of-anton when no override is set'
-got="$(env -i HOME="$HOME" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/config.sh"; config_dir')"
+got="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/config.sh"; config_dir')"
 assert_eq "$got" "$HOME/.config/son-of-anton"
 t_case 'launcher state folder is ~/.local/state/son-of-anton when no override is set'
-got="$(env -i HOME="$HOME" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; state_dir')"
+got="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; state_dir')"
 assert_eq "$got" "$HOME/.local/state/son-of-anton"
 # The installer reads the launcher's own marker files from the launcher's own
 # state folder: the names and the place come from the launcher code.
-paused="$(env -i HOME="$HOME" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; source "$SOA_ROOT/lib/self-update.sh"; _selfupdate_paused_file')"
-bad="$(env -i HOME="$HOME" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; source "$SOA_ROOT/lib/self-update.sh"; _selfupdate_bad_file')"
+paused="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; source "$SOA_ROOT/lib/self-update.sh"; _selfupdate_paused_file')"
+bad="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; source "$SOA_ROOT/lib/self-update.sh"; _selfupdate_bad_file')"
 t_case '--check sees the launcher paused-updates marker'
 mkdir -p "$(dirname "$paused")"; : >"$paused"
 run_install --check
@@ -78,7 +115,7 @@ t_case '--check is healthy again after that'
 run_install --check
 assert_rc "$IRC" 0
 t_case 'the installer takes the launcher install lock by the launcher name and place'
-lockdir="$(env -i HOME="$HOME" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; echo "$(state_dir)/locks"')"
+lockdir="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/state.sh"; echo "$(state_dir)/locks"')"
 grep -q 'locks' "$INSTALL" && grep -q 'install.lock' "$INSTALL" && grep -q 'soa_with_lock install' "$SOA_ROOT/lib/self-update.sh"; assert_rc $? 0
 t_case 'both sides lock the same file (the installer waits on the launcher lock)'
 ( exec 8>>"$lockdir/install.lock"; flock 8; sleep 4 ) &
@@ -92,31 +129,41 @@ t_case 'the installer gives up politely while the launcher holds the lock'
 assert_contains "$IO" 'Another installer or update is running'
 assert_rc "$IRC" 1
 
-# ---- --check and --dry-run change nothing ---------------------------------
+# ---- --check and --dry-run change nothing (installed home) -------------------
 before="$(snapshot)"
 run_install --check
-t_case '--check changes nothing under the home folder'
+t_case '--check on an installed home is healthy'
+assert_rc "$IRC" 0
+t_case '--check changes nothing under the home folder (folders, modes, links, git HEAD, refs, index)'
 assert_eq "$(snapshot)" "$before"
 run_install --dry-run
 t_case '--dry-run finishes and says nothing was changed'
 assert_contains "$IO" 'Nothing was changed.'
-t_case '--dry-run changes nothing under the home folder'
+t_case '--dry-run changes nothing under the home folder (folders, modes, links, git HEAD, refs, index)'
 assert_eq "$(snapshot)" "$before"
 
 # ---- --setup-only ends by running "soa --setup-only" ----------------------
 t_case 'the installed soa offers --setup-only (the installer asks it with --help)'
 "$LINK" --help 2>/dev/null | grep -q -- '--setup-only'; assert_rc $? 0
-t_case 'install.sh --setup-only opens the first-time setup, not the menu'
+t_case 'install.sh --setup-only starts the first-time setup, not the menu'
 : >"$T_TMP/answers"
+EXTRA_ENV=(SOA_INPUT=pipe)
 run_install --setup-only
-assert_contains "$IO" 'Step 1 of 5'
+EXTRA_ENV=(X_UNUSED=1)
+# The installer prints its own "Step 1 of 5", so the proof is the wizard's own
+# first line, and the absence of the "open it in a terminal" refusal.
+assert_contains "$IO" 'Welcome. A few quick steps and you are ready.'
+assert_not_contains "$IO" 'Open it in a terminal window'
 assert_not_contains "$IO" 'What would you like to do?'
 assert_not_contains "$IO" 'choose 0 (Close)'
-t_case 'this checkout of soa also has --setup-only and it opens the first-time setup'
-out="$(env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" SOA_FAST=1 NO_COLOR=1 LC_ALL=C.UTF-8 SOA_INPUT=pipe bash "$SOA_ROOT/bin/soa" --setup-only </dev/null 2>&1)"
-assert_contains "$out" 'Step 1 of 5'
-t_case 'this checkout lists --setup-only in its help (the installer looks for it there)'
-bash "$SOA_ROOT/bin/soa" --help 2>/dev/null | grep -q -- '--setup-only'; assert_rc $? 0
+t_case 'a copy of this checkout (never the checkout itself) also has --setup-only and opens the first-time setup'
+mkdir -p "$T_TMP/copy"
+cp -r "$SOA_ROOT/bin" "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$SOA_ROOT/briefs" "$SOA_ROOT/template" "$T_TMP/copy/" 2>/dev/null
+mkdir -p "$T_TMP/home2"
+out="$(env -i HOME="$T_TMP/home2" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_FAST=1 NO_COLOR=1 LC_ALL=C.UTF-8 SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --no-update --setup-only </dev/null 2>&1)"
+assert_contains "$out" 'Welcome. A few quick steps and you are ready.'
+t_case 'that copy lists --setup-only in its help (the installer looks for it there)'
+bash "$T_TMP/copy/bin/soa" --help 2>/dev/null | grep -q -- '--setup-only'; assert_rc $? 0
 t_case 'the installer script itself calls soa with exactly --setup-only'
 grep -q 'exec "\$bin" --setup-only' "$INSTALL"; assert_rc $? 0
 
@@ -152,5 +199,35 @@ assert_not_contains "$out" 'Opening Son of Anton'
 t_case '--only with anything but node is refused'
 run_install --only banana
 assert_rc "$IRC" 2
+
+# ---- a missing launcher file: refused, self-check fails, installer check flags it
+# (and a re-run repairs it). Done on the installed copy, inside the temp home.
+rm -f "$DATA/lib/setup-shortcut.sh"
+t_case 'a missing library: the launcher refuses to start with one plain line'
+out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" --no-update </dev/null 2>&1)"
+rc=$?
+assert_eq "$out" 'Part of Son of Anton is missing. Please run the Son of Anton installer again.'
+assert_rc "$rc" 1
+t_case 'a missing library: soa --selftest fails'
+env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest >/dev/null 2>&1
+assert_rc $? 1
+t_case 'a missing library: install.sh --check reports a damaged copy'
+run_install --check
+assert_rc "$IRC" 1
+assert_contains "$IO" 'Son of Anton is not installed here, or its copy is damaged.'
+assert_contains "$IO" 'Run the installer again to repair it.'
+t_case 'a missing library: running the installer again repairs it'
+run_install --yes --no-start
+assert_rc "$IRC" 0
+if [ -f "$DATA/lib/setup-shortcut.sh" ]; then t_ok; else t_bad 'the file did not come back'; fi
+run_install --check
+assert_rc "$IRC" 0
+
+# ---- temporary files stay in the sandbox -----------------------------------
+t_case 'the self-check really uses TMPDIR (it cannot run when that folder is missing)'
+env -i HOME="$HOME" TMPDIR="$T_TMP/no-such-folder" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest >/dev/null 2>&1
+assert_rc $? 1
+t_case 'nothing of this project was left in the system temp folder during this test'
+assert_eq "$(sys_temp_list)" "$TEMP_BEFORE"
 
 t_finish

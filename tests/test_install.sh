@@ -95,7 +95,7 @@ answers() { printf '%s\n' "$@" >"$T_ANS"; }
 
 # Run install.sh with a clean, stubbed world. Output in IO, status in IRC.
 run_install() {
-    IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" \
+    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" \
         SOA_REPO_URL="$T_TMP/origin.git" SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm \
         SOA_FAST=1 SHELL=/bin/bash "${EXTRA_ENV[@]}" bash "$INSTALL" "$@" </dev/null 2>&1)"
     IRC=$?
@@ -204,7 +204,7 @@ t_cleanup
 # ---------------------------------------------------------------- piped from curl
 mk_world; mk_apt
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" NO_COLOR=1 LC_ALL=C.UTF-8 SHELL=/bin/bash bash -s -- --no-start <"$INSTALL" 2>&1)"
 IRC=$?
 t_case 'works when the script itself arrives on standard input'
@@ -215,14 +215,14 @@ t_cleanup
 
 # ---------------------------------------------------------------- no terminal to ask on
 mk_world; mk_apt
-IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --no-start </dev/null 2>&1)"
 IRC=$?
 t_case 'no terminal and no --yes: explains instead of guessing'
 assert_contains "$IO" '--yes'
 t_case 'no terminal: nothing installed'
 assert_eq "$(cat "$PM_LOG")" ''
-IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --yes --no-start </dev/null 2>&1)"
 t_case '--yes works with no terminal'
 assert_file "$HOME/.local/bin/soa"
@@ -364,7 +364,7 @@ cut_ok=1
 for ((n = 0; n < ${#last_line}; n++)); do
     : >"$PM_LOG"
     body="$(head -n -1 "$INSTALL"; printf '%s' "${last_line:0:n}")"
-    out="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
         bash -s -- --yes <<<"$body" 2>&1)"
     if [ -s "$PM_LOG" ] || [ -e "$HOME/.local" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; printf 'ran when cut at %s: %s\n' "$n" "$out" | head -3; fi
 done
@@ -373,7 +373,7 @@ assert_eq "$cut_ok" 1
 cut_ok=1
 for lines in 12 40 120 200; do
     : >"$PM_LOG"
-    out="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
     if [ -s "$PM_LOG" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; fi
 done
 t_case 'a download cut off at a line boundary runs nothing'
@@ -660,13 +660,13 @@ mk_world; mk_apt
 answers y
 run_install --no-start
 t_case 'a fresh login shell finds soa after install'
-fresh="$(env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" bash -lic 'command -v soa' 2>/dev/null | tail -1)"
+fresh="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" bash -lic 'command -v soa' 2>/dev/null | tail -1)"
 assert_eq "$fresh" "$HOME/.local/bin/soa"
 t_cleanup
 
 mk_world; mk_apt
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$HOME/.local/bin:$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$HOME/.local/bin:$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --no-start </dev/null 2>&1)"
 t_case 'a PATH that already has the folder does not stop the start-up file being set'
 assert_contains "$(cat "$HOME/.bashrc" 2>/dev/null)" 'added by Son of Anton'
@@ -676,7 +676,7 @@ mk_world; mk_apt
 printf '# mine\n' >"$HOME/.zshrc"
 printf '\nexport PATH="$HOME/.local/bin:$PATH"  # added by Son of Anton\n' >"$HOME/.bashrc"
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/usr/bin/zsh bash "$INSTALL" --no-start </dev/null 2>&1)"
 t_case 'a bash mark does not stop zsh being set up (checked per file)'
 assert_contains "$(cat "$HOME/.zshrc")" 'added by Son of Anton'
@@ -891,7 +891,7 @@ big_repo_dir() {  # fills $T_TMP/etc/etc/yum.repos.d with 5000 harmless entries
 # The scan functions on their own, run with the temporary folder unusable.
 scan_status() {  # prints 0 (trace) or 1 (clean), as gh_has_trace says
     sed -n '/^GH_TRACE_RE=/,/^gh_left_alone/p' "$INSTALL" | sed '$d' >"$T_TMP/scan.sh"
-    (cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" TMPDIR="$T_TMP/ro" SOA_ETC="$T_TMP/etc" bash -c '. "$1"; etc_path() { printf "%s%s\n" "$SOA_ETC" "$1"; }; gh_has_trace; echo "scan=$?"' _ "$T_TMP/scan.sh" 2>&1 | tail -1)
+    (cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" TMPDIR="$T_TMP/ro" SOA_ETC="$T_TMP/etc" bash -c '. "$1"; etc_path() { printf "%s%s\n" "$SOA_ETC" "$1"; }; gh_has_trace; echo "scan=$?"' _ "$T_TMP/scan.sh" 2>&1 | tail -1)
 }
 if [ "$(id -u)" -ne 0 ]; then
     mk_world; mk_pm dnf; mk_sudo
@@ -1068,7 +1068,7 @@ for f in .bash_profile .bash_login .profile; do
     t_case "login file: $f keeps what was there"
     assert_contains "$(cat "$HOME/$f")" 'export FOO=1'
     t_case "login file: $f, a clean login shell finds soa"
-    fresh="$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -lic 'command -v soa' 2>/dev/null | tail -1)"
+    fresh="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH=/usr/bin:/bin bash -lic 'command -v soa' 2>/dev/null | tail -1)"
     assert_eq "$fresh" "$HOME/.local/bin/soa"
     run_install --no-start
     t_case "login file: $f, a second run does not repeat the block"
@@ -1092,7 +1092,7 @@ run_install --no-start
 t_case 'login file: when there is none, .profile is made with just the block'
 assert_eq "$(cat "$HOME/.profile")" 'export PATH="$HOME/.local/bin:$PATH"  # added by Son of Anton'
 t_case 'login file: a clean login shell finds soa through the new .profile'
-fresh="$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -lic 'command -v soa' 2>/dev/null | tail -1)"
+fresh="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH=/usr/bin:/bin bash -lic 'command -v soa' 2>/dev/null | tail -1)"
 assert_eq "$fresh" "$HOME/.local/bin/soa"
 t_cleanup
 

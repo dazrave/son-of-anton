@@ -44,9 +44,9 @@ than editing core files. Everything here is tested in `tests/`.
 
 `lib/load.sh` sources, in order: `config state ui ui-input ui-intro node
 providers sessions opinion chats remote self-update setup menu`, then
-each lane file **if it exists**: `keys setup-ai setup-github
+each lane file (all required): `keys setup-ai setup-github
 brain projects pair setup-shortcut` (`keys` first, so `keys_run_with` and
-the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every lane has merged and `lib/stubs.sh` is gone. `lib/selftest.sh` is
+the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every lane has merged and `lib/stubs.sh` is gone, so every file named above is required. If one is missing, `soa_load_libs` prints `Part of Son of Anton is missing. Please run the Son of Anton installer again.` to standard error and returns 1, `bin/soa` exits 1 (so `soa --selftest` fails and `install.sh --check` reports a damaged copy), and a re-run of the installer repairs it. `lib/selftest.sh` is
 loaded by `bin/soa` only.
 
 | Lane | Owns (only these) |

@@ -40,17 +40,60 @@ setup_github_step() { return 0; }
 brain_link_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
 config_set BRAIN_NAME 'Wiring notes'
-out="$(SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm XDG_DATA_HOME="$HOME/.local/share" setup_wizard 2>&1 <<<y)"
+mkdir -p "$HOME/Desktop"
+out="$(SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm XDG_DATA_HOME="$HOME/.local/share" XDG_DESKTOP_DIR="$HOME/Desktop" setup_wizard 2>&1 <<<y)"
 assert_contains "$out" 'Shortcut "Wiring notes" is in your apps menu.'
 assert_not_contains "$out" 'coming soon'
 t_case 'the entry is in the temporary home and names the brain'
 assert_contains "$(cat "$HOME/.local/share/applications/son-of-anton.desktop")" 'Name=Wiring notes'
-t_case 'a missing lane file does not stop the libraries loading'
+t_case 'the Desktop copy went to the temporary home too'
+assert_file "$HOME/Desktop/son-of-anton.desktop"
+
+# A machine may name a real Desktop, apps folder and session bus in its own
+# settings. A fresh sandbox must reset all three: here they are decoys, and
+# the real shortcut step runs in a child process that starts from them.
+decoy="$T_TMP/decoy"
+mkdir -p "$decoy/desktop" "$decoy/data"
+child_out="$(env XDG_DESKTOP_DIR="$decoy/desktop" XDG_DATA_HOME="$decoy/data" DBUS_SESSION_BUS_ADDRESS="unix:path=$decoy/no-bus" \
+    TMPDIR="$T_TMP/tmp" bash -c '
+    source "$SOA_ROOT/tests/helpers.sh"; t_sandbox; unset SOA_EXTRA_LIB; t_load; ui_init
+    config_set BRAIN_NAME Decoy
+    mkdir -p "$HOME/Desktop"; printf "#!/bin/sh\n" >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+    SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm setup_shortcut_step <<<y 2>&1
+    [ -f "$HOME/Desktop/son-of-anton.desktop" ] && echo CHILD-DESKTOP-OK
+    t_cleanup' 2>&1)"
+t_case 'a shortcut made from inherited decoy settings still lands in the sandbox'
+assert_contains "$child_out" 'CHILD-DESKTOP-OK'
+t_case 'nothing was written to the inherited Desktop or apps folder'
+assert_eq "$(find "$decoy/desktop" "$decoy/data" -mindepth 1 | wc -l | tr -d ' ')" '0'
+
+# Every library named in load.sh is required. Each one is taken away in turn
+# from a COPY (never the checkout): loading refuses with one plain line, and
+# so does the launcher itself (so `soa --selftest` cannot pass either).
 mkdir -p "$T_TMP/copy"
-cp -r "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$T_TMP/copy/"
-rm "$T_TMP/copy/lib/setup-shortcut.sh"
-SOA_ROOT="$T_TMP/copy" bash -c 'source "$SOA_ROOT/lib/load.sh"; soa_load_libs' >/dev/null 2>&1
-assert_rc $? 0
+cp -r "$SOA_ROOT/bin" "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$T_TMP/copy/"
+want='Part of Son of Anton is missing. Please run the Son of Anton installer again.'
+bad=''; badsoa=''
+names="$(bash -c 'source "$SOA_ROOT/lib/load.sh"; printf "%s\n" "${SOA_CORE_LIBS[@]}" "${SOA_LANE_LIBS[@]}"')"
+count=0
+while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    count=$((count + 1))
+    mv "$T_TMP/copy/lib/$name.sh" "$T_TMP/copy/$name.away"
+    got="$(SOA_ROOT="$T_TMP/copy" bash -c 'source "$SOA_ROOT/lib/load.sh"; soa_load_libs' 2>&1 >/dev/null)"; rc=$?
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || bad+=" $name"
+    got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --selftest 2>&1 >/dev/null)"; rc=$?
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badsoa+=" $name"
+    mv "$T_TMP/copy/$name.away" "$T_TMP/copy/lib/$name.sh"
+done <<<"$names"
+t_case 'every named library is required: loading stops with the plain line'
+assert_eq "$bad" ''
+t_case 'every named library is required: soa --selftest fails with the same line'
+assert_eq "$badsoa" ''
+t_case 'the loop really covered the libraries (not an empty list)'
+[ "$count" -ge 20 ] && t_ok || t_bad "only $count"
+t_case 'with nothing missing the copy loads and passes its self-check'
+env TMPDIR="$T_TMP/tmp" bash "$T_TMP/copy/bin/soa" --selftest >/dev/null 2>&1; assert_rc $? 0
 
 # Screens the launcher can reach without a real AI: none says "coming soon".
 t_only_stubs claude

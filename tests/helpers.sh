@@ -24,6 +24,10 @@ t_sandbox() {
     export HOME="$T_TMP/home"
     mkdir -p "$HOME/Work" "$T_TMP/bin"
     export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
+    # Every place the shortcut step (or anything else) may write is inside the
+    # sandbox, whatever the machine running the tests has set: the apps menu,
+    # the Desktop, and the desktop session bus (gio would tell the real one).
+    export XDG_DATA_HOME="$HOME/.local/share" XDG_DESKTOP_DIR="$HOME/Desktop" DBUS_SESSION_BUS_ADDRESS='disabled:'
     unset SOA_CONFIG_DIR SOA_STATE_DIR CLAUDE_CONFIG_DIR CODEX_HOME
     export SOA_FAST=1 NO_COLOR=1 SOA_INPUT=pipe LC_ALL=C.UTF-8
     export STUB_LOG="$T_TMP/stub.log"

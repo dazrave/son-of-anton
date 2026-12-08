@@ -80,7 +80,14 @@ t_case 'the icon script is kept in the repo'
 assert_file "$SOA_ROOT/windows/make-icon.py"
 
 # ---- dry run through the real Windows PowerShell, when it is there ----------
-if [ -n "$PSX" ] && [ -d /mnt/c ]; then
+# These run real Windows PowerShell and keep their working files in the
+# Windows temp folder, which is outside this test's own temporary folder (and
+# File.Replace does not work on a Linux-side path). So they only run when asked
+# for: SOA_TEST_WINDOWS=1. On a Linux CI machine there is no powershell.exe anyway.
+if [ -n "$PSX" ] && [ -d /mnt/c ] && [ "${SOA_TEST_WINDOWS:-}" != 1 ]; then
+    echo 'note: real PowerShell checks skipped (they write to the Windows temp folder); run with SOA_TEST_WINDOWS=1'
+fi
+if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -d /mnt/c ]; then
     base="$(cd /mnt/c && "$PSX" -NoProfile -Command '$env:TEMP' 2>/dev/null | tr -d '\r')"
     wbase="$(wslpath -u "$base" 2>/dev/null)"
     if [ -d "$wbase" ]; then
