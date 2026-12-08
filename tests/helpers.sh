@@ -23,7 +23,7 @@ t_sandbox() {
     export TMPDIR="$T_TMP/tmp"
     export HOME="$T_TMP/home"
     mkdir -p "$HOME/Work" "$T_TMP/bin"
-    export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
     # Every place the shortcut step (or anything else) may write is inside the
     # sandbox, whatever the machine running the tests has set: the apps menu,
     # the Desktop, and the desktop session bus (gio would tell the real one).

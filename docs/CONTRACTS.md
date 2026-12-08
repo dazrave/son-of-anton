@@ -825,3 +825,60 @@ Functions other code may call:
 
 To add a switch: add one row to `SOA_TALK_SWITCHES` and one file
 `briefs/talk/<id>.md` (id: lowercase letters only).
+
+## 12. Test folders and space (lane 2e: `lib/scratch.sh`, `lib/space.sh`, `lib/tidy.sh`)
+
+Each chat gets its own throwaway folder so abandoned test setups cannot fill
+the disk unseen. Lane files are optional: core calls them only after
+`declare -F name >/dev/null`.
+
+**Where.** `${XDG_CACHE_HOME:-$HOME/.cache}/son-of-anton/scratch/` (a relative
+`XDG_CACHE_HOME` is ignored). One folder per chat, named
+`YYYYMMDD-HHMMSS-PID`, mode 700, holding `.soa-scratch` (marker: `created`,
+`ai`, `project`, `pid`, `launcher`) and `tmp/`. When a chat ends without
+leaving files it is removed; otherwise `.soa-ended` (`ended=<epoch>`) is
+written. The chat's lock lives outside the folder in `scratch/.locks/<name>.lock`.
+
+**Functions other code may call**
+
+| Function | Does |
+|---|---|
+| `scratch_enter AI DIR` | Only inside a chat's own subshell (`_session_child`). Makes the folder, takes and keeps its lock (inherited through `exec`), exports `SOA_SCRATCH` and `TMPDIR=<folder>/tmp`. Reuses an inherited `SOA_SCRATCH` only when it passes the structure checks and its chat still holds the lock. The launcher's own environment is never changed. |
+| `scratch_chat_ended` | Called from `session_after`. Removes an empty folder, otherwise stamps it ended; asks "This chat left 3.4 GB of test files. Clear them now? [y/N]" over 1 GB. |
+| `scratch_check PATH [hold]` | Deletion rules 1 to 5. Status 0 = may be removed. On failure `SCRATCH_WHY` holds a short plain reason. |
+| `scratch_remove PATH` | The ONLY function that deletes a test folder. Applies every rule each time, under the `tidy` lock, with `rm -rf --one-file-system -- <resolved path>`. |
+| `scratch_list` | Fills `SCRATCH_PATHS` (oldest first). |
+| `scratch_mountpoints` | One mount point per line from `/proc/self/mountinfo` (`SOA_MOUNTINFO` overrides, for tests). |
+| `size_human KB` | "3.4 GB", "120 MB", "under 1 MB". The only size formatter. |
+| `space_launch_check` | Called from `soa_start` before the menu: low-space line, background measure, the once-a-day question or automatic clear. Reads only the cache. |
+| `space_df`, `space_is_low` | Free space on the home folder (`SPACE_FREE_KB`, `SPACE_TOTAL_KB`); low = under 5 GB or 5%. |
+| `space_plan` | `SPACE_PLAN` = what a tidy-up would clear: ended over 7 days ago (measured only from the ended stamp; an idle folder with none is stamped now and left for a later pass), then the others that ended earliest while over the cap; never anything in use. |
+| `tidy_menu` | Settings, "Tidy up". `tidy_report` is the report-only "What else is using space". |
+
+**Deletion rules** (all of them, every time, fail closed): only a direct child
+of the root; root is not a link; child is a real folder (not a link) whose
+resolved parent equals the resolved root and whose name matches
+`^[0-9]{8}-[0-9]{6}-[0-9]+$`; it holds `.soa-scratch` as a regular file owned
+by this user; no chat holds the folder (each chat and each second opinion sharing it keeps a shared lock, tidy needs the exclusive lock without waiting); the scan of running programs is time-limited, may exit 0 or 1, must list the checking process itself, and anything else counts as in use; no process of this
+user has its current folder inside; no mount point lies inside; removal runs
+under the `tidy` lock, stepping into the checked root and removing `./NAME` so the path is never looked up twice; nothing outside
+the root (a project, the brain, `/tmp`, a worktree) is ever deleted. The
+checks need `flock` and `/proc`; without them no folder is made and none is
+cleared.
+
+**What the scan can miss.** The per-folder lock is the main protection and the
+scan of running programs is the second. A process of the same person whose
+current-folder link cannot be read is ignored by the scan; this is accepted.
+
+**Config keys** (parsed, never sourced): `TIDY` = `ask` (default), `auto` or
+`off`; anything else counts as `ask`. `SCRATCH_CAP_GB`, a whole number above
+zero, default 5.
+
+**Core touches** (each a guarded call): `lib/load.sh` lane list,
+`_session_child` (`scratch_enter`), `session_after` (`scratch_chat_ended`),
+`soa_start` (`space_launch_check`), `settings_menu` (`T|Tidy up`),
+`tests/helpers.sh` (`XDG_CACHE_HOME` inside the throwaway home), and two lines
+in `briefs/common.md`.
+
+**Known limit.** On Windows the space freed inside WSL is not handed back to
+Windows until its disk is compacted.

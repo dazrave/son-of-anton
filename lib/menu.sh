@@ -86,6 +86,7 @@ soa_start() {
         # setup_ai_first_run asks "You have no AI set up yet..." itself.
         setup_ai_first_run
     fi
+    declare -F space_launch_check >/dev/null && space_launch_check
     soa_main_menu
     ui_say 'See you soon.'
 }
