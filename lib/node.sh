@@ -74,8 +74,11 @@ soa_npm_ai_update() {
     if soa_npm_is_ours "$found" "$package"; then
         command -v npm >/dev/null 2>&1 || { _bad "$label is updated with Node, which is missing."; return 1; }
         soa_npm_install "$package" || return 1
-        found="$(command -v "$bin" 2>/dev/null)" && soa_npm_is_ours "$found" "$package" ||
-            { _bad "$label was updated, but the copy of $label that runs is still not the one Son of Anton manages. Update that one the way it was installed."; return 1; }
+        found="$(command -v "$bin" 2>/dev/null)"
+        if ! soa_npm_is_ours "$found" "$package"; then
+            _bad "$label was updated, but the copy of $label that runs is still not the one Son of Anton manages. Update that one the way it was installed."
+            return 1
+        fi
         return 0
     fi
     if [ "$#" -gt 0 ] && "$bin" "$@"; then return 0; fi

@@ -158,14 +158,41 @@ no_leak "$KEY"
 config_set CAREFUL ask
 
 # ---- second opinion ------------------------------------------------------
-only codex gemini
+only gemini
+# A realistic Codex: answers login status and the add-on list, and only an
+# `exec` run is logged (with the key variables it can see) and prints an answer.
+cat >"$T_TMP/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --version) echo 'codex-cli 9.9.9'; exit 0 ;;
+    login) echo 'Logged in using ChatGPT'; exit 0 ;;
+    mcp) [ "${2:-}" = list ] && [ "${3:-}" = --json ] && { echo '[]'; exit 0; }; exit 2 ;;
+esac
+{
+    echo "BIN=codex"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    [ -n "${GEMINI_API_KEY:-}" ] && echo "ENVSET=GEMINI_API_KEY"
+    [ -n "${XAI_API_KEY:-}" ] && echo "ENVSET=XAI_API_KEY"
+    echo "END"
+} >>"$STUB_LOG"
+cat >/dev/null
+echo 'SECOND AI ANSWER'
+exit 0
+EOS
+chmod +x "$T_TMP/bin/codex"
 reset
 routes_set gemini key
 save_key GEMINI_API_KEY "$KEY"
 printf 'a question\n' >"$T_TMP/q.md"
-out="$(soa_opinion_main --ai codex --ask "$T_TMP/q.md" 2>&1 </dev/null)"
-t_case 'second opinion: the second AI runs'
-assert_contains "$(t_stub_log)" 'BIN=codex'
+out="$(soa_opinion_main --ai codex --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
+t_case 'second opinion: the command finished well'
+assert_rc "$rc" 0
+t_case 'second opinion: Codex was really run with exec'
+assert_contains "$(t_stub_log)" 'ARG=exec'
+t_case 'second opinion: the answer was shown'
+assert_contains "$out" 'SECOND AI ANSWER'
+t_case 'second opinion: the answer was saved in the brain'
+assert_contains "$(cat "$HOME/Work/brain/handoff/OPINION-brain.md" 2>/dev/null)" 'SECOND AI ANSWER'
 t_case 'second opinion: another AI key is never delivered'
 assert_not_contains "$(t_stub_log)" 'ENVSET='
 t_case 'second opinion: the key is not on screen or in argv'

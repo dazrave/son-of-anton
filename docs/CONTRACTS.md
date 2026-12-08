@@ -453,8 +453,8 @@ Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` (2a) ·
 `brain_settings` (2b) · `4 Projects folder` (core) · `5 Careful mode`
 (core) · `6 Phone remote` (core) · `7 Save my notes now` ->
 `brain_save_notes` (2b) · `8 Update now` (core) · `9 Remove a saved key`
-(shown only when `setup_ai_remove_key` exists; it returns 1 when there is
-nothing to remove and core then says "There is no saved key to remove.") ·
+(shown only when `setup_ai_remove_key` exists; it returns 1 when nothing was
+removed and prints every message itself; core adds none) ·
 `0 Back`.
 
 Wording: the one word for an AI that is installed and signed in is "set up"
@@ -473,9 +473,9 @@ Every AI installed with npm (Codex, Gemini) uses two shared helpers, so the
 
 | Function | Does |
 |---|---|
-| `soa_npm_is_ours FILE` | 0 when `FILE` (links resolved) is the launcher's own npm copy, the one under `~/.local/lib/node_modules/`. |
+| `soa_npm_is_ours FILE PACKAGE` | 0 only when `FILE` (links resolved) lies inside `~/.local/lib/node_modules/<that exact package>/` (scoped names such as `@google/gemini-cli` included; a version suffix like `@latest` is ignored) with no deeper `node_modules/` in between. A nested dependency, or another package that provides the same program name, is not ours. |
 | `soa_npm_ai_install BIN PACKAGE LABEL` | Does nothing when `BIN` is already found. Refuses to replace a foreign file at `~/.local/bin/BIN`. Otherwise `soa_need_node && soa_npm_install PACKAGE`, then checks `command -v BIN` is the new copy; if another copy is in front (or it is not visible yet) it says so plainly and returns 1. |
-| `soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]` | `BIN` not found = fail; the launcher's own npm copy = `soa_npm_install PACKAGE`; any other copy runs `BIN OWN_UPDATE_ARG...` when the tool has an update command, and otherwise (or if that fails) says "This copy of LABEL was installed another way, so it has to be updated the way it was installed." (status 1, so the caller never says "up to date"). Never creates a second copy, never asks a question. |
+| `soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]` | `BIN` not found = fail; the launcher's own npm copy = `soa_npm_install PACKAGE`, then it checks that the copy that runs is still that one (otherwise it says so and returns 1); any other copy runs `BIN OWN_UPDATE_ARG...` when the tool has an update command, and otherwise (or if that fails) says "This copy of LABEL was installed another way, so it has to be updated the way it was installed." (status 1, so the caller never says "up to date"). Never creates a second copy, never asks a question. |
 
 The providers: `prov_codex_install` = `soa_npm_ai_install codex @openai/codex@latest Codex`,
 `prov_codex_update` = `soa_npm_ai_update codex @openai/codex@latest Codex update`;
@@ -505,9 +505,10 @@ file, then run), not npm.
   never builds `SOA_CMD` by hand: project chats and Pair up go through
   `session_build` / `session_run`, so the id for Antigravity is `antigravity`,
   never the program name `agy`.
-- `setup_ai_remove_key` (lane 2a): 0 = a key was removed, 1 = nothing removed
-  (it says "You have no saved keys." and core adds "There is no saved key to
-  remove."). Settings shows "Remove a saved key" only when it exists.
+- `setup_ai_remove_key` (lane 2a): 0 = a key was removed, 1 = nothing removed.
+  The function owns every message ("You have no saved keys." when the store is
+  empty; nothing extra when the person backs out); core's Settings prints
+  nothing of its own. Settings shows "Remove a saved key" only when it exists.
 
 ## 10. Lane contracts and acceptance cases
 
