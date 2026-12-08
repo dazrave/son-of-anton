@@ -141,7 +141,24 @@ done
 set_conf 'NAME=Zelda\nTALK=plain\n'
 printf 'Please check my plan\n' >"$T_TMP/ask.md"
 : >"$STUB_LOG"
+# A second-AI stand-in of this test's own (in its own folder, first on PATH): it
+# saves what it is given on standard input, then behaves like the shared stub.
+mkdir -p "$T_TMP/own-bin"
+[ ! -e "$T_TMP/own-bin/codex" ] || { printf 'refusing to overwrite a stub\n' >&2; exit 1; }
+cat >"$T_TMP/own-bin/codex" <<STUB
+#!/usr/bin/env bash
+if [ ! -t 0 ]; then cat >>"\${STUB_STDIN:-/dev/null}"; fi
+exec "$TESTS_DIR/stubs/codex" "\$@"
+STUB
+chmod +x "$T_TMP/own-bin/codex"
+export STUB_STDIN="$T_TMP/second-stdin.txt"; : >"$STUB_STDIN"
+OLD_PATH="$PATH"; export PATH="$T_TMP/own-bin:$PATH"
 soa_opinion_main --ai codex --ask "$T_TMP/ask.md" >"$T_TMP/op.out" 2>&1
+export PATH="$OLD_PATH"
+t_case 'second AI: what it was given on standard input was recorded and holds the question'
+assert_contains "$(cat "$STUB_STDIN")" 'Please check my plan'
+t_case 'second AI: and the name line and the name are not in it'
+assert_eq "$(grep -c 'Zelda\|The person calls\|Answer to that name' "$STUB_STDIN")" '0'
 t_case 'second AI: the stand-in was really asked'
 assert_contains "$(t_stub_log)" 'BIN=codex'
 t_case 'second AI: the name and the line did not reach it, in its words or its answer'

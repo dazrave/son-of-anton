@@ -46,15 +46,18 @@ _bvalues_ready() {
 # KEY=VALUE, or ?KEY=VALUE for an optional one. Status 1 for a bad key, a
 # repeated key, or a value that is not one plain line.
 _bvalues_parse() {
-    local pair key
+    local pair key optional
     BV_KEYS=()
     BV_VALS=()
     BV_OPTIONAL=()
     for pair in "$@"; do
         key="${pair%%=*}"
         [[ "$pair" == *=* ]] || return 1
-        if [[ "$key" == '?'* ]]; then key="${key#\?}"; BV_OPTIONAL["$key"]=1; fi
+        optional=''
+        if [[ "$key" == '?'* ]]; then key="${key#\?}"; optional=1; fi
+        # Checked before the key is used as an array index (an empty one is an error).
         [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 1
+        [ -z "$optional" ] || BV_OPTIONAL["$key"]=1
         [ -z "${BV_VALS[$key]+x}" ] || return 1
         pair="${pair#*=}"
         [[ "$pair" != *[[:cntrl:]]* ]] || return 1
