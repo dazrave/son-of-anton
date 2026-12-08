@@ -233,7 +233,7 @@ pkg_install() {
 #      nothing, say so plainly, point to GitHub's own instructions, carry on.
 # Looking for a trace only reads files (never a package manager, which writes
 # logs and caches) and fails closed: whatever cannot be read counts as a trace.
-# Arch (github-cli, a community-maintained package) and Homebrew (gh) are used
+# Arch (github-cli, a community-supported package) and Homebrew (gh) are used
 # as they are.
 
 GH_TRACE_RE='cli\.github\.com|githubcli|gh-cli|github-cli'
@@ -265,19 +265,29 @@ gh_clean_file() {
     local f="$1" lc rc
     lc="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" || return 1
     if [[ $lc =~ $GH_TRACE_RE ]]; then return 1; fi
+    [ "${3:-}" = name-only ] && return 0
     grep -aqiE "$GH_TRACE_RE" "$f" 2>/dev/null; rc=$?
     [ "$rc" -eq 1 ]
 }
 
-# Status 0 only when every file under the folder was listed and read clean.
+# Status 0 only when every entry under the folder was listed and read clean.
+# No here-strings or temp files (bash makes a temp file for a big one, and a
+# failure to make it would silently inspect nothing): the folder is first
+# listed once to prove listing works, then walked with globs.
 gh_clean_dir() {
-    local d="$1" list f
+    local d="$1" rel="${2:-}" f name
     [ -d "$d" ] || return 1
-    list="$(find "$d" ! -type d 2>/dev/null)" || return 1
-    while IFS= read -r f; do
-        [ -n "$f" ] || continue
-        gh_clean_file "$f" "${f#"$d"/}" || return 1
-    done <<<"$list"
+    ls -A "$d" >/dev/null 2>&1 || return 1
+    for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi   # a glob that matched nothing
+        name="${f##*/}"
+        if [ -d "$f" ] && [ ! -L "$f" ]; then
+            gh_clean_file "$f" "$rel$name" "name-only" || return 1
+            gh_clean_dir "$f" "$rel$name/" || return 1
+        else
+            gh_clean_file "$f" "$rel$name" || return 1
+        fi
+    done
     return 0
 }
 
@@ -294,57 +304,82 @@ gh_has_trace() {
 }
 
 gh_left_alone() {
-    warn "This computer already has some set-up for GitHub's helper that I did not make, so I have left it alone."
+    warn "I found an existing set-up for GitHub's helper on this computer, or could not check for one, so I have left it alone."
     say "Install it with GitHub's own instructions, then run this again:"
     say "$GH_HELP_URL"
 }
 
-# apt: the guide's own steps (key into /etc/apt/keyrings, source file, update).
-gh_apt() {
-    local dir key list tmp tmp2 arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
-    dir="$(etc_path /etc/apt/keyrings)"
-    key="$dir/githubcli-archive-keyring.gpg"
-    list="$(etc_path /etc/apt/sources.list.d)/github-cli.list"
-    if [ "$DRY" = 1 ]; then
-        dry "download GitHub's package key ($url) to $key"
-        dry "add GitHub's apt source in $list"
-        return 0
-    fi
-    tmp="$(mktemp)" || return 1
-    tmp2="$(mktemp)" || { rm -f "$tmp"; return 1; }
-    arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
-    curl -fsSL -o "$tmp" "$url" || { rm -f "$tmp" "$tmp2"; return 1; }
-    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp2"
-    as_root mkdir -p -m 755 "$dir" || { rm -f "$tmp" "$tmp2"; return 1; }
-    as_root install -m 0644 "$tmp" "$key" || { rm -f "$tmp" "$tmp2"; return 1; }
-    as_root mkdir -p -m 755 "$(dirname "$list")" || { rm -f "$tmp" "$tmp2"; return 1; }
-    as_root install -m 0644 "$tmp2" "$list" || { rm -f "$tmp" "$tmp2"; return 1; }
-    rm -f "$tmp" "$tmp2"
-    as_root apt-get update || return 1
-    pkg_install gh
+# The guide's steps (https://github.com/cli/cli/blob/trunk/docs/install_linux.md),
+# each one its own command, stopping at the first that fails. They are run
+# attached to the person's terminal so the system can ask its own questions.
+gh_step() {
+    if [ "$HAVE_TTY" = 1 ]; then as_root "$@" <&3; else as_root "$@" </dev/null; fi
 }
 
-# dnf, as in the guide (DNF5 and DNF4 differ in how the repo is added).
+# apt (Debian, Ubuntu): the guide's sequence, with sudo tee for the two files.
+gh_apt() {
+    local keyd keyf listd listf out='' arch rc=0 url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    keyd="$(etc_path /etc/apt/keyrings)"
+    keyf="$keyd/githubcli-archive-keyring.gpg"
+    listd="$(etc_path /etc/apt/sources.list.d)"
+    listf="$listd/github-cli.list"
+    if ! have wget; then
+        gh_step apt update || return 1
+        gh_step apt install wget -y || return 1
+    fi
+    gh_step mkdir -p -m 755 "$keyd" || return 1
+    if [ "$DRY" = 1 ]; then
+        dry "wget -nv -O<temp file> $url"
+        dry "sudo tee $keyf   (writes the downloaded key)"
+    else
+        out="$(mktemp)" || return 1
+        { run wget -nv "-O$out" "$url" && as_root tee "$keyf" <"$out" >/dev/null; } || rc=1
+        rm -f "$out"
+        [ "$rc" = 0 ] || return 1
+    fi
+    gh_step chmod go+r "$keyf" || return 1
+    gh_step mkdir -p -m 755 "$listd" || return 1
+    if [ "$DRY" = 1 ]; then
+        dry "sudo tee $listf   (writes: deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main)"
+    else
+        arch="$(dpkg --print-architecture 2>/dev/null)" && [ -n "$arch" ] || { warn 'I could not find out this computer'"'"'s architecture, so I stopped.'; return 1; }
+        printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" | as_root tee "$listf" >/dev/null || return 1
+    fi
+    gh_step apt update || return 1
+    gh_step apt install gh -y
+}
+
+# dnf, as in the guide (DNF5 and DNF4 differ in how the repo is added). No -y:
+# the system asks the person itself.
 gh_dnf() {
     local dnf5=0
+    say "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
+    if [ "$DRY" = 1 ]; then
+        # Nothing is run in a dry run, not even asking dnf which version it is.
+        dry "if this is DNF5: sudo dnf install dnf5-plugins"
+        dry "                 sudo dnf config-manager addrepo --from-repofile=$GH_RPM_REPO"
+        dry "if this is DNF4: sudo dnf install 'dnf-command(config-manager)'"
+        dry "                 sudo dnf config-manager --add-repo $GH_RPM_REPO"
+        dry "then:            sudo dnf install gh"
+        return 0
+    fi
     dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
     if [ "$dnf5" = 1 ]; then
-        as_root dnf install -y dnf5-plugins || return 1
-        as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
+        gh_step dnf install dnf5-plugins || return 1
+        gh_step dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
     else
-        as_root dnf install -y 'dnf-command(config-manager)' || return 1
-        as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
+        gh_step dnf install 'dnf-command(config-manager)' || return 1
+        gh_step dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
     fi
-    as_root dnf install -y gh
+    gh_step dnf install gh
 }
 
-# zypper, as in the guide. No silent mode and no automatic key import: the
-# person sees and answers the key question themselves.
+# zypper, as in the guide: no silent mode, no automatic key import.
 gh_zypper() {
-    say "Your system may ask you to accept GitHub's key. That is expected: answer it yourself."
-    as_root zypper addrepo "$GH_RPM_REPO" || return 1
-    as_root zypper ref || return 1
-    as_root zypper install gh
+    say "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
+    gh_step zypper addrepo "$GH_RPM_REPO" || return 1
+    gh_step zypper ref || return 1
+    gh_step zypper install gh
 }
 
 # Status 0 = installed, 3 = left alone (a trace was found), else failed.
@@ -357,7 +392,7 @@ install_gh() {
         apt-get) gh_apt ;;
         dnf) gh_dnf ;;
         zypper) gh_zypper ;;
-        pacman) say 'On Arch the GitHub tool comes from the Arch community-maintained package "github-cli".'; pkg_install github-cli ;;
+        pacman) say 'On Arch the GitHub tool comes from the Arch community-supported package "github-cli".'; pkg_install github-cli ;;
         *) pkg_install "$(pkg_names gh)" ;;
     esac
 }

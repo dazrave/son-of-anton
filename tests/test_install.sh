@@ -8,7 +8,7 @@ INSTALL="$SOA_ROOT/install.sh"
 # Found before the sandbox swaps HOME away (run.sh does not look at install.sh).
 SC="$(command -v shellcheck || true)"
 [ -z "$SC" ] && [ -x "$HOME/.local/bin/shellcheck" ] && SC="$HOME/.local/bin/shellcheck"
-HIDE='apt-get apt-cache apt dnf pacman zypper brew sudo git curl jq gh node npm nodejs'
+HIDE='apt-get apt-cache apt dnf pacman zypper brew sudo git curl jq gh node npm nodejs wget dpkg'
 
 # A PATH of stubs (T_TMP/bin) and every system tool except the hidden ones.
 mk_world() {
@@ -33,6 +33,9 @@ mk_world() {
         if [ -n "$f" ]; then ln -s "$f" "$T_TMP/real/$hide"
         else printf '#!/bin/sh\nexit 0\n' >"$T_TMP/real/$hide"; chmod +x "$T_TMP/real/$hide"; fi
     done
+    # wget stub: logs, and writes a dummy key to the file named by -O.
+    printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nexit 0\n' >"$T_TMP/real/wget"
+    chmod +x "$T_TMP/real/wget"
     for hide in node npm; do printf '#!/bin/sh\necho v20.0.0\n' >"$T_TMP/real/$hide"; chmod +x "$T_TMP/real/$hide"; done
     rm -f "$T_TMP/bin/jq"
     export PM_LOG="$T_TMP/pm.log"
@@ -50,6 +53,7 @@ mk_pm() {
     cat >"$T_TMP/bin/$name" <<EOF
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$PM_LOG"
+[ -n "\${STDIN_DUMP:-}" ] && cat >>"\$STDIN_DUMP"
 [ "\$1" = --version ] && { echo "\${PM_VERSION:-}"; exit 0; }
 case " \$* " in *" repolist "*|*" lr "*) echo "\${PM_REPOLIST:-}"; exit 0 ;; esac
 [ "\$1" = --prefix ] && { echo "\$BREW_PREFIX"; exit 0; }
@@ -69,12 +73,16 @@ EOF
 
 mk_sudo() {
     # Only the package-manager stubs run; anything else (mkdir, cp ...) is just logged.
-    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\n[ -x "%s/bin/$1" ] && exec "$@"\nexit 0\n' "$T_TMP" >"$T_TMP/bin/sudo"
+    # "sudo tee FILE" keeps what it was given in captured/ (nothing real is written).
+    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\nif [ "$1" = tee ]; then mkdir -p "%s/captured"; cat >"%s/captured/${2##*/}"; exit 0; fi\n[ -x "%s/bin/$1" ] && exec "$@"\nexit 0\n' "$T_TMP" "$T_TMP" "$T_TMP" >"$T_TMP/bin/sudo"
     chmod +x "$T_TMP/bin/sudo"
 }
 
 mk_apt() {
     mk_pm apt-get
+    mk_pm apt
+    ln -sf "$T_TMP/real/wget" "$T_TMP/bin/wget"
+    printf '#!/bin/sh\necho amd64\n' >"$T_TMP/bin/dpkg"; chmod +x "$T_TMP/bin/dpkg"
     # What "apt-cache policy gh" says; APT_POLICY_URL says where the candidate comes from.
     printf '#!/usr/bin/env bash\nprintf "gh:\\n  Installed: (none)\\n  Candidate: 2.40\\n  Version table:\\n     2.40 500\\n        500 %%s stable/main amd64 Packages\\n" "${APT_POLICY_URL:-https://cli.github.com/packages}"\n' >"$T_TMP/bin/apt-cache"
     chmod +x "$T_TMP/bin/apt-cache"
@@ -463,54 +471,135 @@ EXTRA_ENV=(X_UNUSED=1)
 wait "$holder"
 t_cleanup
 
-# ---------------------------------------------------------------- GitHub tool from GitHub's own source (items 7, 12)
+# ---------------------------------------------------------------- GitHub tool: the guide's commands, exactly (round 5)
+DOC=https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+KEYURL=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+RPMURL=https://cli.github.com/packages/rpm/gh-cli.repo
+# What the log says from the first line matching PATTERN to the end, temp file name hidden.
+log_from() { sed -n "/$1/,\$p" "$PM_LOG" | sed 's|-O/[^ ]*|-OTMP|'; }
+
 mk_world; mk_apt
 answers y
 run_install --no-start
-t_case 'apt: GitHub package key is fetched'
-assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
-t_case 'apt: the official source line is written'
-assert_contains "$(cat "$PM_LOG")" 'github-cli.list'
-t_case 'apt: gh installed after the source is added'
-assert_contains "$(tail -3 "$PM_LOG")" 'install -y gh'
+E="$T_TMP/etc/etc"
+t_case 'apt: exactly the guide'"'"'s commands, in order, nothing else'
+assert_eq "$(log_from 'sudo mkdir -p -m 755')" "sudo mkdir -p -m 755 $E/apt/keyrings
+wget -nv -OTMP $KEYURL
+sudo tee $E/apt/keyrings/githubcli-archive-keyring.gpg
+sudo chmod go+r $E/apt/keyrings/githubcli-archive-keyring.gpg
+sudo mkdir -p -m 755 $E/apt/sources.list.d
+sudo tee $E/apt/sources.list.d/github-cli.list
+sudo apt update
+apt update
+sudo apt install gh -y
+apt install gh -y"
+t_case 'apt: the key is written from the downloaded file'
+assert_eq "$(cat "$T_TMP/captured/githubcli-archive-keyring.gpg")" 'KEY'
+t_case 'apt: the source line is the guide'"'"'s, with the real architecture'
+assert_eq "$(cat "$T_TMP/captured/github-cli.list")" 'deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main'
+t_case 'apt: the temporary key file is removed'
+tmpkey="$(sed -n 's/^wget -nv -O\([^ ]*\) .*/\1/p' "$PM_LOG")"
+[ -n "$tmpkey" ] && [ ! -e "$tmpkey" ] && t_ok || t_bad "left: $tmpkey"
+t_case 'apt: no curl and no apt-get for the gh steps'
+assert_not_contains "$(log_from 'sudo mkdir -p -m 755')" 'curl'
+assert_not_contains "$(log_from 'sudo mkdir -p -m 755')" 'apt-get'
+t_cleanup
+
+mk_world; mk_apt
+rm -f "$T_TMP/bin/wget"
+answers y
+run_install --no-start
+t_case 'apt: without wget, the guide installs it first (apt update, apt install wget -y)'
+assert_eq "$(log_from 'sudo apt update' | head -4)" "sudo apt update
+apt update
+sudo apt install wget -y
+apt install wget -y"
+t_case 'apt: without wget, the rest of the guide still follows'
+assert_contains "$(cat "$PM_LOG")" 'sudo apt install gh -y'
+t_cleanup
+
+mk_world; mk_apt
+printf '#!/bin/sh\nexit 1\n' >"$T_TMP/bin/dpkg"
+answers y
+run_install --no-start
+t_case 'apt: if the architecture cannot be found it STOPS (no amd64 fallback, no source written)'
+assert_not_contains "$(cat "$PM_LOG")" 'github-cli.list'
+assert_not_contains "$(cat "$PM_LOG")" 'apt install gh'
+[ ! -e "$T_TMP/captured/github-cli.list" ] && t_ok || t_bad 'list written'
+t_case 'apt: that stop is a plain message, and the rest of the install carries on (exit 0)'
+assert_contains "$IO" 'could not be installed'
+assert_rc "$IRC" 0
+t_cleanup
+mk_world; mk_apt
+printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/dpkg"
+answers y
+run_install --no-start
+t_case 'apt: an empty architecture also stops'
+assert_not_contains "$(cat "$PM_LOG")" 'github-cli.list'
 t_cleanup
 
 mk_world; mk_apt
 answers y
 run_install --dry-run --no-start
-t_case 'dry run in the apt branch: shows the key step'
-assert_contains "$IO" "download GitHub's package key"
-t_case 'dry run in the apt branch: downloads nothing'
-assert_not_contains "$(cat "$PM_LOG")" 'curl'
+t_case 'dry run in the apt branch: prints the guide'"'"'s commands'
+assert_contains "$IO" 'wget -nv'
+assert_contains "$IO" 'apt install gh -y'
+assert_contains "$IO" 'tee'
+t_case 'dry run in the apt branch: runs none of them'
+assert_eq "$(cat "$PM_LOG")" ''
 t_case 'dry run in the apt branch: writes nothing under /etc'
-[ ! -e "$T_TMP/etc" ] && t_ok || t_bad "$(find "$T_TMP/etc")"
+[ ! -e "$T_TMP/etc" ] && [ ! -e "$T_TMP/captured" ] && t_ok || t_bad "$(find "$T_TMP/etc")"
 t_cleanup
 
 mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_VERSION='4.14.0')
 answers y
 run_install --no-start
-t_case 'dnf: adds GitHub repository through config-manager'
-assert_contains "$(cat "$PM_LOG")" 'config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'dnf: gh installed after, with no extra restriction on where it comes from'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
-assert_not_contains "$(cat "$PM_LOG")" '--repo'
+t_case 'dnf4: exactly the guide'"'"'s commands, in order, nothing else'
+assert_eq "$(log_from 'dnf --version')" "dnf --version
+sudo dnf install dnf-command(config-manager)
+dnf install dnf-command(config-manager)
+sudo dnf config-manager --add-repo $RPMURL
+dnf config-manager --add-repo $RPMURL
+sudo dnf install gh
+dnf install gh"
+t_case 'dnf4: the person is told to expect the system'"'"'s own questions'
+assert_contains "$IO" "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
+EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 
 mk_world; mk_pm zypper; mk_sudo
 answers y
 run_install --no-start
-t_case 'zypper: adds the GitHub repository, as the guide does'
-assert_contains "$(cat "$PM_LOG")" 'zypper addrepo https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'zypper: refreshes, then installs gh, exactly as the guide does'
-assert_contains "$(cat "$PM_LOG")" 'zypper ref'
-assert_contains "$(cat "$PM_LOG")" 'zypper install gh'
-t_case 'zypper: no automatic key import and no silent mode (the person sees the key prompt)'
-assert_not_contains "$(cat "$PM_LOG")" 'gpg-auto-import-keys'
-assert_not_contains "$(cat "$PM_LOG")" 'non-interactive addrepo'
-assert_not_contains "$(cat "$PM_LOG")" 'non-interactive ref'
-assert_not_contains "$(cat "$PM_LOG")" 'non-interactive install gh'
-t_case 'zypper: says beforehand that the system may ask to accept GitHub'"'"'s key'
-assert_contains "$IO" "may ask you to accept GitHub's key"
+t_case 'zypper: exactly the guide'"'"'s commands, in order, nothing else'
+assert_eq "$(log_from 'sudo zypper addrepo')" "sudo zypper addrepo $RPMURL
+zypper addrepo $RPMURL
+sudo zypper ref
+zypper ref
+sudo zypper install gh
+zypper install gh"
+t_case 'zypper: the person is told to expect the system'"'"'s own questions'
+assert_contains "$IO" "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
+t_cleanup
+
+# The questions need the person's terminal, not the script on standard input.
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_VERSION='4.14.0' STDIN_DUMP="$T_TMP/stdin-seen")
+answers y MARKER-FROM-TERMINAL
+run_install --no-start
+t_case 'dnf: the gh steps are attached to the terminal (they can ask their questions)'
+assert_contains "$(cat "$T_TMP/stdin-seen")" 'MARKER-FROM-TERMINAL'
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_VERSION='4.14.0')
+answers y
+run_install --dry-run --no-start
+t_case 'dnf dry run: prints the commands, runs none'
+assert_contains "$IO" 'config-manager --add-repo'
+assert_eq "$(cat "$PM_LOG")" ''
+EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 
 mk_world; mk_pm pacman; mk_sudo
@@ -624,18 +713,21 @@ foreign_case() {
     t_case "$label: every file is left untouched"
     assert_eq "$(etc_sums)" "$before"
     t_case "$label: says plainly it was left alone"
-    assert_contains "$IO" "that I did not make, so I have left it alone"
+    assert_contains "$IO" "I found an existing set-up for GitHub's helper on this computer, or could not check for one, so I have left it alone."
+    assert_not_contains "$IO" 'that I did not make'
     t_case "$label: points to GitHub's own instructions"
     assert_contains "$IO" 'docs/install_linux.md'
     t_case "$label: carries on and exits 0"
     assert_rc "$IRC" 0
     t_case "$label: nothing is added, enabled or installed through it"
-    assert_not_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+    assert_not_contains "$(cat "$PM_LOG")" 'wget'
+    assert_not_contains "$(cat "$PM_LOG")" 'sudo tee'
     assert_not_contains "$(cat "$PM_LOG")" 'github-cli.list'
     assert_not_contains "$(cat "$PM_LOG")" 'config-manager'
     assert_not_contains "$(cat "$PM_LOG")" 'addrepo'
     assert_not_contains "$(cat "$PM_LOG")" 'modifyrepo'
-    assert_not_contains "$(cat "$PM_LOG")" 'install -y gh'
+    assert_not_contains "$(cat "$PM_LOG")" 'apt install gh'
+    assert_not_contains "$(cat "$PM_LOG")" 'dnf install gh'
     assert_not_contains "$(cat "$PM_LOG")" 'zypper install gh'
     t_case "$label: the scan asked no package manager anything"
     assert_not_contains "$(cat "$PM_LOG")" 'repolist'
@@ -650,20 +742,10 @@ foreign_case() {
     t_cleanup
 }
 
-# apt, no trace anywhere: GitHub's documented steps, no marker, nothing else.
+# apt, no trace anywhere: no marker or other state file is written.
 mk_world; mk_apt
 answers y
 run_install --no-start
-t_case 'gh no trace: the key is fetched and the official source written'
-assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
-assert_contains "$(cat "$PM_LOG")" 'github-cli.list'
-t_case 'gh no trace: key and source are created readable (install -m 0644), as the guide leaves them'
-assert_contains "$(cat "$PM_LOG")" 'install -m 0644'
-assert_contains "$(cat "$PM_LOG")" 'githubcli-archive-keyring.gpg'
-t_case 'gh no trace: the folders are made 755, as the guide does'
-assert_contains "$(cat "$PM_LOG")" 'mkdir -p -m 755'
-t_case 'gh no trace: gh is installed after the source is added'
-assert_contains "$(tail -3 "$PM_LOG")" 'install -y gh'
 t_case 'gh no trace: no marker or other state file is written for it'
 [ -z "$(find "$HOME/.local/state" -name 'github*' 2>/dev/null)" ] && t_ok || t_bad "$(find "$HOME/.local/state")"
 t_case 'gh no trace: the scan asked no package manager anything'
@@ -684,7 +766,7 @@ mkdir -p "$HOME/.local/state/son-of-anton"; printf '1 1 /nowhere\n' >"$HOME/.loc
 answers y
 run_install --no-start
 t_case 'gh old marker file: ignored, and the official steps run when there is no trace'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_contains "$(cat "$PM_LOG")" 'apt install gh -y'
 t_cleanup
 mk_world; mk_apt
 mkdir -p "$HOME/.local/state/son-of-anton" "$T_TMP/etc/etc/apt/sources.list.d"
@@ -767,7 +849,7 @@ foreign_case 'scan: a very large repo file mentioning gh-cli near the top'
 
 mk_world; mk_apt
 mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
-printf '#!/bin/sh\nexit 2\n' >"$T_TMP/bin/find"; chmod +x "$T_TMP/bin/find"
+printf '#!/bin/sh\nexit 2\n' >"$T_TMP/bin/ls"; chmod +x "$T_TMP/bin/ls"
 foreign_case 'scan: a listing command that errors counts as a trace'
 
 mk_world; mk_apt
@@ -775,12 +857,55 @@ mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"; printf 'harmless\n' >"$T_TMP/etc/e
 printf '#!/bin/sh\ncase "$*" in *-aqiE*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n' >"$T_TMP/bin/grep"; chmod +x "$T_TMP/bin/grep"
 foreign_case 'scan: a reading command that errors counts as a trace'
 
+# A large folder, with the system's temporary folder unusable (no temp files can
+# be made, so nothing may depend on them).
+big_repo_dir() {  # fills $T_TMP/etc/etc/yum.repos.d with 5000 harmless entries
+    local d="$T_TMP/etc/etc/yum.repos.d" i
+    mkdir -p "$d"
+    for i in $(seq 1 5000); do : >"$d/an-ordinary-repository-file-with-a-rather-long-name-number-$i.repo"; done
+}
+# The scan functions on their own, run with the temporary folder unusable.
+scan_status() {  # prints 0 (trace) or 1 (clean), as gh_has_trace says
+    sed -n '/^GH_TRACE_RE=/,/^gh_left_alone/p' "$INSTALL" | sed '$d' >"$T_TMP/scan.sh"
+    (cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" TMPDIR="$T_TMP/ro" SOA_ETC="$T_TMP/etc" bash -c '. "$1"; etc_path() { printf "%s%s\n" "$SOA_ETC" "$1"; }; gh_has_trace; echo "scan=$?"' _ "$T_TMP/scan.sh" 2>&1 | tail -1)
+}
+if [ "$(id -u)" -ne 0 ]; then
+    mk_world; mk_pm dnf; mk_sudo
+    big_repo_dir
+    printf '[x]\nbaseurl=https://cli.github.com/packages/rpm\n' >"$T_TMP/etc/etc/yum.repos.d/zzz-the-very-last-entry.repo"
+    mkdir "$T_TMP/ro"; chmod 500 "$T_TMP/ro"
+    t_case 'scan: 5000 entries, no temp files possible, a trace in the last entry: found'
+    assert_eq "$(scan_status)" 'scan=0'
+    t_cleanup
+
+    mk_world; mk_pm dnf; mk_sudo
+    big_repo_dir
+    mkdir "$T_TMP/ro"; chmod 500 "$T_TMP/ro"
+    t_case 'scan: 5000 entries, no temp files possible, no trace: clean'
+    assert_eq "$(scan_status)" 'scan=1'
+    EXTRA_ENV=(TMPDIR="$T_TMP/ro" PM_VERSION='4.14.0')
+    answers y
+    run_install --no-start
+    t_case 'scan: 5000 entries, no temp files possible, no trace: the guide steps run'
+    assert_contains "$(cat "$PM_LOG")" 'sudo dnf install gh'
+    EXTRA_ENV=(X_UNUSED=1)
+    t_cleanup
+
+    mk_world; mk_pm dnf; mk_sudo
+    mkdir -p "$T_TMP/etc/etc/yum.repos.d/sub"; : >"$T_TMP/etc/etc/yum.repos.d/sub/a.repo"; chmod 000 "$T_TMP/etc/etc/yum.repos.d/sub"
+    foreign_case 'scan: a folder inside the listing that cannot be read counts as a trace'
+fi
+mk_world; mk_pm dnf; mk_sudo
+mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf 'harmless\n' >"$T_TMP/etc/etc/yum.repos.d/a.repo"
+printf '#!/bin/sh\ncase "$*" in *yum.repos.d*) echo a.repo; exit 1 ;; esac\nexec /usr/bin/ls "$@"\n' >"$T_TMP/bin/ls"; chmod +x "$T_TMP/bin/ls"
+foreign_case 'scan: a listing that fails part-way counts as a trace'
+
 # A parent that is simply missing is proof of absence: a normal install.
 mk_world; mk_apt
 answers y
 run_install --no-start
 t_case 'scan: folders that provably do not exist are not a trace'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_contains "$(cat "$PM_LOG")" 'apt install gh -y'
 t_cleanup
 
 # The scan runs no package manager and writes nothing, in a normal and a dry run.
@@ -801,7 +926,7 @@ answers y
 run_install --no-start
 t_case 'scan: the package manager list is never consulted (files only), so no files means no trace'
 assert_not_contains "$(cat "$PM_LOG")" 'repolist'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_contains "$(cat "$PM_LOG")" 'sudo dnf install gh'
 EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 
@@ -810,11 +935,14 @@ mk_world; mk_pm dnf; mk_sudo
 EXTRA_ENV=(PM_VERSION='dnf5 version 5.2.1')
 answers y
 run_install --no-start
-t_case 'dnf5 no trace: uses dnf5-plugins and addrepo --from-repofile'
-assert_contains "$(cat "$PM_LOG")" 'config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'dnf5 no trace: installs gh with no extra restriction'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
-assert_not_contains "$(cat "$PM_LOG")" '--repo'
+t_case 'dnf5: exactly the guide'"'"'s commands, in order, nothing else'
+assert_eq "$(log_from 'dnf --version')" "dnf --version
+sudo dnf install dnf5-plugins
+dnf install dnf5-plugins
+sudo dnf config-manager addrepo --from-repofile=$RPMURL
+dnf config-manager addrepo --from-repofile=$RPMURL
+sudo dnf install gh
+dnf install gh"
 EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 
@@ -841,9 +969,9 @@ t_cleanup
 mk_world; mk_pm pacman; mk_sudo
 answers y
 run_install --no-start
-t_case 'pacman: still uses github-cli, and says it is community-maintained'
+t_case 'pacman: still uses github-cli, and says it is community-supported'
 assert_contains "$(cat "$PM_LOG")" 'github-cli'
-assert_contains "$IO" 'community-maintained'
+assert_contains "$IO" 'community-supported'
 t_cleanup
 
 # ---------------------------------------------------------------- --check

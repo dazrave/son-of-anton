@@ -163,8 +163,8 @@ t_case 'the helper section keeps the installer file when it fails'
 assert_contains "$text" '--yes --no-start && rm -f "$SOA_INSTALLER"'
 t_case 'it tells the helper to repeat the download after a restart'
 assert_contains "$text" 'repeat the download step'
-t_case 'Arch is described as community-maintained, not GitHub-owned'
-assert_contains "$text" "Arch's community-maintained package"
+t_case 'Arch is described as community-supported, not GitHub-owned'
+assert_contains "$text" "Arch's community-supported package"
 t_case 'the Windows shortcut is described as made after first-time setup'
 assert_contains "$text" 'after this first-time setup finishes'
 t_case 'the old wrong claim is gone'
