@@ -124,6 +124,10 @@ for d in notes/daily notes/topics notes/incidents devices projects memory; do
     case "$a" in *"$d"*) ;; *) ok=0 ;; esac
 done
 assert_eq "$ok" 1
+t_case 'template: AGENTS.md says folder settings must be plain folders inside the brain'
+assert_contains "$a" 'no `..`'
+t_case 'template: AGENTS.md says unsafe settings fall back to the defaults'
+assert_contains "$a" 'uses the'
 t_case 'template: every note folder has a README'
 ok=1
 for d in notes/daily notes/topics notes/incidents devices projects memory; do

@@ -403,7 +403,7 @@ git -C "$BR" checkout -q -b feature
 printf 'f\n' >"$BR/notes/daily/f.md"
 out="$(save 'yn')"
 t_case 'upstream: a branch that is not online yet says so'
-assert_contains "$out" 'does not exist on GitHub yet'
+assert_contains "$out" 'is not there yet'
 t_case 'upstream: it is not reported as already sent'
 assert_not_contains "$out" 'already on GitHub'
 t_case 'upstream: the destination is shown with its branch'
@@ -456,5 +456,120 @@ t_case 'rename: moving a file in from outside the notes is refused'
 assert_contains "$out" 'already lined up'
 t_case 'rename: and the move is left staged, untouched'
 assert_eq "$(git -C "$BR" diff --cached --name-status --no-renames | sort | tr '\n' ' ')" "$(printf 'A\tnotes/daily/app.txt D\tcode/app.txt ')"
+
+
+# ---- more than one send address, or a different one than was shown ----
+new_world
+git init -q --bare "$T_TMP/second-place.git"
+git -C "$BR" config --add remote.origin.pushurl "$ORIGIN"
+git -C "$BR" config --add remote.origin.pushurl "$T_TMP/second-place.git"
+printf 'x\n' >"$BR/notes/daily/two.md"
+out="$(save 'yy')"
+t_case 'addresses: two send addresses are refused, not chosen between'
+assert_contains "$out" 'more than one place to send to'
+t_case 'addresses: nothing went to either'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)|$(git -C "$T_TMP/second-place.git" for-each-ref | wc -l | tr -d ' ')" '1|0'
+t_case 'addresses: the notes are still saved here'
+assert_contains "$(git -C "$BR" log -1 --format=%s)" 'Save notes'
+
+new_world
+git init -q --bare "$T_TMP/added-later.git"
+printf 'x\n' >"$BR/notes/daily/late-add.md"
+add_second() { case "$1" in Send*) git -C "$BR" config --add remote.origin.pushurl "$ORIGIN"; git -C "$BR" config --add remote.origin.pushurl "$T_TMP/added-later.git" ;; esac; }
+out="$(save_hooked add_second 'yy')"
+t_case 'addresses: a second address added while deciding stops the send'
+assert_contains "$out" 'address changed while you were deciding'
+t_case 'addresses: neither place received anything'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)|$(git -C "$T_TMP/added-later.git" for-each-ref | wc -l | tr -d ' ')" '1|0'
+
+# ---- the review is against the address that will really be used ----
+new_world
+git init -q --bare "$T_TMP/empty-dest.git"
+git -C "$BR" config remote.origin.pushurl "$T_TMP/empty-dest.git"
+printf 'x\n' >"$BR/notes/daily/fresh.md"
+out="$(save 'yn')"
+t_case 'review: an empty send address means the whole history is listed'
+assert_contains "$out" 'code/app.txt'
+t_case 'review: and it says the branch is not there yet'
+assert_contains "$out" 'is not there yet'
+t_case 'review: it is not called "already on GitHub"'
+assert_not_contains "$out" 'already on GitHub'
+save 'yy' >/dev/null
+t_case 'review: the whole approved history arrived at that address'
+assert_eq "$(git -C "$T_TMP/empty-dest.git" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+
+new_world
+git init -q --bare "$T_TMP/empty-dest2.git"
+git -C "$BR" config remote.origin.pushurl "$T_TMP/empty-dest2.git"
+out="$(save 'n')"
+t_case 'review: the fetch address having everything does not make a different send address "done"'
+assert_not_contains "$out" 'already on GitHub'
+t_case 'review: with nothing new it still lists all that would go'
+assert_contains "$out" 'notes/daily/a.md'
+
+new_world
+git clone -q --bare "$ORIGIN" "$T_TMP/same-dest.git"
+git -C "$BR" config remote.origin.pushurl "$T_TMP/same-dest.git"
+t_case 'review: a send address that really holds everything is confirmed'
+assert_contains "$(save 'n')" 'already on GitHub'
+
+t_case 'review: a send address that cannot be reached is not guessed at'
+new_world
+git -C "$BR" config remote.origin.pushurl "$T_TMP/nowhere-at-all.git"
+printf 'x\n' >"$BR/notes/daily/u.md"
+out="$(save 'yy')"
+assert_contains "$out" 'could not reach GitHub to see what is already there'
+
+# ---- merges are inspected against every parent ----
+new_world
+git -C "$BR" checkout -q -b side
+printf 'side\n' >"$BR/notes/daily/a.md"; git -C "$BR" commit -q -am side
+git -C "$BR" checkout -q main
+printf 'main\n' >"$BR/notes/daily/a.md"; git -C "$BR" commit -q -am mainchange
+git -C "$BR" merge -q side >/dev/null 2>&1
+printf 'password: hunter22x\n' >"$BR/notes/daily/a.md"
+git -C "$BR" add notes/daily/a.md && git -C "$BR" commit -q --no-edit
+printf 'x\n' >"$BR/notes/daily/after-merge.md"
+remote_before="$(git -C "$ORIGIN" rev-parse main)"
+out="$(save 'yy')"
+t_case 'merge: a password that exists only in the merge result stops the send'
+assert_contains "$out" 'looks private'
+t_case 'merge: the file is named'
+assert_contains "$out" 'notes/daily/a.md'
+t_case 'merge: nothing was sent'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$remote_before"
+
+new_world
+git -C "$BR" checkout -q -b side2
+printf 'side\n' >"$BR/notes/daily/s.md"; git -C "$BR" add -A; git -C "$BR" commit -q -m side
+git -C "$BR" checkout -q main
+printf 'mainside\n' >"$BR/notes/daily/m.md"; git -C "$BR" add -A; git -C "$BR" commit -q -m mainside
+git -C "$BR" merge -q --no-edit side2 >/dev/null 2>&1
+printf 'x\n' >"$BR/notes/daily/after2.md"
+out="$(save 'yn')"
+t_case 'merge: a clean merge is listed with its files (the side save and the merge, once each)'
+assert_eq "$(printf '%s\n' "$out" | grep -c 'notes/daily/s.md')" 2
+
+# ---- an AI that starts while the person decides ----
+new_world
+printf 'x\n' >"$BR/notes/daily/ai-late.md"
+sleep 30 & holder=$!
+start_ai() { case "$1" in Send*) chat_register "$holder" "$BR" claude ;; esac; }
+out="$(save_hooked start_ai 'yy')"
+t_case 'active: an AI appearing during the send question stops the send'
+assert_contains "$out" 'An AI started working in your brain'
+t_case 'active: and nothing reached GitHub'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+rm -rf "$(state_dir)/running"
+
+# ---- long lists are shown in full ----
+new_world
+for n in $(seq 1 30); do printf 'n\n' >"$BR/notes/daily/file$n.md"; done
+out="$(save 'ykn')"
+t_case 'list: every file is shown, not only the first few'
+assert_contains "$out" 'notes/daily/file30.md'
+t_case 'list: a long list pauses for the person to read'
+assert_contains "$out" 'Press any key for more'
 
 t_finish

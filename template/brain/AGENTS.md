@@ -18,6 +18,11 @@ given here as examples:
 
 Never write notes anywhere else: only these folders are saved and shared.
 
+A folder setting must be a plain folder inside this brain: no full path
+(nothing starting with `/`), no `..`, and no link that points outside the
+brain. Son of Anton ignores any setting that breaks these rules and uses the
+default folder instead, so notes written anywhere else are not saved.
+
 The rules:
 
 1. **Log every session.** Add or extend a dated note in the notes folder, in a

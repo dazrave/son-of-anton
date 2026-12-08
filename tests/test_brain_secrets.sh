@@ -31,11 +31,23 @@ expect_secret 'AKIAABCDEFGH12345678'
 expect_secret '-----BEGIN RSA PRIVATE KEY-----'
 expect_secret 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9'
 
+# a quoted value is read whole before it is judged
+expect_secret 'password="TODO realPassword123"'
+expect_secret 'password="<placeholder> realPassword123"'
+expect_secret 'password="${VAR} realPassword123"'
+expect_secret "password='CHANGEME realPassword123'"
+expect_secret 'password="xxxx realPassword123"'
+expect_secret 'password: <placeholder> realPassword123'
+expect_secret 'password: "unterminated realPassword123'
+expect_secret "token: 'abc"
+
 # placeholders that are the whole value
 expect_fine 'password: $VAR'
 expect_fine 'password=${DB_PASS}'
 expect_fine 'token: <your token here>'
 expect_fine 'password: "<placeholder>"'
+expect_fine "password: '\${DB_PASS}'"
+expect_fine 'password: "CHANGEME"'
 expect_fine 'api_key={{ key }}'
 expect_fine 'secret=xxxxxxxx'
 expect_fine 'password=YOUR_PASSWORD'

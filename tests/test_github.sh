@@ -250,7 +250,7 @@ assert_contains "$out" 'full path'
 # ---- make a new one (case 7) ----
 t_case 'new: folder is made from the starter files'
 fresh_home; signed_in
-keys '2\ny' | brain_link_step >/dev/null
+keys '2\nyy' | brain_link_step >/dev/null
 assert_file "$HOME/Work/my-brain/AGENTS.md"
 t_case 'new: every note folder has its README'
 assert_file "$HOME/Work/my-brain/notes/incidents/README.md"
@@ -419,10 +419,10 @@ assert_contains "$out" 'could not connect GitHub to your notes'
 # ---- a local brain can get a private copy later ----
 t_case 'online: a local brain gets a private copy from Settings'
 fresh_home; signed_in; keys '3' | brain_link_step >/dev/null
-out="$(keys '\n' | brain_make_online_copy)"
+out="$(keys '\ny' | brain_make_online_copy)"
 assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" rev-parse main 2>/dev/null)" "$(git -C "$HOME/Work/brain" rev-parse HEAD)"
 t_case 'online: it says it is private and sent'
-assert_contains "$out" 'Made a private copy on GitHub'
+assert_contains "$out" 'Made an empty private copy on GitHub'
 t_case 'online: the call asked for a private copy'
 assert_contains "$(gh_calls)" '--private'
 t_case 'online: afterwards the brain is linked for later saves'
@@ -440,8 +440,92 @@ fresh_home; signed_in; mkdir -p "$HOME/Work/empty"; git init -q "$HOME/Work/empt
 assert_contains "$(keys '\n' | brain_make_online_copy)" 'Nothing is saved in your brain yet'
 t_case 'online: a copy that cannot be filled says it is empty, not "already there"'
 fresh_home; signed_in; keys '3' | brain_link_step >/dev/null
-out="$(keys '\n' | STUB_GH_REMOTE_REJECT=1 brain_make_online_copy)"
+out="$(keys '\ny' | STUB_GH_REMOTE_REJECT=1 brain_make_online_copy)"
 assert_contains "$out" 'still empty'
+# ---- the private copy goes through the same review ----
+eval "$(declare -f ui_confirm | sed '1s/^ui_confirm/real_ui_confirm/')"
+CONFIRM_HOOK=''
+ui_confirm() { [ -n "$CONFIRM_HOOK" ] && "$CONFIRM_HOOK" "$1"; real_ui_confirm "$@"; }
+local_brain() { fresh_home; signed_in; keys '3' | brain_link_step >/dev/null; BRN="$HOME/Work/brain"; }
+
+local_brain
+printf 'password: hunter22x\n' >"$BRN/notes/daily/old.md"
+git -C "$BRN" add -f notes/daily/old.md && git -C "$BRN" commit -q -m old
+git -C "$BRN" rm -q notes/daily/old.md && git -C "$BRN" commit -q -m 'gone again'
+out="$(keys '\ny' | brain_make_online_copy)"
+t_case 'online: a secret in old history stops the upload'
+assert_contains "$out" 'looks private'
+t_case 'online: the copy stays empty'
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+t_case 'online: and the message says it is still empty'
+assert_contains "$out" 'still empty'
+
+local_brain
+printf 'unrelated\n' >"$BRN/stuff.txt"; git -C "$BRN" add stuff.txt && git -C "$BRN" commit -q -m unrelated
+out="$(keys '\nn' | brain_make_online_copy)"
+t_case 'online: unrelated content is listed before anything is sent'
+assert_contains "$out" 'stuff.txt'
+t_case 'online: a no leaves the copy empty'
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+t_case 'online: a no says the copy is still empty'
+assert_contains "$out" 'still empty'
+t_case 'online: Enter alone is not a yes for an existing brain'
+local_brain
+keys '\n\n' | brain_make_online_copy >/dev/null
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+
+local_brain
+sleep 30 & holder=$!
+chat_register "$holder" "$BRN" claude
+reset_log
+out="$(keys '\ny' | brain_make_online_copy)"
+t_case 'online: an AI in the brain stops the copy being made'
+assert_contains "$out" 'An AI is working in your brain'
+t_case 'online: nothing was created on GitHub'
+assert_eq "$(gh_calls | grep -c 'create')" 0
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$(state_dir)/running"
+
+local_brain
+sleep 30 & holder=$!
+start_ai() { case "$1" in Send*|Review*) chat_register "$holder" "$BRN" claude ;; esac; }
+CONFIRM_HOOK=start_ai
+out="$(keys '\ny' | brain_make_online_copy)"
+CONFIRM_HOOK=''
+t_case 'online: an AI starting while the person decides stops the upload'
+assert_contains "$out" 'An AI started working in your brain'
+t_case 'online: and the copy stays empty'
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$(state_dir)/running"
+
+t_case 'status: an address that is set up but empty is not called a copy'
+local_brain
+git init -q --bare "$T_TMP/emptyorigin.git"
+git -C "$BRN" remote add origin "$T_TMP/emptyorigin.git"
+out="$(keys 'n' | brain_make_online_copy)"
+assert_contains "$out" 'not all there yet'
+t_case 'status: it offers to review and send'
+assert_contains "$out" 'Review and send them now?'
+t_case 'status: saying yes goes through the review'
+out="$(keys 'yy' | brain_make_online_copy)"
+assert_eq "$(git -C "$T_TMP/emptyorigin.git" rev-parse main 2>/dev/null)" "$(git -C "$BRN" rev-parse HEAD)"
+
+# ---- name scope ----
+t_case 'name: everywhere with no brain still states its scope'
+fresh_home
+git config --global user.name 'Before'
+assert_contains "$(keys 'After\n' | setup_git_name_change)" 'every code project on this computer'
+t_case 'name: everywhere while the brain has its own name explains and offers to drop it'
+local_brain
+git -C "$BRN" config user.name 'Brain Only'
+out="$(keys '2Shared\ny' | setup_git_name_change)"
+assert_contains "$out" 'has its own name (Brain Only)'
+t_case 'name: saying yes removes the brain-only name'
+assert_eq "$(git -C "$BRN" config --local user.name 2>/dev/null)|$(git -C "$BRN" config user.name)" '|Shared'
+t_case 'name: saying no keeps it and says so'
+git -C "$BRN" config user.name 'Brain Only'
+out="$(keys '2Other\nn' | setup_git_name_change)"
+assert_contains "$out" 'keeps its own name'
+
 t_case 'online: Brain settings offers it'
 assert_contains "$(keys '0' | brain_settings)" 'Make a private copy on GitHub'
 

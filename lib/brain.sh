@@ -290,23 +290,24 @@ _BRAIN_SECRET_2='sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|eyJ[
 # shellcheck disable=SC2016
 _BRAIN_RE_VAR='^\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$'
 
-# Is the whole value V a placeholder (REST = the text after it on the line)?
-# Only a value that IS a placeholder counts; a placeholder word inside a
-# longer value does not.
+# Is the whole value V a placeholder? REST = the text after it on the line;
+# QUOTED = 1 when V was a complete quoted value (its spaces are part of it).
+# Only a value that IS a placeholder is exempt; a placeholder word inside a
+# longer value is not.
 _brain_whole_placeholder() {
-    local v="$1" rest="$2" full after
-    v="${v#[\"\']}"
-    v="${v%[\"\',;.]}"
+    local v="$1" rest="$2" quoted="$3" full after
+    [ "$quoted" = 1 ] || v="${v%[\"\',;.]}"
     [[ "$v" =~ $_BRAIN_RE_VAR ]] && return 0
     [[ "$v" =~ ^[xX*]+$ ]] && return 0
     [[ "$v" =~ ^YOUR_[A-Z0-9_]*$ ]] && return 0
     case "${v,,}" in changeme|redacted|todo) return 0 ;; esac
     # shellcheck disable=SC2088
-    case "$v" in /*|./*|../*|'~/'*) return 0 ;; esac
-    full="$v$rest"
+    case "$v" in /*|./*|../*|'~/'*) [[ "$v" != *[[:space:]]* ]] && return 0 ;; esac
+    full="$v"
+    [ "$quoted" = 1 ] || full="$v$rest"
     case "$v" in
-        '<'*) case "$full" in *'>'*) after="${full#*>}"; [[ -z "$after" || "$after" == [[:space:]]* ]] && return 0 ;; esac ;;
-        '{{'*) case "$full" in *'}}'*) after="${full#*'}}'}"; [[ -z "$after" || "$after" == [[:space:]]* ]] && return 0 ;; esac ;;
+        '<'*) case "$full" in *'>'*) after="${full#*>}"; [[ "$after" =~ ^[[:space:]]*[,\;.]?[[:space:]]*$ ]] && return 0 ;; esac ;;
+        '{{'*) case "$full" in *'}}'*) after="${full#*'}}'}"; [[ "$after" =~ ^[[:space:]]*[,\;.]?[[:space:]]*$ ]] && return 0 ;; esac ;;
     esac
     return 1
 }
@@ -321,10 +322,32 @@ _brain_dummy_token() {
     [[ "$b" =~ ^[xX*]+$ ]]
 }
 
-# Does LINE hold a "password: value" style secret? (words matched without
-# regard to case; the value is looked at as typed)
+# The value after a key, read whole: a quoted value runs to its closing quote.
+# Sets BRAIN_VAL, BRAIN_VAL_REST and BRAIN_VAL_QUOTED, and BRAIN_VAL_END (where
+# reading goes on). Status 1 = could not be read cleanly (an open quote).
+_brain_read_value() {
+    local line="$1" at="$2" q inner
+    BRAIN_VAL_QUOTED=0
+    q="${line:at:1}"
+    if [ "$q" = '"' ] || [ "$q" = "'" ]; then
+        inner="${line:at+1}"
+        case "$inner" in *"$q"*) ;; *) return 1 ;; esac
+        BRAIN_VAL="${inner%%"$q"*}"
+        BRAIN_VAL_END=$((at + 1 + ${#BRAIN_VAL} + 1))
+        BRAIN_VAL_QUOTED=1
+    else
+        BRAIN_VAL="${line:at}"
+        BRAIN_VAL="${BRAIN_VAL%%[[:space:]]*}"
+        BRAIN_VAL_END=$((at + ${#BRAIN_VAL}))
+    fi
+    BRAIN_VAL_REST="${line:BRAIN_VAL_END}"
+}
+
+# Does LINE hold a "password: value" style secret? (key words matched without
+# regard to case; the value is looked at as typed). A value that cannot be
+# read cleanly counts as a possible password.
 _brain_line_secret_kv() {
-    local line="$1" low rest m start off=0 val
+    local line="$1" low rest m start off=0 val at
     low="${line,,}"
     [ "${#low}" -eq "${#line}" ] || line="$low"
     while [[ "${low:off}" =~ $_BRAIN_SECRET_1 ]]; do
@@ -332,11 +355,13 @@ _brain_line_secret_kv() {
         rest="${low:off}"
         rest="${rest%%"$m"*}"
         start=$((off + ${#rest}))
-        off=$((start + ${#m}))
         m="${line:start:${#m}}"
         val="${m#*[:=]}"
         val="${val#"${val%%[![:space:]]*}"}"
-        _brain_whole_placeholder "$val" "${line:off}" || return 0
+        at=$((start + ${#m} - ${#val}))
+        _brain_read_value "$line" "$at" || return 0
+        off="$BRAIN_VAL_END"
+        _brain_whole_placeholder "$BRAIN_VAL" "$BRAIN_VAL_REST" "$BRAIN_VAL_QUOTED" || return 0
     done
     return 1
 }
