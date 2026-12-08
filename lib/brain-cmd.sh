@@ -29,6 +29,10 @@ _bsave_out() { printf '%s\n' "$1"; }
 _bsave_err() { printf '%s\n' "$1" >&2; }
 _bsave_note() { _bsave_err "  $1"; }
 
+# How long soa save waits for the brain lock: SOA_SAVE_LOCK_WAIT, a plain
+# whole number of seconds (0 to 3600, checked before use), else 20.
+_bsave_wait() { soa_num "${SOA_SAVE_LOCK_WAIT:-}" 0 3600 20; }
+
 _bsave_usage() {
     cat >&2 <<'EOF'
 Usage: soa save "what changed"
@@ -37,9 +41,12 @@ Usage: soa save "what changed"
 EOF
 }
 
-# The brain this command works on.
-# SOA_BRAIN: when the launcher lets a chat name the brain it is in, hook that
-# in HERE (and only here). Until then it is the configured brain.
+# The brain this command works on: the configured brain. NOT the only place
+# that works out "the brain": brain_conf_get (_brain_conf_raw),
+# brain_subdir_check, brain_canonical, brain_update_at_launch,
+# brain_save_notes, _bvalues_put_locked and _brain_make_in_locked read
+# brain_dir() themselves (docs/CONTRACTS.md section 23 has the list for the
+# change that makes them all follow SOA_BRAIN).
 _bsave_brain() { brain_dir; }
 
 # One line, control characters taken out, at most SOA_SAVE_MAX_DESC characters.
@@ -77,7 +84,9 @@ _bsave_refuse_private() {
 _bsave_save_locked() {
     local dir="$1" desc="$2" rc
     BSAVE_SAVED=0 BSAVE_FINISHED=0
+    brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
+    _bsave_say_recovered
     if brain_join_chat_open "$dir"; then
         _bsave_finish_join "$dir" || return $?
         BSAVE_FINISHED=1
@@ -94,15 +103,22 @@ _bsave_save_locked() {
     fi
     _brain_plan_files "$dir"
     [ "${#BRAIN_LEFT_OUT[@]}" -eq 0 ] || { _bsave_refuse_private "$dir" "${BRAIN_LEFT_OUT[@]}"; return 4; }
+    BSAVE_NESTED=("${BRAIN_NESTED[@]}") BSAVE_OTHER=("${BRAIN_OTHER[@]}")
+    _bsave_stale_check "$dir" || return $?
     if _brain_save_has_lfs "$dir"; then
         _bsave_err 'This brain keeps some large files in a separate store, which soa save cannot send. Nothing was saved. Tell the person.'
         return 1
     fi
     [ "${#BRAIN_SAVE_FILES[@]}" -gt 0 ] || return 0
-    _brain_stage_existing "$dir" || { _bsave_err 'The notes could not be saved just now.'; return 1; }
-    brain_git -C "$dir" --literal-pathspecs commit --only --no-verify --quiet -m "$desc" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1
+    _brain_stage_existing "$dir"
     rc=$?
-    [ "$rc" -eq 0 ] || { _bsave_err 'The notes could not be saved (check the name and email in Settings, GitHub sign-in).'; return 1; }
+    if [ "$rc" -eq 2 ]; then
+        _bsave_err 'Nothing was saved, because a folder here has its own history and cannot be saved as notes:'
+        brain_join_list _bsave_note '' "${BRAIN_GITLINKS[@]}"
+        return 1
+    fi
+    [ "$rc" -eq 0 ] || { _bsave_err 'The notes could not be saved just now.'; return 1; }
+    _brain_commit_files "$dir" "$desc" || { _bsave_err "$(_brain_commit_fail_text)"; return 1; }
     BSAVE_SAVED="${#BRAIN_SAVE_FILES[@]}"
     return 0
 }
@@ -126,7 +142,7 @@ _bsave_place() {
 }
 
 # The saves that would travel are reviewed exactly as Save my notes reviews
-# them. Without a person to look, only note folders and brain.conf may go.
+# them. Without a person to look, only note folders and the top-level files in SOA_BRAIN_SAVED_TOP may go.
 _bsave_review() {
     local dir="$1" p
     BSAVE_PRIVATE=()
@@ -134,7 +150,7 @@ _bsave_review() {
     if [ "${#BRAIN_OUT_PRIVATE[@]}" -gt 0 ]; then BSAVE_PRIVATE=("${BRAIN_OUT_PRIVATE[@]}"); return 4; fi
     if [ "$BRAIN_OUT_LFS" = 1 ]; then BSAVE_KEPT='some large files are kept in a separate store, so the person must send these with their own git tool.'; return 1; fi
     for p in "${BRAIN_OUT_OUTSIDE_PATHS[@]}"; do
-        [ "$p" = brain.conf ] && continue
+        _brain_is_saved_top "$p" && continue
         BSAVE_KEPT='some saves waiting to go hold more than notes, so the person needs to check them in Settings, Save my notes now.'
         return 1
     done
@@ -148,16 +164,17 @@ _bsave_record_locked() { _brain_push_record "$@"; }
 # BSAVE_KEPT, BSAVE_JOINED. Status as soa save's own.
 _bsave_send() {
     local dir="$1" try rc sha
-    BSAVE_SENT=0 BSAVE_KEPT='' BSAVE_JOINED=0
+    BSAVE_SENT=0 BSAVE_KEPT='' BSAVE_JOINED=0 BSAVE_BOTH=()
     _bsave_place "$dir" || return 0
     for try in 1 2 3; do
         BRAIN_JOIN_TIP=''
         brain_join_fetch "$dir" || { BSAVE_KEPT='GitHub could not be reached just now. It will go with the next save.'; return 0; }
-        soa_with_lock brain "${SOA_SAVE_LOCK_WAIT:-20}" brain_join_locked "$dir"
+        soa_with_lock brain "$(_bsave_wait)" brain_join_locked "$dir"
         rc=$?
         brain_join_after_signal
         case "$rc" in
-            0) [ "${BRAIN_JOIN_DID:-none}" = none ] || BSAVE_JOINED=$((BSAVE_JOINED + BRAIN_JOIN_THEIRS)) ;;
+            0) [ "${BRAIN_JOIN_DID:-none}" = none ] || BSAVE_JOINED=$((BSAVE_JOINED + BRAIN_JOIN_THEIRS))
+               BSAVE_BOTH+=("${BRAIN_JOIN_BOTH[@]}") ;;
             75) return 75 ;;
             *) BSAVE_JOIN_RC="$rc"; return $((100 + rc)) ;;
         esac
@@ -173,8 +190,8 @@ _bsave_send() {
         [ "$rc" -ne 4 ] || return 4
         [ "$rc" -eq 0 ] || return 0
         if _brain_push_send "$dir" "$BRAIN_DEST_RAW" "$BRAIN_DEST_BRANCH" "$sha"; then
-            BSAVE_SENT="${#BRAIN_OUT_COMMITS[@]}"
-            soa_with_lock brain "${SOA_SAVE_LOCK_WAIT:-20}" _bsave_record_locked "$dir" "$BRAIN_DEST_RAW" \
+            BSAVE_SENT="${BRAIN_PUSH_NEW:-${#BRAIN_OUT_COMMITS[@]}}"
+            soa_with_lock brain "$(_bsave_wait)" _bsave_record_locked "$dir" "$BRAIN_DEST_RAW" \
                 "$BRAIN_DEST_BRANCH" "$sha" "$BRAIN_DEST_REMOTE" "$BRAIN_DEST_LOCAL"
             return 0
         fi
@@ -193,6 +210,24 @@ _bsave_saved_words() {
     else printf 'Nothing new to save'; fi
 }
 
+# 0 = proven that the saved set is on GitHub right now: nothing in it was left
+# unsaved, and the online tip just checked is this computer's HEAD or has it.
+_bsave_proven_online() {
+    local dir sha
+    [ "${#BSAVE_NESTED[@]}" -eq 0 ] || return 1
+    [ "${BSAVE_SAVED:-0}" -eq 0 ] || return 1
+    [ -n "${BRAIN_JOIN_TIP:-}" ] || return 1
+    dir="$(_bsave_brain)"
+    sha="$(brain_git -C "$dir" rev-parse -q --verify HEAD)" || return 1
+    brain_git -C "$dir" merge-base --is-ancestor "$sha" "$BRAIN_JOIN_TIP" 2>/dev/null
+}
+
+# What was left out and why, on standard output, after the main line.
+_bsave_extras_out() {
+    local line BRAIN_NESTED=("${BSAVE_NESTED[@]}") BRAIN_OTHER=("${BSAVE_OTHER[@]}")
+    while IFS= read -r line; do _bsave_out "$line"; done < <(_brain_extras_lines)
+}
+
 _bsave_report() {
     local rc="$1" words joined=''
     words="$(_bsave_saved_words)"
@@ -200,7 +235,9 @@ _bsave_report() {
     case "$rc" in
         0)  if [ "$BSAVE_SENT" -gt 0 ]; then _bsave_out "$words. Sent $BSAVE_SENT save(s) to $BRAIN_DEST_URL.$joined"
             elif [ -n "$BSAVE_KEPT" ]; then _bsave_out "$words. Kept on this computer: $BSAVE_KEPT$joined"
-            else _bsave_out "$words. Everything is already on GitHub.$joined"; fi
+            elif _bsave_proven_online; then _bsave_out "$words. Everything is already on GitHub.$joined"
+            else _bsave_out "$words.$joined"; fi
+            _bsave_extras_out
             return 0 ;;
         4)  _bsave_err "$words on this computer, but nothing was sent: something waiting to go looks private:"
             brain_join_list _bsave_note '' "${BSAVE_PRIVATE[@]}"
@@ -225,7 +262,7 @@ _bsave_report() {
 
 _bsave_run() {
     local dir="$1" desc="$2" rc
-    soa_with_lock brain "${SOA_SAVE_LOCK_WAIT:-20}" _bsave_save_locked "$dir" "$desc"
+    soa_with_lock brain "$(_bsave_wait)" _bsave_save_locked "$dir" "$desc"
     rc=$?
     case "$rc" in
         0) ;;
@@ -233,7 +270,16 @@ _bsave_run() {
         *) return "$rc" ;;
     esac
     _bsave_send "$dir"
-    _bsave_report $?
+    rc=$?
+    brain_seen_set "$dir"
+    _bsave_report "$rc"
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ "${#BSAVE_BOTH[@]}" -gt 0 ]; then
+        _bsave_out 'These notes were changed in both places and joined automatically:'
+        brain_join_list _bsave_out '  ' "${BSAVE_BOTH[@]}"
+        _bsave_out 'Read them again.'
+    fi
+    return "$rc"
 }
 
 soa_save_main() {

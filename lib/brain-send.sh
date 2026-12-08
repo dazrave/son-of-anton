@@ -156,7 +156,7 @@ _brain_explain_no_dest() {
 # Status 1 = could not find out, or the answer was inconsistent.
 _brain_remote_tip() {
     local dir="$1" want="refs/heads/$BRAIN_DEST_BRANCH" out line id name found=0 tip=''
-    out="$(run_limited "${SOA_NET_TIMEOUT:-20}" brain_git -C "$dir" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
+    out="$(run_limited "$(soa_net_secs 1)" brain_git -C "$dir" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         id="${line%%[[:space:]]*}"
@@ -179,7 +179,7 @@ _brain_have_commit() {
 _brain_fetch_tip() {
     local dir="$1" tip="$2"
     _brain_have_commit "$dir" "$tip" && return 0
-    run_limited "${SOA_NET_TIMEOUT:-20}" brain_git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags --no-recurse-submodules --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
+    run_limited "$(soa_net_secs 1)" brain_git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags --no-recurse-submodules --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
     _brain_have_commit "$dir" "$tip"
 }
 
@@ -352,15 +352,27 @@ _brain_review_all() {
 # 0 = sent, 1 = refused because GitHub moved on (BRAIN_PUSH_WHY=moved) or
 # could not reach it (BRAIN_PUSH_WHY=offline).
 _brain_push_send() {
-    local dir="$1" raw="$2" branch="$3" sha="$4" out rc
-    BRAIN_PUSH_WHY=''
+    local dir="$1" raw="$2" branch="$3" sha="$4" out rc line flag range old
+    BRAIN_PUSH_WHY='' BRAIN_PUSH_NEW=''
     out="$(mktemp)" || { BRAIN_PUSH_WHY=offline; return 1; }
-    run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) brain_git -C "$dir" -c push.followTags=false \
-        push --quiet --no-verify --no-follow-tags --no-recurse-submodules -- "$raw" "$sha:refs/heads/$branch" >"$out" 2>&1
+    run_limited "$(soa_net_secs 3)" brain_git -C "$dir" -c push.followTags=false \
+        push --porcelain --no-verify --no-follow-tags --no-recurse-submodules -- "$raw" "$sha:refs/heads/$branch" >"$out" 2>&1
     rc=$?
     if [ "$rc" -ne 0 ]; then
         BRAIN_PUSH_WHY=offline
         grep -qaiE 'rejected|non-fast-forward|fetch first' "$out" && BRAIN_PUSH_WHY=moved
+    else
+        # BRAIN_PUSH_NEW: how many saves GitHub did not have yet (another chat
+        # may have sent some or all of them a moment ago). Empty = not known.
+        while IFS= read -r line; do
+            case "$line" in $'='$'\t'*) BRAIN_PUSH_NEW=0 ;;
+                $' '$'\t'* | $'*'$'\t'*)
+                    IFS=$'\t' read -r flag _ range <<<"$line"
+                    old="${range%%..*}"
+                    if [ "$range" = "[new branch]" ]; then BRAIN_PUSH_NEW="$(brain_git -C "$dir" rev-list --count "$sha" 2>/dev/null)"
+                    elif [[ "$old" =~ ^[0-9a-f]{4,64}$ ]]; then BRAIN_PUSH_NEW="$(brain_git -C "$dir" rev-list --count "$old..$sha" 2>/dev/null)"; fi ;;
+            esac
+        done <"$out"
     fi
     rm -f "$out"
     return "$rc"

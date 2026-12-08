@@ -217,10 +217,28 @@ t_case 'kill: a hard kill can leave a join half done (git runs on)'
 assert_file "$BA/.git/soa-join-auto"
 git_stub_off
 out="$(on a brain_update_at_launch 2>&1)"
-t_case 'kill: the next start puts it back as it was'
+# Killed while git was still running: what git left was never fingerprinted,
+# so nothing is undone (it might hold edits): it waits as a chat's join.
+t_case 'kill (git still running): the next start undoes nothing and says why'
+assert_contains "$out" 'was cut short, and notes were changed since, so I left them as they are.'
+t_case 'kill (git still running): it waits as a join for a chat, never "nothing was lost"'
+assert_contains "$out" 'Start a chat and say: finish bringing my notes together.'
+assert_not_contains "$out" 'Nothing was lost'
+t_case 'kill (git still running): the marked note is still as git left it'
+grep -q '^<<<<<<<' "$BA/notes/topics/shared.md" && t_ok || t_bad 'markers gone'
+
+# Killed after git stopped (the fingerprint is written) and before the undo.
+clash_world
+before="$(snap_brain "$BA")"
+git_stub_on
+{ ( export STUB_GIT_ON=--abort STUB_GIT_DO="stop KILL $BASHPID"; on a brain_update_at_launch >/dev/null 2>&1 ); } 2>/dev/null
+git_stub_off
+t_case 'kill (after git stopped): the join is left open with its fingerprint'
+assert_eq "$(test -e "$BA/.git/MERGE_HEAD" && sed -n 3p "$BA/.git/soa-join-auto" | grep -c ' ')" 1
+out="$(on a brain_update_at_launch 2>&1)"
+t_case 'kill (after git stopped, nothing edited): the next start puts it back as it was'
 assert_contains "$out" 'was cut short. I put everything back as it was.'
+t_case 'kill (after git stopped, nothing edited): everything is as before'
 assert_eq "$(snap_brain "$BA" | grep -v MERGE_HEAD)" "$before"
-t_case 'kill: and then reports the clash plainly'
-assert_contains "$out" 'Start a chat and say: bring my notes together.'
 
 t_finish

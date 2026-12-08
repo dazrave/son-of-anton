@@ -89,4 +89,8 @@ done
 unset -f scratch_supported
 t_load
 
+t_case 'numbers: a hostile SCRATCH_SCAN_WAIT runs nothing'
+SCRATCH_SCAN_WAIT="a[\$(touch $T_TMP/pwned-scan)]" _scratch_cwd_scan >/dev/null 2>&1; SCRATCH_SCAN_WAIT=x _scratch_cwd_scan; t_case "numbers: and the scan still works with the default (0)"; assert_rc $? 0; t_case "numbers: (scan)"
+[ ! -e "$T_TMP/pwned-scan" ] && t_ok || t_bad 'the text was run'
+
 t_finish

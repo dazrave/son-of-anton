@@ -38,8 +38,8 @@ out="$(save 'yn')"
 assert_contains "$out" 'notes/daily/b.md'
 t_case 'save: lists changed existing files too'
 assert_contains "$out" 'notes/daily/a.md'
-t_case 'save: files outside the note folders are not offered'
-assert_not_contains "$out" 'code/app.txt'
+t_case 'save: files outside the note folders are not offered, only named as not saved'
+assert_contains "$out" $'1 other file(s) in this brain are not notes, so they were not saved:\n    code/app.txt'
 t_case 'save: makes one commit'
 assert_eq "$(count)" "$((before + 1))"
 t_case 'save: the commit holds only the note files'

@@ -83,6 +83,33 @@ done
 t_case 'static: the check itself finds a bare git call'
 printf 'x() {\n    git -C "$d" fetch\n}\n' >"$T_TMP/bad.sh"
 [ -n "$(bare_git_calls "$T_TMP/bad.sh")" ] && t_ok || t_bad 'not found'
+t_case 'static: the check also finds git kept in an array, after env, and after xargs'
+printf 'a() {\n    g=(git -C "$d")\n    "${g[@]}" fetch\n}\nb() { env FOO=1 git -C "$d" fetch; }\nc() { printf x | xargs git -C "$d" add; }\n' >"$T_TMP/bad2.sh"
+assert_eq "$(bare_git_calls "$T_TMP/bad2.sh" | cut -d: -f1 | tr '\n' ' ')" '2 5 6 '
+
+# ---- ssh never stops to ask ---------------------------------------------------
+new_world
+t_stub ssh <<'EOS'
+#!/bin/sh
+printf '%s\n' "$*" >>"$SSH_LOG"
+exit 255
+EOS
+export SSH_LOG="$T_TMP/ssh.log"
+: >"$SSH_LOG"
+git -C "$BA" remote set-url origin 'ssh://git@example.invalid/x.git'
+brain_git -C "$BA" fetch -q origin >/dev/null 2>&1
+t_case 'ssh: a network call runs ssh in batch mode (never a question)'
+assert_contains "$(cat "$SSH_LOG")" 'BatchMode=yes'
+: >"$SSH_LOG"
+GIT_SSH_COMMAND='ssh -o MyOwn=1' brain_git -C "$BA" fetch -q origin >/dev/null 2>&1
+t_case 'ssh: the person'"'"'s own GIT_SSH_COMMAND is kept as it is'
+assert_eq "$(grep -c BatchMode "$SSH_LOG")|$(grep -c MyOwn "$SSH_LOG")" '0|1'
+: >"$SSH_LOG"
+git -C "$BA" config core.sshCommand 'ssh -o Theirs=1'
+brain_git -C "$BA" fetch -q origin >/dev/null 2>&1
+t_case 'ssh: and so is their core.sshCommand'
+assert_eq "$(grep -c BatchMode "$SSH_LOG")|$(grep -c Theirs "$SSH_LOG")" '0|1'
+
 t_case 'static: the wrapper is the only place that runs git itself'
 assert_eq "$(grep -cE '^[[:space:]]+git ' "$SOA_ROOT/lib/brain-git.sh")" 1
 

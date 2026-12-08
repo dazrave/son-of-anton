@@ -79,7 +79,8 @@ msg_from() { printf '%s\n' "$3" | on "$1" soa_msg_main send --as "$2" --to helpe
 
 # A "git" first on PATH that runs the real one, but first does one thing when
 # a given git command starts: STUB_GIT_ON=word (merge, push), STUB_GIT_DO=
-# signal NAME PID, or sleep SECONDS. It logs each such start to STUB_GIT_LOG.
+# signal NAME PID, stop NAME PID (signal, then do not run git at all),
+# after FILE (run git, then add a line to FILE), or sleep SECONDS. It logs each such start to STUB_GIT_LOG.
 REAL_GIT="$(command -v git)"
 git_stub_on() {
     t_stub git <<EOS
@@ -89,6 +90,8 @@ for a in "\$@"; do
         printf '%s\\n' "\$a" >>"\${STUB_GIT_LOG:-/dev/null}"
         case "\${STUB_GIT_DO:-}" in
             signal\ *) read -r _ s p <<<"\$STUB_GIT_DO"; kill -s "\$s" "\$p" ;;
+            stop\ *) read -r _ s p <<<"\$STUB_GIT_DO"; kill -s "\$s" "\$p"; exit 1 ;;
+            after\ *) "$REAL_GIT" "\$@"; r=\$?; printf 'changed\\n' >>"\${STUB_GIT_DO#after }"; exit "\$r" ;;
             sleep\ *) sleep "\${STUB_GIT_DO#sleep }" ;;
         esac
         break

@@ -223,6 +223,7 @@ _bvalues_put_locked() {
     conf="$dir/brain.conf"
     _bvalues_ready "$dir" "$conf" || return 1
     if _brain_midway "$dir"; then _bvalues_refuse 'Your brain is part way through being brought together.'; return 1; fi
+    brain_tidy_leftovers "$dir"
     # The private index lives in the brain's own git folder: a chat may point
     # TMPDIR at a test folder that is gone by now.
     if ! tmpd="$(brain_git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || ! tmpd="$(mktemp -d "$tmpd/soa-conf.XXXXXX")"; then

@@ -202,16 +202,46 @@ _brain_in_notes() {
     return 1
 }
 
-# BRAIN_CHANGED = changed or new files inside the note folders.
+# The brain's own top-level files that are saved with the notes, by Save my
+# notes and soa save alike. This is the ONE place that names them. (Another
+# branch will add a fixed `skills` folder here.)
+SOA_BRAIN_SAVED_TOP=(AGENTS.md CLAUDE.md GEMINI.md README.md brain.conf)
+
+# 0 = P is one of the brain's own top-level saved files.
+_brain_is_saved_top() {
+    local t
+    for t in "${SOA_BRAIN_SAVED_TOP[@]}"; do [ "$1" = "$t" ] && return 0; done
+    return 1
+}
+
+# One look at everything changed or new in the brain. Sets:
+#   BRAIN_CHANGED = changed or new files in the saved set (note folders plus
+#                   the top-level files above), to be planned;
+#   BRAIN_NESTED  = folders in a note folder that have their own git (never
+#                   saved from here);
+#   BRAIN_OTHER   = anything else changed or new that is not ignored, and
+#                   links or non-files among the top-level saved files: none
+#                   of it is saved.
 _brain_changed_paths() {
-    local rec
+    local rec p q dir="$1"
     BRAIN_CHANGED=()
-    _brain_note_rels "$1" || return 0
+    BRAIN_NESTED=()
+    BRAIN_OTHER=()
+    _brain_note_rels "$dir" || return 0
     [ "${#BRAIN_NOTE_RELS[@]}" -gt 0 ] || return 0
     # --no-renames: a move shows as its two halves, and both are kept.
     while IFS= read -r -d '' rec; do
-        BRAIN_CHANGED+=("${rec:3}")
-    done < <(brain_git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_NOTE_RELS[@]}" 2>/dev/null)
+        p="${rec:3}"
+        q="${p%/}"
+        if _brain_in_notes "$q"; then
+            if [ "$q" != "$p" ]; then BRAIN_NESTED+=("$q"); else BRAIN_CHANGED+=("$p"); fi
+        elif _brain_is_saved_top "$p"; then
+            if [ -L "$dir/$p" ] || [ -d "$dir/$p" ] || { [ -e "$dir/$p" ] && [ ! -f "$dir/$p" ]; }; then BRAIN_OTHER+=("$p")
+            else BRAIN_CHANGED+=("$p"); fi
+        else
+            brain_git -C "$dir" check-ignore -q --no-index -- "$p" 2>/dev/null || BRAIN_OTHER+=("$p")
+        fi
+    done < <(brain_git -C "$dir" status --porcelain=v1 -z --no-renames --untracked-files=all 2>/dev/null)
 }
 
 # Text safe to show: control characters become "?".
@@ -579,6 +609,13 @@ _brain_show_plan() {
     ui_say "These ${#BRAIN_SAVE_FILES[@]} note file(s) will be saved on this computer:"
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do ui_note "  $(_brain_show "${BRAIN_SAVE_FILES[i]}")"; done
     _brain_show_leftovers
+    _brain_show_extras
+}
+
+_brain_refuse_gitlinks() {
+    local i
+    ui_warn 'Nothing was saved, because a folder here has its own history and cannot be saved as notes:'
+    for ((i = 0; i < ${#BRAIN_GITLINKS[@]} && i < 5; i++)); do ui_note "  $(_brain_show "${BRAIN_GITLINKS[i]}")"; done
 }
 
 _brain_show_leftovers() {
@@ -588,31 +625,116 @@ _brain_show_leftovers() {
     for ((i = 0; i < ${#BRAIN_LEFT_OUT[@]}; i++)); do ui_note "  $(_brain_show "${BRAIN_LEFT_OUT[i]}")"; done
 }
 
+# 0 = none of the files to save is (or would become) a folder with its own
+# git; otherwise BRAIN_GITLINKS lists the ones that are.
+_brain_no_gitlinks() {
+    local dir="$1" mode rest
+    BRAIN_GITLINKS=()
+    [ "${#BRAIN_SAVE_FILES[@]}" -gt 0 ] || return 0
+    while IFS= read -r -d '' rest; do
+        mode="${rest%% *}"
+        [ "$mode" = 160000 ] && BRAIN_GITLINKS+=("${rest#*$'\t'}")
+    done < <(brain_git -C "$dir" --literal-pathspecs ls-files -s -z -- "${BRAIN_SAVE_FILES[@]}" 2>/dev/null)
+    [ "${#BRAIN_GITLINKS[@]}" -eq 0 ]
+}
+
+# 0 = P is a real folder on disk (a file that became a folder): git cannot take
+# the old file's name as a path to save while a folder stands there. Its notes
+# are saved by their own paths, and that records the old file as removed.
+_brain_is_real_dir() { [ -d "$1/$2" ] && [ ! -L "$1/$2" ]; }
+
 # Stage the approved files that exist (a removed file needs no staging: the
-# commit below takes its removal from the path itself).
+# commit below takes its removal from the path itself). 0 = staged, 1 = could
+# not, 2 = one of them would be saved as a folder with its own git (nothing was
+# staged; BRAIN_GITLINKS names them).
 _brain_stage_existing() {
     local dir="$1" i p
     local -a present=()
+    _brain_no_gitlinks "$dir" || return 2
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
         p="${BRAIN_SAVE_FILES[i]}"
+        _brain_is_real_dir "$dir" "$p" && continue
         { [ -e "$dir/$p" ] || [ -L "$dir/$p" ]; } && present+=("$p")
     done
     [ "${#present[@]}" -eq 0 ] && return 0
-    brain_git -C "$dir" --literal-pathspecs add -- "${present[@]}" >/dev/null 2>&1
+    brain_git -C "$dir" --literal-pathspecs add -- "${present[@]}" >/dev/null 2>&1 || return 1
+    if ! _brain_no_gitlinks "$dir"; then
+        brain_git -C "$dir" --literal-pathspecs reset -q -- "${present[@]}" >/dev/null 2>&1
+        return 2
+    fi
+}
+
+# Save the approved files with message MSG. 0 = saved. 1 = git refused:
+# BRAIN_COMMIT_WHY is who (the name and email are not set) or other, and
+# BRAIN_COMMIT_ERR is git's own first error line, plain and safe to show.
+_brain_commit_files() {
+    local dir="$1" msg="$2" i p out line
+    local -a paths=()
+    BRAIN_COMMIT_WHY=other BRAIN_COMMIT_ERR=''
+    for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
+        p="${BRAIN_SAVE_FILES[i]}"
+        _brain_is_real_dir "$dir" "$p" || paths+=("$p")
+    done
+    out="$(brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${paths[@]}" 2>&1 >/dev/null)" && return 0
+    while IFS= read -r line; do
+        line="${line#fatal: }"
+        line="${line#error: }"
+        [ -n "$line" ] || continue
+        BRAIN_COMMIT_ERR="$(_brain_show "${line:0:200}")"
+        break
+    done <<<"$out"
+    case "$out" in
+        *user.name*|*user.email*|*'tell me who you are'*|*'empty ident'*|*'no name was given'*|*'no email was given'*|*'unable to auto-detect email'*) BRAIN_COMMIT_WHY='who' ;;
+    esac
+    return 1
+}
+
+# What a failed save says, in plain words (BRAIN_COMMIT_ERR is shown as text).
+_brain_commit_fail_text() {
+    if [ "$BRAIN_COMMIT_WHY" = who ]; then printf '%s' 'The notes could not be saved. Check the name and email in Settings.'
+    elif [ -n "$BRAIN_COMMIT_ERR" ]; then printf 'The notes could not be saved: %s' "$BRAIN_COMMIT_ERR"
+    else printf '%s' 'The notes could not be saved just now.'; fi
+}
+
+# The folders with their own git that were left out, one plain line each.
+_brain_nested_lines() {
+    local i
+    for ((i = 0; i < ${#BRAIN_NESTED[@]} && i < 5; i++)); do
+        printf 'This folder has its own history, so its notes cannot be saved from here: %s.\n' "$(_brain_show "${BRAIN_NESTED[i]}")"
+    done
+}
+
+# What is not saved and why, as lines on stdout: folders with their own git,
+# then the other changed files. Prints nothing when there is none.
+_brain_extras_lines() {
+    local i n="${#BRAIN_OTHER[@]}"
+    _brain_nested_lines
+    [ "$n" -gt 0 ] || return 0
+    printf '%s other file(s) in this brain are not notes, so they were not saved:\n' "$n"
+    for ((i = 0; i < n && i < 5; i++)); do printf '  %s\n' "$(_brain_show "${BRAIN_OTHER[i]}")"; done
+    [ "$n" -le 5 ] || printf '  and %s more\n' "$((n - 5))"
+}
+
+_brain_show_extras() {
+    local line
+    while IFS= read -r line; do ui_note "$line"; done < <(_brain_extras_lines)
 }
 
 # Under the lock: check again, and save exactly what was approved.
 # 0 = saved (BRAIN_SAVED_SHA set), 3 = the notes changed since approval.
 _brain_save_commit() {
-    local dir="$1" approved="$BRAIN_PLAN_SIG" msg
+    local dir="$1" approved="$BRAIN_PLAN_SIG" msg rc
     _brain_save_ready "$dir" || return 4
     _brain_plan_files "$dir"
     _brain_plan_sig "$dir"
     [ "$BRAIN_PLAN_SIG" = "$approved" ] || return 3
     if _brain_save_has_lfs "$dir"; then _brain_lfs_stop; return 4; fi
     msg="Save notes $(date +%Y-%m-%d) (${#BRAIN_SAVE_FILES[@]} files)"
-    _brain_stage_existing "$dir" || return 1
-    brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1
+    _brain_stage_existing "$dir"
+    rc=$?
+    if [ "$rc" -eq 2 ]; then _brain_refuse_gitlinks; return 4; fi
+    [ "$rc" -eq 0 ] || return 1
+    _brain_commit_files "$dir" "$msg" || return 1
     BRAIN_SAVED_SHA="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
 }
 
@@ -632,7 +754,7 @@ _brain_save_round() {
     soa_with_lock brain 10 _brain_save_commit "$dir"
     rc=$?
     [ "$rc" -eq 75 ] && { ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 1; }
-    [ "$rc" -eq 1 ] && ui_warn 'I could not save your notes. If this is the first time, check your name in Settings, GitHub sign-in.'
+    [ "$rc" -eq 1 ] && ui_warn "$(_brain_commit_fail_text)"
     return "$rc"
 }
 
@@ -654,7 +776,7 @@ brain_save_notes() {
     done
     case "$rc" in
         0) ui_tick "Saved ${#BRAIN_SAVE_FILES[@]} file(s) on this computer. Nothing has been sent to GitHub yet." ;;
-        2) ui_tick 'Nothing new to save.'; _brain_show_leftovers ;;
+        2) ui_tick 'Nothing new to save.'; _brain_show_leftovers; _brain_show_extras ;;
         3) ui_warn 'Your notes kept changing, so nothing was saved. Please try again.'; return 1 ;;
         *) return 1 ;;
     esac

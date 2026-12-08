@@ -165,7 +165,7 @@ _scratch_cwd_scan() {
     [ -d /proc/self ] || return 1
     uid="$(id -u)"
     [[ "$uid" =~ ^[0-9]+$ ]] || return 1
-    out="$(timeout "${SCRATCH_SCAN_WAIT:-5}" find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -user "$uid" -printf '%p\t%l\n' 2>/dev/null)"
+    out="$(timeout "$(soa_num "${SCRATCH_SCAN_WAIT:-}" 1 600 5)" find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -user "$uid" -printf '%p\t%l\n' 2>/dev/null)"
     rc=$?
     [ "$rc" -le 1 ] || return 1
     [ -n "$out" ] || return 1

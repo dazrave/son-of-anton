@@ -22,6 +22,8 @@
 #    its own marker and is finished or stopped by soa save.
 
 BRAIN_JOIN_MSG='Bring together notes from two places'
+BRAIN_JOIN_RECOVERED_LINE='An earlier try at bringing your notes together was cut short. I put everything back as it was.'
+BRAIN_JOIN_OPEN_LINE='An earlier try at bringing your notes together was cut short, and notes were changed since, so I left them as they are.'
 
 # A file in the brain's git folder (works for linked worktrees too).
 _bjoin_gitpath() {
@@ -102,13 +104,46 @@ _bjoin_shielded() {
 _bjoin_in_the_way() {
     local dir="$1" base="$2" tip="$3" rec p
     local -A dirty=()
-    BRAIN_JOIN_FILES=()
-    while IFS= read -r -d '' rec; do dirty["${rec:3}"]=1; done \
-        < <(brain_git -C "$dir" status --porcelain=v1 -z --no-renames --untracked-files=all 2>/dev/null)
+    BRAIN_JOIN_FILES=() BJOIN_SAME=()
+    while IFS= read -r -d '' rec; do
+        p="${rec:3}"
+        # A new file here that is byte for byte the one arriving is the same file.
+        if [ "${rec:0:2}" = '??' ] && _bjoin_same_as "$dir" "$tip" "$p"; then BJOIN_SAME+=("$p"); continue; fi
+        dirty["$p"]=1
+    done < <(brain_git -C "$dir" status --porcelain=v1 -z --no-renames --untracked-files=all 2>/dev/null)
     while IFS= read -r -d '' p; do
         [ -n "${dirty[$p]+x}" ] && BRAIN_JOIN_FILES+=("$p")
     done < <(brain_git -C "$dir" diff --name-only -z --no-renames "$base" "$tip" -- 2>/dev/null)
     [ "${#BRAIN_JOIN_FILES[@]}" -gt 0 ]
+}
+
+# Is the untracked file P here exactly the plain file P in TIP?
+_bjoin_same_as() {
+    local dir="$1" tip="$2" p="$3" e
+    [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] || return 1
+    e="$(_bjoin_entry "$dir" "$tip" "$p")" || return 1
+    _bjoin_is_textmode "${e%% *}" || return 1
+    [ "${e##* }" = "$(brain_git -C "$dir" hash-object --no-filters -- "$p" 2>/dev/null)" ]
+}
+
+# Those same files are taken out of git's way just before it starts, and put
+# back (from the saved copy, which is the same) if they are not there after.
+_bjoin_same_clear() { local p; for p in "${BJOIN_SAME[@]}"; do _bjoin_same_as "$1" "$2" "$p" && rm -f -- "$1/$p"; done; }
+_bjoin_same_back() {
+    local dir="$1" tip="$2" p
+    for p in "${BJOIN_SAME[@]}"; do
+        [ -e "$dir/$p" ] || [ -L "$dir/$p" ] || brain_git -C "$dir" cat-file blob "$tip:$p" >"$dir/$p" 2>/dev/null
+    done
+}
+
+# Notes changed on both sides that git joined line by line: BRAIN_JOIN_BOTH.
+_bjoin_both_changed() {
+    local dir="$1" base="$2" head="$3" tip="$4" p
+    local -A ours=()
+    BRAIN_JOIN_BOTH=()
+    while IFS= read -r -d '' p; do ours["$p"]=1; done < <(brain_git -C "$dir" diff --name-only -z --no-renames "$base" "$head" -- 2>/dev/null)
+    while IFS= read -r -d '' p; do [ -n "${ours[$p]+x}" ] && BRAIN_JOIN_BOTH+=("$p"); done \
+        < <(brain_git -C "$dir" diff --name-only -z --no-renames "$base" "$tip" -- 2>/dev/null)
 }
 
 # Keep what this computer knows about the online copy in step, as a normal
@@ -122,18 +157,34 @@ _bjoin_note_tip() {
     brain_git -C "$dir" update-ref --no-deref "$tracking" "$tip" >/dev/null 2>&1
 }
 
-# A join the launcher started and that was cut short by a hard kill: put it
-# back (only if it is exactly that join). Says so when it did.
+# A fingerprint of everything a join is responsible for (see _bjoin_snap).
+_bjoin_print() { _bjoin_snap "$1" | cksum; }
+
+# A join the launcher started and that was cut short by a hard kill. Its
+# marker holds the commit before, the online save, and (once git had
+# stopped) a fingerprint of what git left. Only when everything is exactly as
+# git left it is the join undone (BRAIN_JOIN_RECOVERED=1). If anything was
+# edited since, or the fingerprint was never written, nothing is undone: it
+# becomes a join waiting in a chat, as soa save --join leaves one
+# (BRAIN_JOIN_RECOVERED=open). A join that is not exactly that one is left alone.
 brain_join_recover() {
-    local dir="$1" mark head tip mh
+    local dir="$1" mark head='' tip='' print='' mh cmark
+    BRAIN_JOIN_RECOVERED=''
     mark="$(_bjoin_auto_mark "$dir")" || return 0
     [ -f "$mark" ] || return 0
-    { IFS= read -r head; IFS= read -r tip; } <"$mark"
+    { IFS= read -r head; IFS= read -r tip; IFS= read -r print; } <"$mark"
     if _bjoin_has_merge "$dir"; then
         mh="$(brain_git -C "$dir" rev-parse -q --verify MERGE_HEAD 2>/dev/null)"
-        if [ "$mh" = "$tip" ] && [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" = "$head" ]; then
-            _bjoin_shielded -C "$dir" merge --abort
-            BRAIN_JOIN_RECOVERED=1
+        if [ -n "$tip" ] && [ "$mh" = "$tip" ] && [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" = "$head" ]; then
+            if [ -n "$print" ] && [ "$(_bjoin_print "$dir")" = "$print" ]; then
+                _bjoin_shielded -C "$dir" merge --abort
+                BRAIN_JOIN_RECOVERED=1
+            else
+                cmark="$(_bjoin_chat_mark "$dir")" || return 0
+                bjoin_settle "$dir" "$head" "$tip" || return 0
+                { printf '%s\n%s\n' "$head" "$tip"; printf '%s\n' "${BJOIN_LIST[@]}"; } >"$cmark" || return 0
+                BRAIN_JOIN_RECOVERED=open
+            fi
         fi
     fi
     rm -f -- "$mark"
@@ -154,14 +205,17 @@ _bjoin_merge() {
         return 5
     fi
     before="$(_bjoin_snap "$dir")"
+    _bjoin_same_clear "$dir" "$tip"
     _bjoin_shielded -C "$dir" merge --no-ff --no-edit --no-verify --no-overwrite-ignore --no-gpg-sign \
         --no-rerere-autoupdate --quiet -m "$BRAIN_JOIN_MSG" "$tip"
     BRAIN_JOIN_FILES=()
     if _bjoin_has_merge "$dir"; then
-        while IFS= read -r -d '' p; do BRAIN_JOIN_FILES+=("$p"); done \
-            < <(brain_git -C "$dir" diff --name-only -z --diff-filter=U 2>/dev/null)
+        printf '%s\n' "$(_bjoin_print "$dir")" >>"$mark"
+        _bjoin_roots "$dir" "$head" "$tip"
+        BRAIN_JOIN_FILES=("${BJOIN_ROOTS[@]}")
         _bjoin_shielded -C "$dir" merge --abort
     fi
+    _bjoin_same_back "$dir" "$tip"
     trap - INT TERM HUP
     rm -f -- "$mark"
     BRAIN_JOIN_SIGNAL="$sig"
@@ -197,7 +251,8 @@ _bjoin_is_join() {
 # BRAIN_JOIN_FILES names the notes for 3 and 4.
 brain_join_locked() {
     local dir="$1" tip="${BRAIN_JOIN_TIP:-}" head base
-    BRAIN_JOIN_DID=none BRAIN_JOIN_THEIRS=0 BRAIN_JOIN_OURS=0 BRAIN_JOIN_FILES=() BRAIN_JOIN_WHY='' BRAIN_JOIN_RECOVERED=''
+    BRAIN_JOIN_DID=none BRAIN_JOIN_THEIRS=0 BRAIN_JOIN_OURS=0 BRAIN_JOIN_FILES=() BRAIN_JOIN_WHY='' BRAIN_JOIN_BOTH=()
+    brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
     if brain_join_chat_open "$dir"; then return 6; fi
     rm -f -- "$(_bjoin_chat_mark "$dir")" 2>/dev/null
@@ -212,16 +267,20 @@ brain_join_locked() {
     base="$(brain_git -C "$dir" merge-base "$head" "$tip" 2>/dev/null)" || { BRAIN_JOIN_WHY=same; return 5; }
     if ! brain_git -C "$dir" diff --cached --quiet --ignore-submodules=none 2>/dev/null; then BRAIN_JOIN_WHY=staged; return 3; fi
     if _bjoin_in_the_way "$dir" "$base" "$tip"; then BRAIN_JOIN_WHY=unsaved; return 3; fi
+    bjoin_write_attrs "$dir" || { BRAIN_JOIN_WHY=same; return 5; }
     if [ "$base" = "$head" ]; then
+        _bjoin_same_clear "$dir" "$tip"
         if brain_git -C "$dir" merge --ff-only --no-overwrite-ignore --quiet "$tip" >/dev/null 2>&1; then
             BRAIN_JOIN_DID=ff
             return 0
         fi
+        _bjoin_same_back "$dir" "$tip"
         BRAIN_JOIN_WHY=same
         [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" = "$head" ] || BRAIN_JOIN_WHY=notsame
         return 5
     fi
     _bjoin_merge "$dir" "$head" "$tip" || return $?
+    _bjoin_both_changed "$dir" "$base" "$head" "$tip"
     BRAIN_JOIN_DID='join'
     BRAIN_JOIN_MADE="$(brain_git -C "$dir" rev-parse -q --verify HEAD)"
     return 0
@@ -239,11 +298,19 @@ brain_join_list() {
 # Save my notes). Never shows git words.
 brain_join_say() {
     local rc="$1"
-    [ -z "${BRAIN_JOIN_RECOVERED:-}" ] || ui_note 'An earlier try at bringing your notes together was cut short. I put everything back as it was.'
+    case "${BRAIN_JOIN_RECOVERED:-}" in
+        1) ui_note "$BRAIN_JOIN_RECOVERED_LINE" ;;
+        open) ui_note "$BRAIN_JOIN_OPEN_LINE" ;;
+    esac
     case "$rc" in
         0) case "$BRAIN_JOIN_DID" in
                ff) ui_tick "Brain brought up to date ($BRAIN_JOIN_THEIRS new update(s) from GitHub)." ;;
-               join) ui_tick "Brain brought up to date: $BRAIN_JOIN_THEIRS update(s) from GitHub joined with $BRAIN_JOIN_OURS of yours." ;;
+               join) ui_tick "Brain brought up to date: $BRAIN_JOIN_THEIRS update(s) from GitHub joined with $BRAIN_JOIN_OURS of yours."
+                     if [ "${#BRAIN_JOIN_BOTH[@]}" -gt 0 ]; then
+                         ui_note 'These notes were changed in both places and joined automatically:'
+                         brain_join_list ui_note '  ' "${BRAIN_JOIN_BOTH[@]}"
+                         ui_note 'Read them again.'
+                     fi ;;
            esac ;;
         3) if [ "$BRAIN_JOIN_WHY" = staged ]; then
                ui_warn 'GitHub has newer notes, but some changes here are lined up to be saved by another tool, so I did not bring them in. Your files are untouched. Ask your AI to help.'
