@@ -248,7 +248,6 @@ _brains_add_abort() {
 _brains_add_commit() {
     local id="$1" dir="$SOA_PENDING_DIR" name="$SOA_PENDING_NAME"
     brains_add_row "$id" "$dir" "$name" || return 1
-    brains_record_origin "$id" "$dir"
     brains_mark_linked
     SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     brains_set_default "$id" || { brains_drop_row "$id"; return 1; }

@@ -13,6 +13,10 @@ mkdir -p "$STUB_GH_HOME" "$STUB_GH_REMOTES"
 git config --global user.name 'Sam Smith'; git config --global user.email 'sam@example.invalid'
 t_load
 ui_init
+# The shortcut step asks nothing on WSL, so the test runs as plain Linux with a
+# stand-in terminal program: that step then really asks, and input ends there.
+export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
+printf '#!/bin/sh\nexit 0\n' | t_stub xterm
 REAL=("${SOA_WIZARD_STEPS[@]}")
 skip_step() { return 0; }
 
@@ -47,14 +51,10 @@ for mode in in out; do
         label="step $((k + 1)) (${REAL[k]%%|*}), GitHub signed $mode"
         t_case "$label: input ends, setup ends within 10 seconds"
         assert_eq "$rc" 0
-        # On WSL the shortcut step asks nothing (the Windows setup makes it), so
-        # there is no input to end there and finishing is correct.
-        if [ "${REAL[k]%%|*}" = setup_shortcut_step ] && [ "$(shortcut_platform)" = wsl ]; then :; else
-            t_case "$label: setup is not marked done"
-            assert_eq "$(config_get SETUP_DONE)" no
-            t_case "$label: it never says All set."
-            assert_not_contains "$(cat "$T_TMP/out")" 'All set.'
-        fi
+        t_case "$label: setup is not marked done"
+        assert_eq "$(config_get SETUP_DONE)" no
+        t_case "$label: it never says All set."
+        assert_not_contains "$(cat "$T_TMP/out")" 'All set.'
         t_case "$label: the output is bounded"
         assert_eq "$([ "$(wc -l <"$T_TMP/out")" -lt 400 ] && echo bounded)" bounded
     done

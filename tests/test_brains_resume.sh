@@ -195,11 +195,11 @@ assert_contains "$T_OUT" 'I cannot find your brain folder'
 fresh; made_first
 brains_settle >/dev/null 2>&1
 rm -rf "${HOME:?}/Work/my-brain"
-printf '2\nn\n\n' >"$T_TMP/k"
+printf '2\n1' >"$T_TMP/k"
 brain_link_step <"$T_TMP/k" >"$T_TMP/out" 2>&1
 out="$(strip <"$T_TMP/out")"
-t_case 'gone listed brain: it says the folder was gone and a fresh brain was made there'
-assert_contains "$out" 'folder was gone, so I made a fresh one there'
+t_case 'gone listed brain: it says the folder is gone and a fresh brain was made there'
+assert_contains "$out" 'I made a fresh one there'
 t_case 'gone listed brain: one entry, and a real brain at that folder'
 assert_eq "$(brains_count)|$(_brains_looks_like_brain "$HOME/Work/my-brain" && echo real)" '1|real'
 

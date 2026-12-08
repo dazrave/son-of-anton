@@ -163,7 +163,6 @@ _brains_adopt_locked() {
     fi
     _brains_write_rows || return 1
     if [ "$was_default" = 1 ]; then _config_write_many BRAIN_DIR "$dir" BRAIN_NAME "$name" || return 1; fi
-    brains_record_origin "$id" "$dir"
     return 0
 }
 
@@ -178,29 +177,4 @@ brains_mark_linked() {
     tmp="$(mktemp "$f.XXXXXX")" || return 0
     if printf 'yes\n' >"$tmp"; then mv -f "$tmp" "$f" || rm -f "$tmp"; else rm -f "$tmp"; fi
     return 0
-}
-
-# The online address of a brain is kept with it (config/brains/ID/origin) so a
-# deleted folder can be brought back. Plain addresses only: nothing with
-# sign-in details in it is ever written. New file, then move.
-brains_record_origin() {
-    local id="$1" dir="$2" url f tmp
-    url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || return 0
-    case "$url" in '' | *://*@* | *[[:cntrl:]]*) return 0 ;; esac
-    tsv_field_ok "$url" || return 0
-    f="$(config_dir)/brains/$id/origin"
-    mkdir -p "$(dirname "$f")" || return 0
-    tmp="$(mktemp "$f.XXXXXX")" || return 0
-    if printf '%s\n' "$url" >"$tmp"; then mv -f "$tmp" "$f" || rm -f "$tmp"; else rm -f "$tmp"; fi
-    return 0
-}
-
-# brains_origin_of ID: the recorded online address (nothing, status 1, when none).
-brains_origin_of() {
-    local f url
-    f="$(config_dir)/brains/$1/origin"
-    [ -f "$f" ] && [ ! -L "$f" ] || return 1
-    IFS= read -r url <"$f" || [ -n "$url" ] || return 1
-    [ -n "$url" ] || return 1
-    printf '%s\n' "$url"
 }

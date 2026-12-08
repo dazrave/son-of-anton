@@ -1197,13 +1197,20 @@ the add with nothing added (`BRAINS_ADD_USED`). End of input returns 1 and leave
 `UI_EOF` set; only Escape and Back return `SOA_BACK`. `brain-linked` in the config
 folder records that setup ever made or linked a brain, so a deleted brain is mentioned
 but the untouched first-start default is not.
-A listed brain whose folder was deleted is REMADE at its own folder when the person asks
-for that name (same list entry and id; never a second entry): the notes come back from
-the online address recorded for the brain (`config/brains/ID/origin`, plain addresses
-only) when there is one, else a fresh brain is made and the screen says the old folder
-was gone. A fresh brain is never offered a send over a recorded online copy. The
-`brain-linked` record is written only after the brain exists. The first-version trust
-compares each saved file's content with the template's.
+A listed brain whose folder is gone, when the person asks for that name or folder, says
+"That brain's folder is gone: FOLDER." and offers "Make a fresh one there" (the same list
+entry and id), "I already have one" (the existing GitHub link flow, downloaded into that
+same folder, the same entry) or Back. The default is "Make a fresh one there" only when
+no listed brain has its folder (so Enter throughout still ends with a brain); otherwise
+Enter chooses nothing. NOTHING (the list, the window, the usual brain, a pending add) is
+switched, renamed, repointed or added until the make or the download has fully worked;
+Back, Escape, end of input and any failure leave all of it as it was and say "Nothing was
+changed."; "I made a fresh one there. ..." is printed only after it is true. Something in
+the way (a file, a link) or a folder that is not a real brain (`_brains_looks_like_brain`
+fails, for example a killed download that left only `.git`) is never accepted as "a brain
+you already have": a plain line, nothing changed, ask again. No online address is
+recorded or read back. The `brain-linked` record is written only after the brain exists.
+The first-version trust compares each saved file's content with the template's.
 
 For the branch that adds `soa save` (and any later early-exit command): put
 `brains_settle_strict || exit 1` before any use of a brain, and add the command to the

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# A brain on the list whose folder was deleted is REMADE at its own folder when
-# the person asks for that name (same list entry, same id), bringing the notes
-# back from the online copy when one is recorded; a fresh empty brain is never
-# sent over an online copy that has notes; the "ever made a brain" record is
-# written only after the brain exists; the first-version trust compares content.
+# A brain on the list whose folder is gone: the person chooses "Make a fresh one
+# there" (same list entry, same id), "I already have one" (downloaded into that
+# same folder, same entry) or Back. NOTHING changes (list, window, usual brain,
+# pending add) until that has fully worked; a failure, Back, Escape or end of
+# input leaves everything as it was. A folder that is not a real brain is never
+# accepted as "a brain you already have". The "ever made a brain" record is
+# written only after the brain exists; first-version trust compares content.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154
 source "$(dirname "$0")/helpers.sh"
 source "$(dirname "$0")/brains_lib.sh"
@@ -37,7 +39,7 @@ make_online() { brains_settle >/dev/null 2>&1; printf '2\nyy' | brain_link_step 
 remote_main() { git -C "$STUB_GH_REMOTES/my-brain.git" rev-parse -q --verify main 2>/dev/null; }
 real_brain() { _brains_looks_like_brain "$1" && echo real; }
 
-# ---- the folder was deleted, no online copy: Enter throughout remakes it -------------
+# ---- setup resume, folder deleted: Enter throughout still ends with a brain ----
 fresh; make_local
 id_before="$(b_list | cut -d= -f1)"
 rm -rf "${HOME:?}/Work/my-brain"
@@ -46,49 +48,101 @@ t_case 'remake: exactly one list entry, with the same id as before'
 assert_eq "$(b_list | cut -d= -f1 | tr '\n' ' ')|$id_before" "my-brain |my-brain"
 t_case 'remake: a real brain stands at the same folder, and it is the usual brain'
 assert_eq "$(real_brain "$HOME/Work/my-brain")|$(config_get BRAIN_DIR)" "real|$HOME/Work/my-brain"
-t_case 'remake: setup finishes, and says the folder was gone and a fresh brain was made'
+t_case 'remake: setup finishes and says the folder is gone, then that a fresh one was made'
 assert_contains "$T_OUT" 'All set.'
-assert_contains "$T_OUT" 'folder was gone, so I made a fresh one there'
+assert_contains "$T_OUT" "That brain's folder is gone"
+assert_contains "$T_OUT" 'I made a fresh one there. Notes that were only in the old folder are not in it.'
+assert_contains "$T_OUT" "choose 'I already have one' instead"
 
-# ---- with an online copy recorded: the notes come back from it ------------------
-fresh; make_online
-t_case 'remake with a copy: the online copy is recorded for the brain'
-assert_eq "$([ -s "$(config_dir)/brains/my-brain/origin" ] && echo recorded)" recorded
-rm -rf "${HOME:?}/Work/my-brain"
-start '\n\n\n\n\n\n'
-t_case 'remake with a copy: the notes are brought back (the folder holds the online copy)'
-assert_eq "$(git -C "$HOME/Work/my-brain" rev-parse HEAD 2>/dev/null)" "$(remote_main)"
-t_case 'remake with a copy: still one entry, the same brain, the usual one, All set.'
-assert_eq "$(b_list | tr '\n' ' ')|$(config_get BRAIN_DIR)" "my-brain=my brain |$HOME/Work/my-brain"
-assert_contains "$T_OUT" 'All set.'
+# ---- setup resume: Back, Escape and end of input change nothing ------------------
+for keys in '\n\n\n0' '\n\n\n\033' '\n\n\n'; do
+    fresh; make_local
+    rm -rf "${HOME:?}/Work/my-brain"
+    list_before="$(cat "$(brains_file)")"; dir_before="$(config_get BRAIN_DIR)"
+    start "$keys"
+    t_case "gone, keys [$keys]: the list and the usual brain are exactly as before, nothing was made"
+    assert_eq "$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|$([ -e "$HOME/Work/my-brain" ] && echo made)" "$list_before|$dir_before|"
+    t_case "gone, keys [$keys]: it says nothing was changed, never I made a fresh one, never All set."
+    assert_contains "$T_OUT" 'Nothing was changed.'
+    assert_not_contains "$T_OUT" 'I made a fresh one'
+    assert_not_contains "$T_OUT" 'All set.'
+done
 
-# ---- declining the copy: a fresh empty brain never overwrites the online notes ---
-fresh; make_online
-before="$(remote_main)"
-rm -rf "${HOME:?}/Work/my-brain"
-start '\n\n\nn\n\n\n\n\n'
-t_case 'remake, copy declined: a fresh brain stands there, one entry'
-assert_eq "$(real_brain "$HOME/Work/my-brain")|$(brains_count)" 'real|1'
-t_case 'remake, copy declined: the online copy still holds the original notes'
-assert_eq "$(remote_main)" "$before"
-t_case 'remake, copy declined: asking for a private copy again does not overwrite the online notes'
-printf '\n\n\n\n' >"$T_TMP/k"; brain_make_online_copy <"$T_TMP/k" >"$T_TMP/out" 2>&1
-assert_eq "$(remote_main)" "$before"
-
-# ---- a different listed brain with a gone folder, chosen by name from the add flow -
+# ---- a file where the folder was (the brain being set up from the add flow) -----
 fresh; b_rows home=Home other=Other
 for n in home other; do git init -q -b main "$(b_dir "$n")"; printf 'NAME=x\n' >"$(b_dir "$n")/brain.conf"; done
 brains_settle >/dev/null 2>&1
-rm -rf "${HOME:?}/Work/other-brain"
-printf 'Third\n2other-brain\n\n\n' >"$T_TMP/k"
+rm -rf "$(b_dir other)"; printf 'a file\n' >"$(b_dir other)"
+rows_before="$(cat "$(brains_file)")"
+printf 'Third\n2other-brain\nthird-x\nn' >"$T_TMP/k"
 brains_add <"$T_TMP/k" >"$T_TMP/out" 2>&1
 out="$(strip <"$T_TMP/out")"
-t_case 'add flow, other brain with a gone folder: remade in place, one entry each, nothing named Third'
+t_case 'case A: the other entry is untouched (same id, name, folder), a real new Third is added once'
+assert_eq "$(grep -c '^other	' "$(brains_file)")|$(grep '^other	' "$(brains_file)")|$(b_list | tr '\n' ' ')" "1|other	$(b_dir other)	Other|home=Home other=Other third=Third "
+t_case 'case A: the new brain is a real one at the folder just typed, and it is the usual brain'
+assert_eq "$(real_brain "$HOME/Work/third-x")|$(config_get BRAIN_DIR)" "real|$HOME/Work/third-x"
+t_case 'case A: it says something is in the way, and never says it made a fresh one for the other brain'
+assert_contains "$out" 'Something is in the way'
+assert_not_contains "$out" 'I made a fresh one'
+t_case 'case A: the file is still a file'
+assert_eq "$(cat "$(b_dir other)")" 'a file'
+
+# ---- input ends mid-way inside an add (the gone brain's menu) --------------------
+fresh; b_rows home=Home other=Other
+for n in home other; do git init -q -b main "$(b_dir "$n")"; printf 'NAME=x\n' >"$(b_dir "$n")/brain.conf"; done
+brains_settle >/dev/null 2>&1
+rm -rf "$(b_dir other)"
+rows_before="$(cat "$(brains_file)")"; win_before="${SOA_WIN_ID:-}"
+printf 'Third\n2other-brain\n' >"$T_TMP/k"
+brains_add <"$T_TMP/k" >"$T_TMP/out" 2>&1
+out="$(strip <"$T_TMP/out")"
+t_case 'case B: input ended: the list, the usual brain and the window are exactly as before'
+assert_eq "$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|${SOA_WIN_ID:-}" "$rows_before|$(b_dir home)|$win_before"
+t_case 'case B: it says no brain was added and nothing was made'
+assert_contains "$out" 'No brain was added.'
+assert_not_contains "$out" 'I made a fresh one'
+assert_eq "$([ -e "$(b_dir other)" ] && echo made)" ''
+t_case 'case B: Enter alone does not choose (the other brains still have folders)'
+printf 'Third\n2other-brain\n\n\n' >"$T_TMP/k"
+brains_add <"$T_TMP/k" >"$T_TMP/out" 2>&1
+assert_eq "$([ -e "$(b_dir other)" ] && echo made)|$(cat "$(brains_file)")" "|$rows_before"
+
+# ---- the gone brain is remade from the add flow when asked ------------------------
+printf 'Third\n2other-brain\n1' >"$T_TMP/k"
+brains_add <"$T_TMP/k" >"$T_TMP/out" 2>&1
+out="$(strip <"$T_TMP/out")"
+t_case 'add flow, gone folder, Make a fresh one: same entry, a real brain there, nothing named Third'
 assert_eq "$(b_list | tr '\n' ' ')|$(real_brain "$(b_dir other)")" 'home=Home other=Other |real'
-t_case 'add flow, other brain with a gone folder: the screen says it was remade and which brain you are in'
-assert_contains "$out" 'folder was gone, so I made a fresh one there'
+t_case 'add flow, gone folder, Make a fresh one: the window is in it and the screen says so'
+assert_contains "$out" 'I made a fresh one there'
 assert_contains "$out" 'You are now in Other.'
-assert_eq "$SOA_WIN_ID" other
+assert_eq "$SOA_WIN_ID|$(config_get BRAIN_DIR)" "other|$(b_dir other)"
+
+# ---- "I already have one" downloads into that same folder, same entry -------------
+fresh; make_online
+git -C "$STUB_GH_REMOTES/my-brain.git" symbolic-ref HEAD refs/heads/main   # the stub makes its copy on the git default branch
+printf '[{"nameWithOwner":"tester/my-brain","isPrivate":true}]\n' >"$STUB_GH_HOME/repos.json"
+rm -rf "${HOME:?}/Work/my-brain"
+start '\n2\n211y'
+t_case 'I already have one: one entry, same id, the folder holds the online notes, the usual brain'
+assert_eq "$(b_list | tr '\n' ' ')|$(git -C "$HOME/Work/my-brain" rev-parse HEAD 2>/dev/null)|$(config_get BRAIN_DIR)" "my-brain=my brain |$(git -C "$STUB_GH_REMOTES/my-brain.git" rev-parse main)|$HOME/Work/my-brain"
+t_case 'I already have one: setup finishes and does not say a fresh one was made'
+assert_contains "$T_OUT" 'All set.'
+assert_not_contains "$T_OUT" 'I made a fresh one'
+rm -f "$STUB_GH_HOME/repos.json"
+
+# ---- a folder that is not a real brain (a killed download leaves only .git) -------
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"; git init -q -b main "$HOME/Work/my-brain"
+list_before="$(cat "$(brains_file)")"
+start '\n\n\n\n\n\n'
+t_case 'hollow folder: never offered as "a brain you already have", never All set., list unchanged'
+assert_not_contains "$T_OUT" 'Use it?'
+assert_not_contains "$T_OUT" 'All set.'
+assert_contains "$T_OUT" 'not a working brain'
+assert_eq "$(cat "$(brains_file)")" "$list_before"
+t_case 'hollow folder: nothing was put into it'
+assert_eq "$(find "$HOME/Work/my-brain" -mindepth 1 -maxdepth 1 -printf '%f ')" '.git '
 
 # ---- the "ever made a brain" record only after the brain exists -----------------
 fresh; brains_settle >/dev/null 2>&1

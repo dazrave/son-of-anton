@@ -260,7 +260,14 @@ _brain_new_dest() {
 _brain_clone() {
     local src="$1" name rc
     name="$(_brain_name_from "$src")"
-    _brain_new_dest "$name" || return 1
+    if [ -n "${BRAIN_CLONE_DEST:-}" ]; then
+        # A gone brain's own folder: nothing may be there already.
+        BRAIN_DEST="$BRAIN_CLONE_DEST"
+        if [ -e "$BRAIN_DEST" ] || [ -L "$BRAIN_DEST" ]; then ui_warn "Something is in the way at that folder: $BRAIN_DEST"; return 1; fi
+        mkdir -p -- "$(dirname "$BRAIN_DEST")" || { ui_warn 'I could not make the folder for it.'; return 1; }
+    else
+        _brain_new_dest "$name" || return 1
+    fi
     mkdir -- "$BRAIN_DEST" 2>/dev/null || { ui_warn "There is already something called $name."; return 1; }
     ui_say 'Downloading your brain...'
     if [[ "$src" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && _gh_have && _gh_signed_in; then
@@ -385,8 +392,6 @@ _brain_make_in() {
 _brain_say_made_copy() {
     local priv
     priv="$(cd "$1" && run_limited 30 gh repo view --json isPrivate --jq .isPrivate 2>/dev/null)"
-    # Keep the online address with the brain so a deleted folder can come back.
-    if [ -n "${SOA_WIN_ID:-}" ] && ( brains_row "$SOA_WIN_ID" ) >/dev/null; then brains_record_origin "$SOA_WIN_ID" "$1"; fi
     if [ "$priv" = true ]; then ui_tick 'Made an empty private copy on GitHub.'
     else ui_tick 'Made an empty copy on GitHub. I could not confirm it is private, so please check on github.com.'; fi
 }
@@ -461,62 +466,84 @@ brain_make_online_copy() {
     _brain_create_online "$dir" "$name"
 }
 
-# Bring a deleted brain folder back from its online copy.
-_brain_restore_copy() {
-    local url="$1" dest="$2" name="$3"
-    ui_say 'Bringing your notes back...'
-    if ! run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "$url" "$dest" >/dev/null 2>&1; then
-        rmdir -- "$dest" 2>/dev/null
-        return 1
-    fi
-    _brain_checkout_if_unborn "$dest"
-    ui_tick 'Downloaded.'
-    BRAINS_CHOSEN_NAME="$name" _brain_adopt "$dest" "$name"
+# ---- a listed brain whose folder is gone --------------------------------------
+
+# Is something at DEST that is not a plain folder (a file, or any link)?
+_brain_in_the_way() { [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; }
+
+# Does any brain on the list still have its folder?
+_brain_any_folder_left() {
+    local i
+    brains_read
+    for ((i = 0; i < ${#BRAINS_DIR[@]}; i++)); do [ -d "${BRAINS_DIR[i]}" ] && return 0; done
+    return 1
 }
 
-# A copy whose default branch has another name than the one holding the notes
-# downloads with nothing checked out: check out the branch that has them.
-_brain_checkout_if_unborn() {
-    local -a refs
-    git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1 && return 0
-    mapfile -t refs < <(git -C "$1" for-each-ref --format='%(refname:short)' refs/remotes/origin 2>/dev/null)
-    local r pick=''
-    for r in "${refs[@]}"; do
-        case "$r" in origin/HEAD | origin) continue ;; esac
-        [ -n "$pick" ] || pick="$r"
-        [ "$r" = origin/main ] && pick="$r"
+# Run the make (fresh) or the link as listed brain ID itself: its own entry is
+# the one that changes, and no pending add is in the way. Nothing else moves.
+_brain_remake_run() {
+    local id="$1" name="$2" dest="$3" how="$4"
+    if [ "$how" = fresh ]; then
+        SOA_WIN_ID="$id" SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME='' \
+            BRAINS_CHOSEN_NAME="$name" _brain_make_in "$dest" "$name"
+    else
+        SOA_WIN_ID="$id" SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME='' \
+            BRAINS_CHOSEN_NAME="$name" BRAIN_CLONE_DEST="$dest" _brain_link_into
+    fi
+}
+
+# "I already have one" for a gone folder: download it into that same folder.
+_brain_link_into() {
+    while :; do
+        printf '\n'
+        ui_menu 'Use a brain you already have' \
+            '1|One of mine on GitHub|pick from a list' \
+            '2|Paste an address|from GitHub' \
+            '' '0|Back|' || return 1
+        case "$UI_CHOICE" in
+            1) _brain_pick_github && return 0 ;;
+            2) _brain_paste_address && return 0 ;;
+            0) return 1 ;;
+        esac
     done
-    [ -z "$pick" ] || git -C "$1" checkout -q -B "${pick#origin/}" "$pick" >/dev/null 2>&1
-    return 0
 }
 
-# A listed brain whose folder was deleted is REMADE at its own folder: the same
-# list entry (same id), the notes brought back from its online copy when one is
-# recorded, otherwise a fresh brain. A fresh brain is never sent over an online
-# copy: that copy is left alone.
+# A listed brain whose folder is gone. The person chooses; NOTHING changes
+# (the list, the window, the usual brain) until the fresh brain or the download
+# has fully worked. Back, Escape, end of input and any failure leave it all as
+# it was. Status 0 = done (the window is now in it), 1 = nothing was changed.
 _brain_remake_listed() {
-    local id="$1" name="$2" dest="$3" url
-    brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
-    url="$(brains_origin_of "$id")" || url=''
-    if [ -n "$url" ]; then
-        if ui_confirm "That brain's folder was gone. Bring your notes back from your online copy?" y; then
-            _brain_restore_copy "$url" "$dest" "$name" && return 0
-            ui_warn 'I could not bring them back, so I will make a fresh brain instead.'
-        elif [ "$UI_EOF" = 1 ]; then
-            return 1
-        fi
-    fi
-    ui_warn "That brain's folder was gone, so I made a fresh one there. Notes that were only in the old folder are not in it."
-    BRAINS_CHOSEN_NAME="$name" _brain_make_in "$dest" "$name" || return 1
-    if [ -n "$url" ]; then ui_note 'Your online copy was left alone.'; else _brain_offer_github "$dest" "${dest##*/}"; fi
-    return 0
+    local id="$1" name="$2" dest="$3" def=-
+    ui_warn "That brain's folder is gone: $dest."
+    _brain_any_folder_left || def=1
+    while :; do
+        printf '\n'
+        UI_MENU_DEFAULT="$def" ui_menu 'That brain' \
+            '1|Make a fresh one there|an empty brain with the starter folders' \
+            '2|I already have one|download it from GitHub into that folder' \
+            '' '0|Back|' || break
+        case "$UI_CHOICE" in
+            1)
+                _brain_remake_run "$id" "$name" "$dest" fresh || break
+                ui_note "I made a fresh one there. Notes that were only in the old folder are not in it. If you have an online copy, choose 'I already have one' instead."
+                brains_switch "$id" || { ui_warn 'I could not switch brain.'; return 1; }
+                return 0 ;;
+            2)
+                _brain_remake_run "$id" "$name" "$dest" link || continue
+                brains_switch "$id" || { ui_warn 'I could not switch brain.'; return 1; }
+                return 0 ;;
+            0) break ;;
+        esac
+    done
+    ui_note 'Nothing was changed.'
+    return 1
 }
 
 # A folder name that is already a brain on the list is never a dead end. Status
-# 0 = used (or remade) it; 1 = not on the list, or the person said no; 2 = could
-# not be remade (the caller asks again). Inside "Add another brain" (a pending
-# brain) it ENDS the add with nothing added: BRAINS_ADD_USED names the brain the
-# window is in now.
+# 0 = used (or remade) it; 1 = not on the list, or the person said no; 2 = it
+# could not be used and nothing was changed (the caller asks again). Inside
+# "Add another brain" (a pending brain) it ENDS the add with nothing added:
+# BRAINS_ADD_USED names the brain the window is in now.
 _brain_use_listed() {
     local dest i id name
     [ -n "$1" ] || return 1
@@ -525,8 +552,16 @@ _brain_use_listed() {
     for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
         _brains_same_dir "${BRAINS_DIR[i]}" "$dest" || continue
         id="${BRAINS_ID[i]}" name="${BRAINS_NAME[i]}"
-        if [ ! -d "$dest" ]; then
+        if _brain_in_the_way "$dest"; then
+            ui_warn "Something is in the way at that folder, so I did not use it: $dest"
+            ui_note 'Nothing was changed.'
+            return 2
+        elif [ ! -d "$dest" ]; then
             _brain_remake_listed "$id" "$name" "$dest" || return 2
+        elif ! _brains_looks_like_brain "$dest"; then
+            ui_warn "That folder is there, but it is not a working brain, so I did not use it: $dest"
+            ui_note 'Nothing was changed.'
+            return 2
         else
             ui_say "That is a brain you already have: $name"
             ui_confirm 'Use it?' y || return 1
