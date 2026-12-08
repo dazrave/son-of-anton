@@ -112,7 +112,7 @@ _agy_cache_write() {
 # in | out | unknown, and the cache entry is stale after 600 seconds.
 _agy_cache_read() {
     local stamp result now
-    read -r stamp result <"$(_agy_cache_file)" 2>/dev/null || { printf 'unknown\n'; return 0; }
+    { read -r stamp result <"$(_agy_cache_file)"; } 2>/dev/null || { printf 'unknown\n'; return 0; }
     now="$(date +%s)"
     if [[ "$stamp" =~ ^[0-9]+$ ]] && [ $((now - stamp)) -lt 600 ] && [ "$now" -ge "$stamp" ]; then
         case "$result" in in|out) printf '%s\n' "$result"; return 0 ;; esac

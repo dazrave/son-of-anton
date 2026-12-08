@@ -104,4 +104,20 @@ assert_not_contains "$out" 'from now on'
 t_case 'unchecked: the saved route is untouched'
 assert_eq "$(routes_get antigravity)" 'account'
 
+# No cache file at all: quiet, and the state is "not checked".
+t_only_stubs agy
+set_cache ''
+routes_set antigravity account
+err="$(provider_state antigravity 2>&1 >/dev/null)"
+t_case 'no cache file: provider_state prints nothing on stderr'
+assert_eq "$err" ''
+t_case 'no cache file: the state is not_checked'
+assert_eq "$(provider_state antigravity 2>/dev/null)" 'not_checked'
+err="$(setup_wizard_ai_step 2>&1 >/dev/null)"
+t_case 'no cache file: the wizard step prints nothing on stderr'
+assert_eq "$err" ''
+t_run_keys 's1000'
+t_case 'no cache file: Add an AI shows no shell error'
+assert_not_contains "$T_OUT" 'No such file'
+
 t_finish
