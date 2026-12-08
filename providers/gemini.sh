@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# Gemini CLI (Google). Checked against `gemini --help` 0.72.1 (latest from npm,
-# installed into a throwaway prefix; captures in tests/fixtures/vendor-help/),
-# parser probes run through the tool's own argument parser, and the official docs:
+# Gemini CLI (Google). Evidence, by version (8 Dec 2026):
+#  - `gemini --help` of 0.72.1 (latest on npm, installed into a throwaway
+#    prefix) is captured in tests/fixtures/vendor-help/gemini-0.72.1-help.txt;
+#    a test checks every flag used here against it. The signed-out probes in
+#    gemini-0.72.1-probes.txt only show that these layouts parse and that an
+#    unknown flag is rejected.
+#  - How the value after --prompt-interactive= is read (always one string,
+#    never a flag), that a prompt after "--" is dropped, and the sign-in type
+#    names (oauth-personal, gemini-api-key, ...) and /auth command were checked
+#    on 0.29.5 only (the installed copy and its source). They were NOT
+#    re-captured on 0.72.1.
+#  - official docs:
 #   https://github.com/google-gemini/gemini-cli                     (install)
 #   https://geminicli.com/docs/get-started/authentication/          (sign-in)
 #   https://geminicli.com/docs/cli/cli-reference/                   (flags)
@@ -51,10 +60,12 @@ _gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
 #    (lib/keys.sh), with the plain shape of a key.
 #  - account: oauth_creds.json holding a refresh_token (layout read from a real
 #    signed-in file; only key names were looked at).
-#  - existing: anything Gemini itself would find already on this computer: an
-#    environment key, Vertex express mode (GOOGLE_API_KEY with
+#  - existing (chosen on purpose): always counts, because what Gemini finds
+#    (its own key store, a cloud login, Vertex express mode) cannot be seen from
+#    here. Setup says so. With no route chosen at all, anything visible counts:
+#    an environment key, Vertex express mode (GOOGLE_API_KEY with
 #    GOOGLE_GENAI_USE_VERTEXAI=true), or a saved Google sign-in. The launcher
-#    hands nothing over on this route.
+#    hands nothing over and removes nothing on this route.
 # A key typed into Gemini's own screen lives in the system keychain, which is
 # not readable from here, so it is not recognised by any route; Gemini says so
 # itself at start-up.
@@ -71,17 +82,53 @@ _gemini_account_ok() {
     return 1
 }
 
-prov_gemini_signed_in() {
+# Tracing is switched off while a key or a credentials file is looked at
+# (the same helper idea as keys_quiet in lib/keys.sh, copied so this file does
+# not depend on it being loaded).
+_gemini_quiet() {
+    local _x=0 _rc
+    case "$-" in *x*) _x=1 ;; esac
+    set +x
+    "$@"
+    _rc=$?
+    [ "$_x" = 1 ] && set -x
+    return "$_rc"
+}
+
+prov_gemini_signed_in() { _gemini_quiet _gemini_signed_in; }
+_gemini_signed_in() {
     case "$(_gemini_route)" in
         key)
             _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
             _gemini_saved_key_ok ;;
         account) _gemini_account_ok ;;
+        existing) return 0 ;;
         *)
             _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
             [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && _gemini_key_ok "${GOOGLE_API_KEY:-}" && return 0
             _gemini_account_ok ;;
     esac
+}
+
+# Gemini keeps its chosen sign-in type in its own settings
+# (security.auth.selectedType in ~/.gemini/settings.json or the project's
+# .gemini/settings.json; values seen in the 0.29.5 source: oauth-personal,
+# gemini-api-key, vertex-ai, compute-default-credentials). No secret is in it.
+# The chosen route decides which one is right: account = oauth-personal,
+# key = gemini-api-key. Where the tool has no per-start way to pick the type
+# (GEMINI_DEFAULT_AUTH_TYPE only pre-selects its menu), a disagreement is
+# refused at start rather than letting Gemini use other credentials.
+# _gemini_saved_type_disagrees ROUTE [CWD]: 0 = it disagrees.
+_gemini_saved_type_disagrees() {
+    local want f type
+    case "$1" in account) want=oauth-personal ;; key) want=gemini-api-key ;; *) return 1 ;; esac
+    command -v jq >/dev/null 2>&1 || return 1
+    for f in "$(_gemini_home)/settings.json" "${2:+$2/.gemini/settings.json}"; do
+        [ -n "$f" ] && [ -s "$f" ] || continue
+        type="$(jq -r '.security.auth.selectedType // empty' "$f" 2>/dev/null)"
+        [ -n "$type" ] && [ "$type" != "$want" ] && return 0
+    done
+    return 1
 }
 
 # Routes (authentication page https://geminicli.com/docs/get-started/authentication/):
@@ -102,6 +149,9 @@ prov_gemini_sign_in_methods() {
 # The variable Gemini reads a key from. (GOOGLE_API_KEY, used only with Vertex
 # express mode, is recognised on the "existing" route and never handed over.)
 prov_gemini_key_env() { printf 'GEMINI_API_KEY\n'; }
+# Every variable that can make Gemini use a different login than the route
+# chosen (removed from its environment on the account and key routes).
+prov_gemini_ambient_key_env() { printf '%s\n' GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI; }
 
 # prov_gemini_sign_in [METHOD]: key | account (default) | existing.
 # A failed account sign-in keeps its status: only a clean exit (0) counts.
@@ -110,8 +160,10 @@ prov_gemini_sign_in() {
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
             printf 'Get a key from Google AI Studio (it is billed by use), then paste it here.\n'
-            keys_set GEMINI_API_KEY || return $?
-            printf 'If Gemini shows a sign-in menu when it first starts, pick the choice about a key.\n' ;;
+            keys_set GEMINI_API_KEY '^[^[:space:]]{20,}$' || return $?
+            if _gemini_saved_type_disagrees key; then
+                printf 'Gemini itself is set to sign in a different way. Open Gemini on its own, type /auth and choose the key option.\n'
+            fi ;;
         account)
             printf 'Gemini will open and ask how you want to sign in.\n'
             printf 'Choose a way, finish it, then type /quit to come back here.\n'
@@ -164,6 +216,10 @@ prov_gemini_command() {
         case "$dir" in *,*) _bad 'Gemini cannot use a folder with a comma in its name.'; return 1 ;; esac
     done
     prov_gemini_careful_args "$careful" "$action" || return 1
+    if _gemini_saved_type_disagrees "$(_gemini_route)" "$cwd"; then
+        _bad 'Gemini is set to sign in a different way. Open Gemini on its own and type /auth to change it, or open Add an AI and choose how you want to sign in.'
+        return 1
+    fi
     SOA_CMD=(gemini)
     [ -n "$model" ] && SOA_CMD+=("--model=$model")
     SOA_CMD+=("${SOA_ARGS[@]}")

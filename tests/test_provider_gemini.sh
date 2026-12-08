@@ -211,6 +211,7 @@ export PATH="$T_TMP/bin:$TESTS_DIR/stubs:/usr/local/bin:/usr/bin:/bin"
 SAVEKEY='AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMY12345'
 
 # ---- sign-in routes and saved keys
+rm -f "$HOME/.gemini/settings.json"
 t_case 'routes: the key suggested first'
 assert_eq "$(provider_call gemini sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'key account existing '
 t_case 'every route line has id, label and a note'
@@ -279,8 +280,12 @@ routes_set gemini existing; provider_call gemini signed_in; assert_rc $? 0
 rm -f "$HOME/.gemini/oauth_creds.json"
 t_case 'existing route: Vertex express mode (GOOGLE_API_KEY) counts'
 GOOGLE_API_KEY="$SAVEKEY" GOOGLE_GENAI_USE_VERTEXAI=true provider_call gemini signed_in; assert_rc $? 0
-t_case 'existing route: nothing there means not signed in'
+t_case 'existing route chosen on purpose: counts without verification'
+provider_call gemini signed_in; assert_rc $? 0
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'no route chosen and nothing there: not signed in'
 provider_call gemini signed_in; assert_rc $? 1
+routes_set gemini existing
 t_case 'the existing route says nothing is handed over'
 printf '%s\n' "$SAVEKEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
 : >"$STUB_LOG"
@@ -311,5 +316,74 @@ all="$(provider_call gemini about; provider_call gemini sign_in_methods)"
 assert_contains "$all" 'business licence or paid key'
 t_case 'and no personal Pro or Ultra plan is offered'
 assert_not_contains "$all" 'Pro'
+
+# ---- key shape: a bad paste never replaces a good key
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'the key route refuses something that does not look like a key'
+printf '%s\n' "$SAVEKEY" | provider_call gemini sign_in key >/dev/null 2>&1
+printf 'short\n' | provider_call gemini sign_in key >/dev/null 2>&1; assert_rc $? 1
+t_case 'and the earlier key is still there'
+assert_eq "$(keys_get GEMINI_API_KEY)" "$SAVEKEY"
+
+# ---- the chosen route is what is used at start
+hash -r
+unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI
+envseen() { : >"$STUB_LOG"; provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"; t_stub_log; }
+routes_set gemini account
+t_case 'account route: a stray key in the shell is removed from the AI environment'
+out="$(GEMINI_API_KEY="$SAVEKEY" envseen)"
+assert_contains "$out" 'BIN=gemini'
+assert_not_contains "$out" 'ENVSET'
+t_case 'key route: another key variable (GOOGLE_API_KEY) is removed, the saved key is delivered'
+routes_set gemini key
+out="$(GOOGLE_API_KEY=other-stray-key-value-123456 GOOGLE_GENAI_USE_VERTEXAI=true envseen)"
+assert_contains "$out" 'ENVSET=GEMINI_API_KEY'
+cat >"$T_TMP/bin/gemini" <<'G'
+#!/usr/bin/env bash
+printf 'G=%s V=%s K=%s\n' "${GOOGLE_API_KEY:-}" "${GOOGLE_GENAI_USE_VERTEXAI:-}" "${GEMINI_API_KEY:+set}"
+G
+chmod +x "$T_TMP/bin/gemini"
+t_case 'key route: the child really sees no GOOGLE_API_KEY or Vertex flag'
+assert_contains "$(GOOGLE_API_KEY=x-stray GOOGLE_GENAI_USE_VERTEXAI=true keys_run_with gemini gemini)" 'G= V= K=set'
+routes_set gemini existing
+t_case 'existing route: the environment passes through untouched'
+assert_contains "$(GOOGLE_API_KEY=x-stray GOOGLE_GENAI_USE_VERTEXAI=true keys_run_with gemini gemini)" 'G=x-stray V=true K='
+rm -f "$T_TMP/bin/gemini"
+keys_remove GEMINI_API_KEY
+mkdir -p "$HOME/.gemini"
+t_case 'a saved sign-in type that disagrees with the route is refused at start, in plain words'
+printf '{"security":{"auth":{"selectedType":"oauth-personal"}}}\n' >"$HOME/.gemini/settings.json"
+routes_set gemini key
+out="$(provider_call gemini command new ask '' "$T_TMP" '' 'hi' 2>&1)"; rc=$?
+assert_rc "$rc" 1
+assert_contains "$out" 'Gemini is set to sign in a different way.'
+t_case 'the account route agrees with oauth-personal'
+routes_set gemini account; provider_call gemini command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 0
+t_case 'the account route disagrees with gemini-api-key'
+printf '{"security":{"auth":{"selectedType":"gemini-api-key"}}}\n' >"$HOME/.gemini/settings.json"
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 1
+t_case 'the existing route is never refused for this'
+routes_set gemini existing; provider_call gemini command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 0
+t_case 'a type saved in the project folder counts too'
+rm -f "$HOME/.gemini/settings.json"; mkdir -p "$T_TMP/.gemini"
+printf '{"security":{"auth":{"selectedType":"vertex-ai"}}}\n' >"$T_TMP/.gemini/settings.json"
+routes_set gemini key; provider_call gemini command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 1
+rm -rf "$T_TMP/.gemini" "$XDG_CONFIG_HOME/son-of-anton/routes"
+
+# ---- tracing never shows a key (BASH_XTRACEFD), on every route
+TSEC='AIzaTRACESECRETaaaaaaaaaaaaaaaa'
+tr_out="$T_TMP/gtrace"
+traced() { : >"$tr_out"; exec 9>"$tr_out"; BASH_XTRACEFD=9; set -x; "$@" >/dev/null 2>&1; set +x; exec 9>&-; unset BASH_XTRACEFD; }
+printf '%s\n' "$TSEC" | keys_set GEMINI_API_KEY >/dev/null 2>&1
+printf '{"refresh_token":"%s"}\n' "$TSEC" >"$HOME/.gemini/oauth_creds.json"
+for r in key account existing; do
+    routes_set gemini "$r"
+    t_case "signed_in on the $r route leaves the secret out of the trace"
+    GEMINI_API_KEY="$TSEC" GOOGLE_API_KEY="$TSEC" traced provider_call gemini signed_in
+    assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
+done
+t_case 'tracing is restored for the caller'
+set -x; provider_call gemini signed_in 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'lost' ;; esac
+rm -f "$HOME/.gemini/oauth_creds.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove GEMINI_API_KEY
 
 t_finish

@@ -24,10 +24,10 @@
 #    GEMINI_API_KEY is not set: the documented key route.
 #  - `agy usage` and `agy models` signed out print "Please sign in..." and
 #    exit 1 without opening a browser. That is the sign-in check.
-#  - `--mode=bogus` only warns, and has no value for the default (ask) mode,
-#    so ask is forced with --settings={"agentMode":""} instead (see
-#    careful_args). `--settings` is in `agy --help`; the inline JSON was
-#    accepted and honoured (the modelProvider probe above).
+#  - `--mode=bogus` only warns, and has no value for the default (ask) mode.
+#    `--settings` is in `agy --help` and the inline JSON was read (the
+#    modelProvider probe above), but no probe shows that it makes agy ask, so
+#    `careful` is not declared (see careful_args).
 #  - Captures of `agy --help` and these probes are in
 #    tests/fixtures/vendor-help/agy-1.5.25-*.txt, and a test checks that every
 #    flag this file emits appears in them.
@@ -41,7 +41,10 @@
 
 prov_antigravity_label() { printf 'Antigravity\n'; }
 prov_antigravity_about() { printf 'Antigravity by Google (free with a Google account)\n'; }
-prov_antigravity_caps() { printf 'new carry_on careful\n'; }
+# `careful` is NOT declared: nothing committed shows that --settings makes it
+# ask, and Google documents command permissions as a separate saved setting,
+# so the launcher cannot promise it (careful_ok warns instead).
+prov_antigravity_caps() { printf 'new carry_on\n'; }
 prov_antigravity_process_names() { printf 'agy\n'; }
 
 # The installer puts agy in ~/.local/bin; that folder may not be on PATH yet.
@@ -138,13 +141,29 @@ prov_antigravity_refresh_signin() {
 #  - account: the last cached `agy usage` answer. Only a definite "out"
 #    counts as signed out; unknown (never checked, no network) is not treated
 #    as signed out, because agy asks for a sign-in itself when it starts.
-#  - existing: the environment key with settings.json, or the account answer.
-prov_antigravity_signed_in() {
+#  - existing (chosen on purpose): always counts. A Google Cloud login or other
+#    set-up cannot be seen from here; setup says so. With no route chosen the
+#    environment key with settings.json, or the account answer, count.
+# Tracing is switched off while a key or a credentials file is looked at (see
+# keys_quiet in lib/keys.sh; copied so this file does not depend on it).
+_agy_quiet() {
+    local _x=0 _rc
+    case "$-" in *x*) _x=1 ;; esac
+    set +x
+    "$@"
+    _rc=$?
+    [ "$_x" = 1 ] && set -x
+    return "$_rc"
+}
+
+prov_antigravity_signed_in() { _agy_quiet _agy_signed_in; }
+_agy_signed_in() {
     case "$(_agy_route)" in
         key)
             _agy_saved_key_ok && return 0
             _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini ;;
         account) _agy_find && [ "$(_agy_cache_read)" != out ] ;;
+        existing) return 0 ;;
         *)
             _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini && return 0
             _agy_find && [ "$(_agy_cache_read)" != out ] ;;
@@ -164,6 +183,7 @@ prov_antigravity_sign_in_methods() {
 }
 
 prov_antigravity_key_env() { printf 'GEMINI_API_KEY\n'; }
+prov_antigravity_ambient_key_env() { printf 'GEMINI_API_KEY\n'; }
 
 # prov_antigravity_sign_in [METHOD]: account (default) | key | existing.
 # A failed sign-in keeps its status: only a clean exit (0) counts.
@@ -182,7 +202,7 @@ prov_antigravity_sign_in() {
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
             printf 'Get a key from Google AI Studio (it is billed by use), then paste it here.\n'
-            keys_set GEMINI_API_KEY ;;
+            keys_set GEMINI_API_KEY '^[^[:space:]]{20,}$' ;;
         existing)
             printf 'Antigravity will use what is already set up on this computer.\n'
             prov_antigravity_refresh_signin ;;
@@ -194,16 +214,13 @@ prov_antigravity_sign_in() {
 prov_antigravity_models() { printf '%s\n' '|Usual|your Antigravity default'; }
 prov_antigravity_opinion_model() { printf '\n'; }
 
-# Asking is forced, not assumed: since 1.5.7 agy starts in "auto" mode where
-# it is available (https://antigravity.google/docs/cli/modes), which edits
-# without showing a diff. The modes page gives the setting agentMode, "" for the
-# default (ask) mode, and `agy --help` documents --settings as "Settings for
-# this session only, never saved: a JSON object of settings.json keys". So ask
-# adds --settings={"agentMode":""}. (--mode has no value for the default mode.)
-# go uses --dangerously-skip-permissions, "Auto-approve all tool permission
-# requests without prompting" in `agy --help`. Both parse (captures in
-# tests/fixtures/vendor-help/). NOT verified signed in: that the empty
-# agentMode wins over an agentMode already in the person's own settings.json.
+# NOT promised: since 1.5.7 agy starts in "auto" mode where it is available
+# (https://antigravity.google/docs/cli/modes), and command permissions follow a
+# separate saved setting. For ask the launcher still passes the documented
+# per-session setting {"agentMode":""} (default mode) because it is harmless,
+# but nothing here depends on it and `careful` is not declared, so the launcher
+# warns before starting. go uses --dangerously-skip-permissions, "Auto-approve
+# all tool permission requests without prompting" in `agy --help`.
 prov_antigravity_careful_args() {
     case "$1:$2" in
         ask:new|ask:resume|ask:carry_on) SOA_ARGS=(); _AGY_ASK=1 ;;
@@ -214,7 +231,7 @@ prov_antigravity_careful_args() {
 
 prov_antigravity_careful_note() {
     case "$1:$2" in
-        ask:new|ask:resume|ask:carry_on) printf '%s\n' 'Antigravity shows you each change to a file and asks before it runs a command, except for things you have already told it to always allow.' ;;
+        ask:new|ask:resume|ask:carry_on) printf '%s\n' 'Antigravity decides for itself when to ask before it changes a file or runs a command, and this launcher cannot force it to ask.' ;;
         go:new|go:resume|go:carry_on) printf '%s\n' 'Antigravity acts without asking: it can change any file your account can reach and run any command.' ;;
         *) return 1 ;;
     esac
@@ -236,6 +253,10 @@ prov_antigravity_command() {
         done
     fi
     prov_antigravity_careful_args "$careful" "$action" || return 1
+    if [ "$(_agy_route)" = account ] && _agy_settings_say_gemini; then
+        _bad 'Antigravity is set to use a key, not your Google account. Open Add an AI and choose how you want to sign in, or remove "modelProvider" from its settings.'
+        return 1
+    fi
     _agy_find
     SOA_CMD=(agy)
     [ "$action" = carry_on ] && SOA_CMD+=(--continue)

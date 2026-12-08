@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # "How do you want to sign in?" and "Remove a saved key", against made-up AIs.
-# shellcheck source=tests/helpers.sh disable=SC2015,SC2016
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 rm -f "$T_TMP"/providers/*.sh
@@ -198,12 +198,100 @@ PROV
 rm -f "$T_TMP/providers/echo.sh" "$T_TMP/providers/solo.sh"
 t_load
 reset; run_add '0'
-t_case 'opening Add an AI refreshes the account check once'
-assert_eq "$(grep -c REFRESH "$S/calls")" '1'
+t_case 'opening Add an AI does not touch the network (no refresh)'
+assert_eq "$(grep -c REFRESH "$S/calls")" '0'
 reset; run_add '1'
-t_case 'signing in refreshes again, so a fresh answer is used'
-[ "$(grep -c REFRESH "$S/calls")" -ge 3 ] && t_ok || t_bad "$(cat "$S/calls")"
+t_case 'picking it refreshes (and says Checking), then again after sign-in'
+[ "$(grep -c REFRESH "$S/calls")" -ge 2 ] && assert_contains "$out" 'Checking...' || t_bad "$(cat "$S/calls")"
 t_case 'a checkable account AI needs no "cannot check" note'
 assert_not_contains "$out" 'I cannot check it'
+
+# ---- changing the route: failures leave everything as it was
+cat >"$T_TMP/providers/echo.sh" <<'PROV'
+prov_echo_label() { echo Echo; }
+prov_echo_about() { echo 'Echo made up'; }
+prov_echo_caps() { echo new; }
+prov_echo_process_names() { echo echo; }
+prov_echo_installed() { return 0; }
+prov_echo_install() { :; }
+prov_echo_signed_in() { [ "$(routes_get echo)" = existing ] || [ -e "$S/echo.in" ]; }
+prov_echo_sign_in_methods() { printf '%s\n' 'account|Sign in with my account|free or paid plan' 'key|Use a key|pay as you go' 'existing|Use what is already set up on this computer|for a set-up you already have'; }
+prov_echo_key_env() { echo ECHO_KEY; }
+prov_echo_sign_in() {
+    echo "RAN sign_in echo ${1:-none}" >>"$S/calls"
+    [ -e "$S/echo.failsignin" ] && return 1
+    case "${1:-}" in
+        account) touch "$S/echo.in" ;;
+        key) keys_set ECHO_KEY ;;
+        existing) : ;;
+        *) return 1 ;;
+    esac
+}
+prov_echo_update() { :; }
+prov_echo_models() { printf '|Usual|\n'; }
+prov_echo_opinion_model() { echo; }
+prov_echo_careful_args() { SOA_ARGS=(); }
+prov_echo_careful_note() { echo note; }
+prov_echo_command() { SOA_CMD=(echo); }
+prov_echo_new_chat_id() { echo; }
+prov_echo_list_chats() { :; }
+prov_echo_chat_since() { :; }
+PROV
+rm -f "$T_TMP/providers/chk.sh"
+t_load
+reset; routes_set echo account; touch "$S/echo.in"
+t_case 'a set-up AI offers to change how you sign in'
+run_add '1n'
+assert_contains "$out" 'already set up'
+assert_contains "$out" 'Change how you sign in?'
+t_case 'saying no changes nothing'
+assert_eq "$(routes_get echo)" 'account'
+
+t_case 'changing to a key goes through the same flow, with the billing warning'
+printf '%s\n' 'old-key-value' | keys_set ECHO_KEY >/dev/null 2>&1
+run_add '1y2y'"new-key-value"'\n'
+assert_contains "$out" 'billed to you by use'
+t_case 'and the route is now key'
+assert_eq "$(routes_get echo)" 'key'
+
+# a failing route write: nothing runs, nothing is reported as saved, old route stays
+reset; routes_set echo account; touch "$S/echo.in"
+printf '%s\n' 'old-key-value' | keys_set ECHO_KEY >/dev/null 2>&1
+real_routes_set="$(declare -f routes_set)"
+routes_set() { return 1; }
+run_add '1y2y'"new-key-value"'\n'
+t_case 'a failing route write is reported'
+assert_contains "$out" 'nothing was changed'
+t_case 'no sign-in step ran and no success message was shown'
+assert_eq "$(grep -c 'sign_in' "$S/calls")" '0'
+assert_not_contains "$out" 'Your key is saved.'
+t_case 'the old key is exactly as it was'
+assert_eq "$(keys_get ECHO_KEY)" 'old-key-value'
+t_case 'the old route still holds and the change reported failure'
+unset -f routes_set; eval "$real_routes_set"
+assert_eq "$(routes_get echo)" 'account'
+assert_rc "$rc" 1
+
+# a sign-in that fails after the route changed puts the old route back
+reset; routes_set echo account; touch "$S/echo.in" "$S/echo.failsignin"
+run_add '1y2y'
+t_case 'a failed sign-in rolls the route back'
+assert_eq "$(routes_get echo)" 'account'
+t_case 'and says it did not finish'
+assert_contains "$out" 'Sign-in to Echo did not finish.'
+# no earlier route: the rollback forgets the new one
+reset; rm -f "$S/echo.in"; touch "$S/echo.failsignin"
+run_add '12'
+t_case 'with no earlier route a failed attempt leaves none chosen'
+assert_eq "$(routes_get echo)" ''
+
+# the existing route: let it through, and say it cannot be checked
+reset; run_add '13\n'
+t_case 'the existing route lets the AI through as set up'
+assert_contains "$out" 'Echo is set up.'
+t_case 'and says plainly that it cannot be checked from here'
+assert_contains "$out" 'I cannot check this from here. If Echo asks you to sign in, it is not set up yet.'
+t_case 'the route is remembered'
+assert_eq "$(routes_get echo)" 'existing'
 
 t_finish

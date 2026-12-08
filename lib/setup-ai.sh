@@ -91,15 +91,30 @@ _setup_ai_switch_ok() {
 }
 
 # After the route is chosen, remember it, so checking and starting use the same
-# credentials. A route that is not chosen is never used.
+# credentials. A route that is not chosen is never used. Status 1 = it could
+# not be saved (nothing was changed).
 _setup_ai_remember_route() {
     [ -n "$SETUP_AI_ROUTE" ] || return 0
-    routes_set "$1" "$SETUP_AI_ROUTE" || ui_warn 'I could not remember that choice just now.'
+    routes_set "$1" "$SETUP_AI_ROUTE" && return 0
+    ui_warn 'I could not save that choice just now, so nothing was changed.'
+    return 1
+}
+
+# Put the earlier route back after a failed change, so the AI is exactly as it
+# was. $2 empty = no route had been chosen.
+_setup_ai_rollback() {
+    [ -n "$SETUP_AI_ROUTE" ] || return 0
+    if [ -n "$2" ]; then routes_set "$1" "$2"; else routes_clear "$1"; fi && return 0
+    ui_warn 'I could not put your earlier choice back. Please choose how you sign in again from this list.'
+    return 0
 }
 
 # The checkable AIs refresh their (cached) account check; the others have none.
+# This asks the network, so it only runs when a person picks that AI.
 _setup_ai_refresh() {
     provider_has "$1" refresh_signin || return 0
+    provider_call "$1" installed || return 0
+    ui_note 'Checking...'
     provider_call "$1" refresh_signin >/dev/null 2>&1
     return 0
 }
@@ -108,25 +123,29 @@ _setup_ai_refresh() {
 # prove a key or an account works: only a chat can.
 _setup_ai_finished() {
     local id="$1" label="$2"
-    ui_tick "Sign-in to $label finished."
+    [ "$SETUP_AI_ROUTE" = existing ] || ui_tick "Sign-in to $label finished."
     case "$SETUP_AI_ROUTE" in
         key) ui_tick 'Your key is saved.'; ui_note 'I cannot check a key until you start a chat.' ;;
-        existing) ui_note 'I cannot check this until you start a chat.' ;;
+        existing) ui_note "I cannot check this from here. If $label asks you to sign in, it is not set up yet." ;;
         *) provider_has "$id" refresh_signin || ui_note 'I cannot check it until you start a chat.' ;;
     esac
 }
 
 # Sign-in step. Needs a good ending (its own status, never a leftover login)
-# AND the AI's credentials for the chosen route being there.
+# AND the AI's credentials for the chosen route being there. If any step of
+# changing the route fails, the earlier route is put back (a key is only ever
+# replaced by one that passed its shape check).
 _setup_ai_sign_in() {
-    local id="$1" label="$2"
+    local id="$1" label="$2" prev
+    prev="$(routes_get "$id")"
     _setup_ai_route "$id" || { ui_note 'No problem. You can sign in later from this list.'; return 1; }
     _setup_ai_switch_ok "$id" "$SETUP_AI_ROUTE" "$label" || return 1
-    _setup_ai_remember_route "$id"
+    _setup_ai_remember_route "$id" || return 1
     ui_say "Next, sign in to $label."
     ui_note 'Follow the steps on screen. Come back here when you are done.'
     if ! _setup_ai_run_sign_in "$id"; then
         hash -r 2>/dev/null
+        _setup_ai_rollback "$id" "$prev"
         ui_warn "Sign-in to $label did not finish."
         ui_note 'You can try again from this list whenever you like.'
         return 1
@@ -134,6 +153,7 @@ _setup_ai_sign_in() {
     hash -r 2>/dev/null
     _setup_ai_refresh "$id"
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then
+        _setup_ai_rollback "$id" "$prev"
         ui_warn "I could not find a sign-in for $label."
         ui_note 'If you did finish signing in, try again from this list, or pick another AI.'
         return 1
@@ -148,7 +168,6 @@ _setup_ai_connect() {
     if ! provider_call "$id" installed; then
         _setup_ai_install "$id" "$label" || return 1
     fi
-    _setup_ai_refresh "$id"
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then
         _setup_ai_sign_in "$id" "$label" || return 1
     fi
@@ -163,7 +182,6 @@ _setup_ai_connect() {
 # Settings -> Add an AI. 0 = an AI became ready, 1 = nothing new.
 setup_ai_add() {
     local id items ids i def state
-    for id in "${PROVIDER_IDS[@]}"; do _setup_ai_refresh "$id"; done
     while :; do
         items=(); ids=(); def=1
         for id in "${PROVIDER_IDS[@]}"; do
@@ -187,11 +205,24 @@ setup_ai_add() {
 _setup_ai_pick() {
     local id="$1" label
     label="$(provider_call "$id" label)"
+    provider_available "$id" && _setup_ai_refresh "$id"
     case "$(_setup_ai_state "$id")" in
         later) ui_note "$label is not available yet."; return 1 ;;
-        ready) ui_tick "$label is already set up."; return 1 ;;
+        ready) ui_tick "$label is already set up."; _setup_ai_offer_change "$id" "$label"; return ;;
     esac
     _setup_ai_connect "$id"
+}
+
+# A set-up AI with more than one way to sign in may change it, through the
+# same flow (billing warning, rollback). 0 = it was changed.
+_setup_ai_offer_change() {
+    local id="$1" label="$2" n
+    provider_has "$id" sign_in_methods || return 1
+    n="$(provider_call "$id" sign_in_methods | grep -c .)"
+    [ "$n" -gt 1 ] || return 1
+    ui_confirm 'Change how you sign in?' n || return 1
+    _setup_ai_sign_in "$id" "$label" || return 1
+    ui_tick "$label will use that from now on."
 }
 
 # First launch with no AI. 0 = an AI is ready, 1 = not now.
@@ -213,6 +244,7 @@ setup_ai_first_run() {
             return 1
         fi
         [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -le "${#ids[@]}" ] || continue
+        _setup_ai_refresh "${ids[i - 1]}"
         _setup_ai_connect "${ids[i - 1]}" && return 0
     done
 }

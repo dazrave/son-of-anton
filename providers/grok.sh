@@ -78,9 +78,11 @@ prov_grok_install() {
 #    never seen from a real sign-in, so an unfamiliar layout counts as "could
 #    not confirm").
 #  - key: an "xai-" key in XAI_API_KEY or saved by the launcher.
-#  - existing: anything Grok itself would find: either of the above, or a
-#    per-model api_key in ~/.grok/config.toml, or an [auth]
-#    auth_provider_command (both named on https://docs.grok.com/build/enterprise.md).
+#  - existing (chosen on purpose): always counts, because a per-model api_key
+#    in ~/.grok/config.toml or an [auth] auth_provider_command (both named on
+#    https://docs.grok.com/build/enterprise.md) are only partly visible from
+#    here. Setup says so. With no route chosen at all, anything visible counts:
+#    either of the two above or a saved login.
 # Grok's own order is "model.api_key > model.env_key > active session token >
 # XAI_API_KEY" (same page), so a saved login beats a key in the environment:
 # the key route refuses to start while a login session exists (see sign_in).
@@ -99,6 +101,22 @@ _grok_session_ok() {
     return 1
 }
 
+# What Grok would use BEFORE the route chosen here (its order: per-model
+# api_key > active session token > XAI_API_KEY). _grok_competes ROUTE: 0 = a
+# competing login is there. key: a saved login or a per-model key beats
+# XAI_API_KEY. account: a per-model key beats the login. Checked at key setup
+# and again at every start, so a login added later is still caught.
+_grok_competes() {
+    local file
+    file="$(_grok_home)/config.toml"
+    case "$1" in
+        key) _grok_session_ok && return 0 ;;
+        account) ;;
+        *) return 1 ;;
+    esac
+    [ -s "$file" ] && grep -Eq '^[[:space:]]*api_key[[:space:]]*=[[:space:]]*"[^"]+"' "$file"
+}
+
 # A per-model key or an external auth command in Grok's own settings file.
 _grok_config_ok() {
     local file
@@ -107,12 +125,26 @@ _grok_config_ok() {
     grep -Eq '^[[:space:]]*(api_key|auth_provider_command)[[:space:]]*=[[:space:]]*"[^"]+"' "$file"
 }
 
-prov_grok_signed_in() {
+# Tracing is switched off while a key or a credentials file is looked at (see
+# keys_quiet in lib/keys.sh; copied so this file does not depend on it).
+_grok_quiet() {
+    local _x=0 _rc
+    case "$-" in *x*) _x=1 ;; esac
+    set +x
+    "$@"
+    _rc=$?
+    [ "$_x" = 1 ] && set -x
+    return "$_rc"
+}
+
+prov_grok_signed_in() { _grok_quiet _grok_signed_in; }
+_grok_signed_in() {
     case "$(_grok_route)" in
         key)
             _grok_key_ok "${XAI_API_KEY:-}" && return 0
             _grok_saved_key_ok ;;
         account) _grok_session_ok ;;
+        existing) return 0 ;;
         *)
             _grok_key_ok "${XAI_API_KEY:-}" && return 0
             _grok_session_ok && return 0
@@ -138,6 +170,12 @@ prov_grok_sign_in_methods() {
 }
 
 prov_grok_key_env() { printf 'XAI_API_KEY\n'; }
+prov_grok_ambient_key_env() { printf 'XAI_API_KEY\n'; }
+
+_grok_competes_say() {
+    printf 'Grok would use a login it already has before this choice (a saved sign-in, or a key in its own settings).\n' >&2
+    printf 'To change that, type grok logout, or remove the key from its settings, then choose how you sign in again in Add an AI.\n' >&2
+}
 
 # prov_grok_sign_in [METHOD]: account (default) | key | existing.
 prov_grok_sign_in() {
@@ -149,13 +187,12 @@ prov_grok_sign_in() {
             grok login --device-auth ;;
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
-            if _grok_session_ok; then
-                printf 'You are already signed in to a Grok account here, and Grok uses that account before any key.\n' >&2
-                printf 'To use a key instead, sign out of the account first (type: grok logout), then try again.\n' >&2
+            if _grok_quiet _grok_competes key; then
+                _grok_competes_say
                 return 1
             fi
             printf 'Get a key at console.x.ai (it is billed by use), then paste it here.\n'
-            keys_set XAI_API_KEY ;;
+            keys_set XAI_API_KEY '^xai-[^[:space:]]{16,}$' ;;
         existing)
             printf 'Grok will use what is already set up on this computer.\n' ;;
         *) return 1 ;;
@@ -208,6 +245,10 @@ prov_grok_command() {
         for dir in "$@"; do
             [ -z "$dir" ] || { _bad 'Grok cannot add a folder when it picks up an earlier chat. Start a new chat instead.'; return 1; }
         done
+    fi
+    if _grok_quiet _grok_competes "$(_grok_route)"; then
+        _grok_competes_say
+        return 1
     fi
     _grok_find
     SOA_CMD=(grok)

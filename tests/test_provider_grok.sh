@@ -307,12 +307,17 @@ provider_call grok signed_in; assert_rc $? 0
 t_case 'existing route: an external sign-in command counts'
 printf '[auth]\nauth_provider_command = "/usr/local/bin/provider"\n' >"$HOME/.grok/config.toml"
 provider_call grok signed_in; assert_rc $? 0
-t_case 'existing route: an empty api_key does not count'
+rm -f "$HOME/.grok/config.toml"
+t_case 'existing route chosen on purpose: counts without verification'
+provider_call grok signed_in; assert_rc $? 0
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'no route chosen and nothing there: not signed in'
+provider_call grok signed_in; assert_rc $? 1
+t_case 'no route chosen: an empty api_key does not count'
 printf '[model.x]\napi_key = ""\n' >"$HOME/.grok/config.toml"
 provider_call grok signed_in; assert_rc $? 1
 rm -f "$HOME/.grok/config.toml"
-t_case 'existing route: nothing there means not signed in'
-provider_call grok signed_in; assert_rc $? 1
+routes_set grok existing
 t_case 'a key cannot be added while a login session exists (Grok uses the session first)'
 printf '{"https://x":{"key":"session-key-value"}}\n' >"$HOME/.grok/auth.json"
 out="$(printf '%s\n' "$SAVEKEY" | provider_call grok sign_in key 2>&1)"; rc=$?
@@ -334,5 +339,57 @@ chmod +x "$T_TMP/bin/grok"
 t_case 'a failed account sign-in keeps its own status'
 STUB_ACCOUNT_RC=42 provider_call grok sign_in account >/dev/null 2>&1; assert_rc $? 42
 rm -f "$T_TMP/bin/grok"
+
+# ---- the chosen route is what is used at start
+hash -r
+unset XAI_API_KEY; rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+printf '%s\n' "$SAVEKEY" | keys_set XAI_API_KEY >/dev/null 2>&1
+routes_set grok key
+t_case 'key route: a login added AFTER key setup is caught at start'
+printf '{"https://x":{"key":"session-key-value"}}\n' >"$HOME/.grok/auth.json"
+out="$(provider_call grok command new ask '' "$T_TMP" '' 'hi' 2>&1)"; rc=$?
+assert_rc "$rc" 1
+t_case 'with a plain message saying what to do'
+assert_contains "$out" 'grok logout'
+rm -f "$HOME/.grok/auth.json"
+t_case 'key route: a key in Grok own settings is caught at start too'
+printf '[model.a]\napi_key = "xai-something-else-aaaa"\n' >"$HOME/.grok/config.toml"
+provider_call grok command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 1
+t_case 'account route: a key in Grok own settings beats the login, so it is caught'
+routes_set grok account; provider_call grok command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 1
+rm -f "$HOME/.grok/config.toml"
+t_case 'no competing login: it starts'
+routes_set grok key; provider_call grok command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 0
+t_case 'account route: a stray XAI_API_KEY in the shell is removed'
+routes_set grok account
+: >"$STUB_LOG"; provider_call grok command new ask '' "$T_TMP" '' 'hi'
+XAI_API_KEY="$SAVEKEY" keys_run_with grok "${SOA_CMD[@]}"
+assert_contains "$(t_stub_log)" 'BIN=grok'
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'existing route: nothing is removed'
+routes_set grok existing
+: >"$STUB_LOG"; provider_call grok command new ask '' "$T_TMP" '' 'hi'
+XAI_API_KEY="$SAVEKEY" keys_run_with grok "${SOA_CMD[@]}"
+assert_contains "$(t_stub_log)" 'ENVSET=XAI_API_KEY'
+t_case 'a key that is not shaped like one is refused before saving'
+printf 'short\n' | provider_call grok sign_in key >/dev/null 2>&1; assert_rc $? 1
+assert_eq "$(keys_get XAI_API_KEY)" "$SAVEKEY"
+
+# ---- tracing never shows a key, on every route
+TSEC='xai-TRACESECRETaaaaaaaaaaaaaaaa'
+tr_out="$T_TMP/ktrace"
+traced() { : >"$tr_out"; exec 9>"$tr_out"; BASH_XTRACEFD=9; set -x; "$@" >/dev/null 2>&1; set +x; exec 9>&-; unset BASH_XTRACEFD; }
+printf '%s\n' "$TSEC" | keys_set XAI_API_KEY >/dev/null 2>&1
+printf '{"https://x":{"key":"%s"}}\n' "$TSEC" >"$HOME/.grok/auth.json"
+for r in key account existing; do
+    routes_set grok "$r"
+    t_case "signed_in on the $r route leaves the secret out of the trace"
+    XAI_API_KEY="$TSEC" traced provider_call grok signed_in
+    assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
+done
+t_case 'the start check leaves the secret out of the trace too'
+XAI_API_KEY="$TSEC" traced provider_call grok command new ask '' "$T_TMP" '' 'hi'
+assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
+rm -f "$HOME/.grok/auth.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove XAI_API_KEY
 
 t_finish

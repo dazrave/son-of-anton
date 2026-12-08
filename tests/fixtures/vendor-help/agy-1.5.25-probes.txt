@@ -31,4 +31,3 @@ $ agy --mode=bogus models
 warning: unrecognized --mode value "bogus" (valid: accept-edits, auto, plan)
 Fetching available models...
 Error: Please sign in to view available models. Launch the CLI without arguments to sign in.
-

@@ -20,7 +20,9 @@
 #
 # A key is typed with hidden input as ONE line. It never appears in command
 # arguments, history, briefs, logs or the brain. Tracing (set -x) is switched
-# off inside every function that touches a key, and put back afterwards.
+# off inside every function that touches a key or a credentials file, and put
+# back afterwards; keys_quiet is the one helper for that (providers carry a
+# one-line copy because they must not depend on this file being loaded).
 
 KEYS_ENV=()
 
@@ -40,6 +42,8 @@ keys_value_ok() {
 }
 
 # Runs FUNCTION ARGS with tracing off, then puts the caller's setting back.
+# Nested calls are safe: the inner one sees tracing already off and leaves it.
+keys_quiet() { _keys_quiet "$@"; }
 _keys_quiet() {
     local _kq_x=0 _kq_rc
     case "$-" in *x*) _kq_x=1 ;; esac
@@ -140,7 +144,8 @@ _keys_check() {
 }
 
 # keys_list -> the saved names (never values), one per line, sorted.
-keys_list() {
+keys_list() { _keys_quiet _keys_list; }
+_keys_list() {
     local name
     _kv_names "$(keys_file)" | while IFS= read -r name; do
         keys_name_ok "$name" && printf '%s\n' "$name"
@@ -148,8 +153,10 @@ keys_list() {
 }
 
 keys_set() { _keys_quiet _keys_set "$@"; }
+# keys_set NAME [ERE]: with ERE, a key that does not match is refused before
+# anything is saved, so a bad paste can never replace a good key.
 _keys_set() {
-    local name="$1" value='' extra='' more=0
+    local name="$1" shape="${2:-}" value='' extra='' more=0
     keys_name_ok "$name" || { printf 'That is not a valid name for a saved key.\n' >&2; return 1; }
     printf '  Paste or type your key on one line. It will not be shown.\n  > ' >&2
     IFS= read -rs value || [ -n "$value" ] || { printf '\n' >&2; return 1; }
@@ -167,6 +174,11 @@ _keys_set() {
         return 1
     fi
     keys_value_ok "$value" || { printf '  No key was entered.\n' >&2; return 1; }
+    if [ -n "$shape" ] && ! [[ "$value" =~ $shape ]]; then
+        value=''
+        printf '  That does not look like a key, so nothing was saved. Please check it and try again.\n' >&2
+        return 1
+    fi
     if ! soa_with_lock config 10 _kv_write "$(keys_file)" "$name" "$value"; then
         value=''
         printf '  The key could not be saved just now. Your earlier keys are untouched.\n' >&2
@@ -201,17 +213,42 @@ _keys_env_for() {
     return 0
 }
 
-# keys_run_with AI CMD [ARG...]: runs CMD with the AI's saved key (if any) in
-# ITS environment only, and returns CMD's status. Nothing is exported in the
-# caller's shell and nothing is printed. With no key it runs CMD unchanged. The
-# export is a builtin, so the key is never in a process listing.
+# The variables that could make the AI use a different login than the chosen
+# route: the AI's `ambient_key_env` if it names any, else its `key_env`.
+_keys_ambient_vars() {
+    if provider_has "$1" ambient_key_env; then provider_call "$1" ambient_key_env 2>/dev/null
+    elif provider_has "$1" key_env; then provider_call "$1" key_env 2>/dev/null
+    fi
+}
+
+# keys_run_with AI CMD [ARG...]: runs CMD and returns its status. The route
+# chosen for the AI decides what its process sees:
+#  - key: its saved key (or the key variable it already has), and none of the
+#    AI's other key variables;
+#  - account: none of the AI's key variables (a stray one in the person's shell
+#    cannot switch billing);
+#  - existing, or no route chosen: the environment untouched.
+# Nothing is exported in the caller's shell and nothing is printed. The export
+# is a builtin, so a key is never in a process listing.
 keys_run_with() { _keys_quiet _keys_run_with "$@"; }
 _keys_run_with() {
-    local ai="$1" rc
+    local ai="$1" rc route var keep='' drop=()
     shift
     [ "$#" -gt 0 ] || return 2
+    route="$(routes_get "$ai")"
     _keys_env_for "$ai"
+    if [ "$route" = key ] || [ "$route" = account ]; then
+        [ "$route" = key ] && keep=" $(provider_call "$ai" key_env 2>/dev/null | tr '\n' ' ')"
+        while IFS= read -r var; do
+            [ -n "$var" ] || continue
+            case "$keep" in *" $var "*) continue ;; esac
+            drop+=("$var")
+        done < <(_keys_ambient_vars "$ai")
+    fi
     (
+        if [ "${#drop[@]}" -gt 0 ]; then
+            unset "${drop[@]}" || exit 126
+        fi
         if [ "${#KEYS_ENV[@]}" -gt 0 ]; then
             export "${KEYS_ENV[@]}" || exit 126
         fi
@@ -225,7 +262,8 @@ _keys_run_with() {
 # ---- routes (not secret, but written with the same care)
 
 # routes_get AI -> account | key | existing, or nothing when none was chosen.
-routes_get() {
+routes_get() { _keys_quiet _routes_get "$@"; }
+_routes_get() {
     local route
     _routes_ai_ok "$1" || return 0
     route="$(_kv_get "$(routes_file)" "$1")" || return 0
@@ -233,7 +271,15 @@ routes_get() {
     return 0
 }
 
-routes_set() {
+routes_set() { _keys_quiet _routes_set "$@"; }
+_routes_set() {
     _routes_ai_ok "$1" && _routes_route_ok "$2" || return 1
     soa_with_lock config 10 _kv_write "$(routes_file)" "$1" "$2"
+}
+
+# routes_clear AI: forget the choice (back to "none chosen").
+routes_clear() { _keys_quiet _routes_clear "$@"; }
+_routes_clear() {
+    _routes_ai_ok "$1" || return 1
+    soa_with_lock config 10 _kv_write "$(routes_file)" "$1" ''
 }

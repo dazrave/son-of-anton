@@ -71,6 +71,10 @@ for f in gemini-0.72.1-help.txt grok-2.0.15-unified-help.txt grok-1.0.106-help.t
 t_case 'no capture holds a personal path, an address or a key'
 bad="$(grep -lE '/home/|/mnt/|@[a-z0-9-]+\.[a-z]|AIza|xai-[A-Za-z0-9]{16}' "$FX"/* 2>/dev/null | tr '\n' ' ')"
 assert_eq "$bad" ''
+t_case 'git diff --check is clean for every capture (no trailing space, no extra blank lines)'
+bad=''
+for f in "$FX"/*; do [ -z "$(git diff --no-index --check /dev/null "$f" 2>&1)" ] || bad+="$f "; done
+assert_eq "$bad" ''
 t_case 'gemini: every flag it emits is in the captured help'
 assert_eq "$(check gemini gemini-0.72.1-help.txt)" ''
 t_case 'grok: every flag it emits is in the captured help (stock and unified builds)'

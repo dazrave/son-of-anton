@@ -281,4 +281,25 @@ assert_eq "$(grep -rlF -- "$LEAKKEY" "$HOME/Work" 2>/dev/null | wc -l | tr -d ' 
 t_case 'the chat did start'
 assert_contains "$(t_stub_log)" 'BIN=gemini'
 
+# ---- every remaining key-touching function is trace-safe too
+t_case 'keys_list, routes_get, routes_set, routes_clear and a shaped keys_set under set -x'
+: >"$T_TMP/trace.all"
+printf '%s\n' "$SECRET" | keys_set LISTED_ONE >/dev/null 2>&1
+{
+    run_traced keys_list
+    run_traced routes_get fake
+    run_traced routes_set fake key
+    run_traced routes_clear fake
+    printf '%s\n' "$SECRET" | run_traced keys_set SHAPED_ONE '^TRACE-'
+    run_traced keys_remove LISTED_ONE
+} >/dev/null 2>"$T_TMP/trace.err"
+assert_eq "$(grep -cF -- "$SECRET" "$T_TMP/trace.all" "$T_TMP/trace.err" | tr -d '\n')" "$T_TMP/trace.all:0$T_TMP/trace.err:0"
+t_case 'routes_clear forgets a route'
+routes_set fake key; routes_clear fake; assert_eq "$(routes_get fake)" ''
+t_case 'a key that does not match the shape is refused and the earlier key is kept'
+printf '%s\n' 'TRACE-good-original-key' | keys_set SHAPED_TWO '^TRACE-' >/dev/null 2>&1
+printf '%s\n' 'wrong-shape' | keys_set SHAPED_TWO '^TRACE-' >/dev/null 2>&1; rc=$?
+assert_rc "$rc" 1
+assert_eq "$(keys_get SHAPED_TWO)" 'TRACE-good-original-key'
+
 t_finish

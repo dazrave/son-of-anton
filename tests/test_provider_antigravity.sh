@@ -28,7 +28,7 @@ assert_not_contains "$(provider_call antigravity about)" 'CLI'
 t_case 'about says it is free with a Google account'
 assert_contains "$(provider_call antigravity about)" 'free'
 t_case 'only verified capabilities are declared'
-assert_eq "$(provider_call antigravity caps)" 'new carry_on careful'
+assert_eq "$(provider_call antigravity caps)" 'new carry_on'
 t_case 'no second opinion'
 provider_can antigravity second_opinion; assert_rc $? 1
 t_case 'models: only the usual one'
@@ -148,8 +148,12 @@ for mode in ask go; do
 done
 t_case 'unknown careful values are refused'
 provider_call antigravity careful_args wild new; assert_rc $? 1
-t_case 'ask note admits what was already allowed'
-assert_contains "$(provider_call antigravity careful_note ask new)" 'always allow'
+t_case 'ask note says plainly it cannot force asking'
+assert_contains "$(provider_call antigravity careful_note ask new)" 'cannot force it to ask'
+t_case 'and promises no ask-first'
+assert_not_contains "$(provider_call antigravity careful_note ask new)" 'shows you each change'
+t_case 'careful is not declared'
+provider_can antigravity careful; assert_rc $? 1
 t_case 'go note says it acts without asking'
 assert_contains "$(provider_call antigravity careful_note go new)" 'without asking'
 
@@ -300,5 +304,44 @@ rm -rf "$HOME/.local/bin"
 export PATH="$T_TMP/bin:/usr/bin:/bin"
 t_case 'missing AI is not installed'
 provider_call antigravity installed; assert_rc $? 1
+
+# ---- existing route and start checks
+export PATH="$TESTS_DIR/stubs:$PATH"; hash -r
+routes_set antigravity existing
+t_case 'existing route chosen on purpose: counts without verification, even if agy usage says out'
+refresh 0; provider_call antigravity signed_in; assert_rc $? 0
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'account route: settings that select the key provider are refused at start'
+mkdir -p "$HOME/.gemini/antigravity-cli"
+printf '{"modelProvider":"gemini"}\n' >"$HOME/.gemini/antigravity-cli/settings.json"
+routes_set antigravity account
+out="$(provider_call antigravity command new ask '' "$T_TMP" '' 'hi' 2>&1)"; rc=$?
+assert_rc "$rc" 1
+assert_contains "$out" 'Antigravity is set to use a key'
+t_case 'the key and existing routes are not refused for that'
+routes_set antigravity key; provider_call antigravity command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; assert_rc $? 0
+t_case 'account route: a stray GEMINI_API_KEY in the shell is removed'
+rm -f "$HOME/.gemini/antigravity-cli/settings.json"; routes_set antigravity account
+: >"$STUB_LOG"; provider_call antigravity command new ask '' "$T_TMP" '' 'hi'
+hash -r
+GEMINI_API_KEY="$KEY" keys_run_with antigravity "${SOA_CMD[@]}"
+assert_contains "$(t_stub_log)" 'BIN=agy'
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'a key that is not shaped like one is refused before saving'
+printf 'short\n' | provider_call antigravity sign_in key >/dev/null 2>&1; assert_rc $? 1
+
+# ---- tracing never shows a key, on every route
+TSEC='AIzaTRACESECRETaaaaaaaaaaaaaaaa'
+tr_out="$T_TMP/atrace"
+traced() { : >"$tr_out"; exec 9>"$tr_out"; BASH_XTRACEFD=9; set -x; "$@" >/dev/null 2>&1; set +x; exec 9>&-; unset BASH_XTRACEFD; }
+printf '%s\n' "$TSEC" | keys_set GEMINI_API_KEY >/dev/null 2>&1
+printf '{"modelProvider":"gemini"}\n' >"$HOME/.gemini/antigravity-cli/settings.json"
+for r in key account existing; do
+    routes_set antigravity "$r"
+    t_case "signed_in on the $r route leaves the secret out of the trace"
+    GEMINI_API_KEY="$TSEC" traced provider_call antigravity signed_in
+    assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
+done
+rm -f "$HOME/.gemini/antigravity-cli/settings.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove GEMINI_API_KEY
 
 t_finish
