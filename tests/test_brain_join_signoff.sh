@@ -196,6 +196,15 @@ ss 'more'
 t_case 'N3: a later save never deletes it'
 assert_eq "$T_RC|$(git -C "$BA" ls-files -- "notes/topics/pic (from GitHub, $day).dat")" "0|notes/topics/pic (from GitHub, $day).dat"
 
+# a settled join whose file beside went missing from disk before the finish
+pic_world
+ss --join
+rm -f "$BA/notes/topics/pic (from GitHub, $day).dat"
+ss 'finish'
+t_case 'N3: a file beside that went missing before the finish is written back and saved, never removed'
+assert_eq "$T_RC|$(git -C "$BA" show "HEAD:notes/topics/pic (from GitHub, $day).dat" | od -An -c | tr -d ' ')" '0|\0B2'
+assert_eq "$(git -C "$BA" log --diff-filter=D --format=%h -- "notes/topics/pic (from GitHub, $day).dat" | grep -c .)" 0
+
 # ---- N5: "Stopped. Everything is back as it was" only when proved -------------------
 clash_world
 ss --join
@@ -211,15 +220,17 @@ assert_not_contains "$T_OUT" 'Everything is back'
 assert_contains "$T_OUT" 'Stopped. The notes in question are back as they were in the last save.'
 t_case 'N5: and the other note is left alone'
 assert_file "$BA/notes/daily/during.md"
-# a put-back that fails is never called a stop
+# a put-back that fails is never called a stop: B's new note cannot be removed
 clash_world
+printf 'B new\n' >"$BB/notes/daily/bnew.md"; git -C "$BB" add -A; git -C "$BB" commit -qm bn; git -C "$BB" push -q origin HEAD:main
 ss --join
-chmod a-w "$BA/notes/topics"
-printf 'x\n' >"$BA/notes/topics/shared.md" 2>/dev/null
+chmod a-w "$BA/notes/daily"
 ss --join --stop
-chmod u+w "$BA/notes/topics"
-t_case 'N5: the stop that could not put a note back says so'
-assert_not_contains "$T_OUT" 'Everything is back'
+chmod u+w "$BA/notes/daily"
+t_case 'N5: the stop that could not put a note back says so, and never "Stopped."'
+assert_eq "$T_RC" 1
+assert_not_contains "$T_OUT" 'Stopped.'
+assert_contains "$T_OUT" 'It could not be put back as it was. Tell the person.'
 
 # ---- N6: the tidy-up never takes a file in use ---------------------------------------
 new_world
@@ -229,6 +240,7 @@ printf 'new\n' >"$T_TMP/state/a/seen/21.tmp.22"
 printf 'half\n' >"$BA/.brain.conf.Ab12Cd"; touch -d '5 minutes ago' "$BA/.brain.conf.Ab12Cd"
 printf 'in use\n' >"$BA/.brain.conf.Xy34Zw"
 printf 'mine\n' >"$BA/.brain.conf.toolong1"; touch -d '5 minutes ago' "$BA/.brain.conf.toolong1"
+printf 'mine\n' >"$BA/.brain.conf.ab-cd_"; touch -d '5 minutes ago' "$BA/.brain.conf.ab-cd_"
 on a brain_tidy_leftovers "$BA"
 t_case 'N6: an old seen record half-written by a kill is removed'
 assert_eq "$(test -e "$T_TMP/state/a/seen/11.tmp.12" && echo there)" ''
@@ -236,8 +248,9 @@ t_case 'N6: a seen record being written just now is never removed'
 assert_file "$T_TMP/state/a/seen/21.tmp.22"
 t_case 'N6: an old working copy is removed, one in use is not'
 assert_eq "$(test -e "$BA/.brain.conf.Ab12Cd" && echo old)|$(test -e "$BA/.brain.conf.Xy34Zw" && echo new)" '|new'
-t_case 'N6: a file of nearly the same shape is never touched'
+t_case 'N6: files of nearly the same shape are never touched'
 assert_file "$BA/.brain.conf.toolong1"
+assert_file "$BA/.brain.conf.ab-cd_"
 
 # ---- the person's own info/attributes is kept once, and said ---------------------
 clash_world
@@ -248,8 +261,9 @@ k="$(find "$(kept_root)" -name 'attributes' -type f | head -n 1)"
 assert_eq "$(cat "$k" 2>/dev/null)" '*.psd binary'
 assert_contains "$T_OUT" "Your own .git/info/attributes file was replaced by the launcher's. A copy of yours is kept in ${k%/attributes}"
 ss --join --stop
+printf '*.psd binary\n*.ai binary\n' >"$BA/.git/info/attributes"
 ss --join
-t_case 'attributes: only once (the launcher'"'"'s own file is never kept)'
+t_case 'attributes: only once per brain'
 assert_eq "$(find "$(kept_root)" -name 'attributes' -type f | grep -c .)" 1
 
 # ---- no raw tool errors on screen -----------------------------------------------------

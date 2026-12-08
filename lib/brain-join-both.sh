@@ -67,7 +67,8 @@ bjoin_attrs_line() {
 # The entry at PATH in COMMIT: "MODE TYPE SHA", empty when there is none.
 _bjoin_entry() {
     local rec
-    rec="$(brain_git -C "$1" --literal-pathspecs ls-tree -z "$2" -- "$3" 2>/dev/null | tr '\0' '\n' | head -n 1)"
+    rec=''
+    IFS= read -r -d '' rec < <(brain_git -C "$1" --literal-pathspecs ls-tree -z "$2" -- "$3" 2>/dev/null)
     [ -n "$rec" ] && [ "${rec#*$'\t'}" = "$3" ] && printf '%s' "${rec%%$'\t'*}"
 }
 
@@ -110,7 +111,7 @@ _bjoin_kind() {
 # git's own test: a NUL byte in the first 8000 bytes means "not text".
 _bjoin_blob_binary() {
     local n
-    n="$(brain_git -C "$1" cat-file blob "$2" 2>/dev/null | head -c 8000 | tr -cd '\000' | wc -c)"
+    n="$(head -c 8000 < <(brain_git -C "$1" cat-file blob "$2" 2>/dev/null) | tr -cd '\000' | wc -c)"
     [ "${n:-0}" -gt 0 ]
 }
 
