@@ -66,7 +66,7 @@ soa_npm_ai_install zzfake pkg Zed >"$SHOTS/node-foreign.txt" 2>&1
     npm() { :; }
     soa_npm_is_ours() { [ ! -e "$T_TMP/not-ours" ]; }
     soa_npm_install() { : >"$T_TMP/not-ours"; }
-    mkdir -p "$T_TMP/fakebin"; printf '#!/bin/sh\n' >"$T_TMP/fakebin/zzupd"; chmod +x "$T_TMP/fakebin/zzupd"
+    mkdir -p "$T_TMP/fakebin"; printf '#!/bin/sh\n' | t_stub_in "$T_TMP/fakebin" zzupd
     PATH="$T_TMP/fakebin:$PATH" soa_npm_ai_update zzupd pkg Zed >"$SHOTS/node-update.txt" 2>&1
 )
 # The brain-send messages: a destination that has newer notes (the state line,

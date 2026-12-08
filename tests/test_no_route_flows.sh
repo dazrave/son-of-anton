@@ -19,7 +19,7 @@ ROUTES="$XDG_CONFIG_HOME/son-of-anton/routes"
 # Stand-ins that answer the sign-in check, take standard input and print an answer.
 mkai() {
     local name="$1" check="$2"
-    cat >"$T_TMP/bin/$name" <<EOS
+    t_stub "$name" <<EOS
 #!/usr/bin/env bash
 case "\${1:-}" in
     --version) echo 9.9.9; exit 0 ;;
@@ -31,7 +31,6 @@ cat >/dev/null
 echo 'ANSWER FROM $name'
 exit 0
 EOS
-    chmod +x "$T_TMP/bin/$name"
 }
 mkai claude 'auth'
 mkai codex 'login'

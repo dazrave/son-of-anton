@@ -696,8 +696,7 @@ _brain_dest_resolve "$BR"
 refs_before="$(git -C "$BR" for-each-ref)"
 mkdir -p "$T_TMP/failfetch"
 real_git="$(command -v git)"
-printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" >"$T_TMP/failfetch/git"
-chmod +x "$T_TMP/failfetch/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" | t_stub_in "$T_TMP/failfetch" git
 ( PATH="$T_TMP/failfetch:$PATH"; _brain_dest_state "$BR" "$sha"; echo "$BRAIN_DEST_STATE" >"$T_TMP/st" )
 t_case 'refs: a failed download is "could not find out"'
 assert_eq "$(cat "$T_TMP/st")" unknown

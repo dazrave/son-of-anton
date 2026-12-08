@@ -15,13 +15,11 @@ no_leftovers() { find "$TMPDIR" -name 'soa-msg.*' | wc -l | tr -d ' '; }
 # A stand-in Claude that also records the desk name it was started with. It is
 # a file in this test's own bin folder; it hands over to the shared stub.
 rm -f "$T_TMP/bin/claude"
-cat >"$T_TMP/bin/claude" <<STUB
+t_stub claude <<STUB
 #!/usr/bin/env bash
 case "\${1:-}" in auth|--version) ;; *) echo "DESK=\${SOA_DESK:-unset}" >>"\$STUB_LOG" ;; esac
 exec "$TESTS_DIR/stubs/claude" "\$@"
 STUB
-chmod +x "$T_TMP/bin/claude"
-
 # ---- the menu row, and without this lane ----
 t_case 'menu: Helpers is in the main menu'
 out="$(keys '0' | menu_show 2>&1)"

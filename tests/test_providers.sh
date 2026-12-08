@@ -162,7 +162,7 @@ for bad in 'a b' 'x"y' 'a.b' 'a\nb' ''; do
 done
 t_case 'without jq the add-on list cannot be read, so it refuses'
 ( t_only_stubs codex nojq; provider_call codex command second_opinion ask '' "$weird" '' - 2>/dev/null ); rc=$?
-[ -n "$T_JQ" ] && ln -sf "$T_JQ" "$T_TMP/bin/jq"
+[ -n "$T_JQ" ] && t_wrap_tool "$T_JQ" "$T_TMP/bin" jq
 t_only_stubs claude codex
 assert_rc "$rc" 1
 t_case 'chats never read the add-on list'

@@ -13,7 +13,7 @@ grep -q '^setup_shortcut_step()' "$SOA_ROOT/lib/setup-shortcut.sh" && t_ok || t_
 
 apps="$HOME/.local/share/applications"
 entry="$apps/son-of-anton.desktop"
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+printf '#!/bin/sh\nexit 0\n' | t_stub xterm
 export SOA_PLATFORM=linux SOA_TERMINAL_LIST='nosuchterm xterm'
 
 out="$(printf 'y' | setup_shortcut_step 2>&1)"
