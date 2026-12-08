@@ -71,7 +71,13 @@ stage_source() {
 # terminal. expect answers ONLY the package manager's questions, matched narrowly:
 # y for dnf's "Is this ok [y/N]" (also its key import) and zypper's "Continue? [y/n",
 # a ("trust always") for zypper's [r/t/a/?] question about GitHub's key.
-# Any other [y/N] question is the installer's own ("Move it aside...?", "Replace it?"),
+# pacman prints ":: Proceed with installation? [Y/n]" (and ":: Import PGP key", ":: Replace ...")
+# even when --noconfirm answers it itself, so a line starting with "::" is only echoed, not
+# answered: if pacman did wait for input (no --noconfirm) the 180 s timeout fails the job.
+# apt: the installer passes -y, so "Do you want to continue? [Y/n]" must never appear, and
+# if it does it is unexpected and fails the job. zypper's licence question ("Do you agree
+# with the terms of the license? [yes/no]") does not occur for these packages.
+# Any other [y/N] or [Y/n] question is the installer's own ("Move it aside...?", "Replace it?"),
 # which --yes deliberately does not cover: it is NOT answered, the job fails, and
 # the question is written to the log and the summary.
 # Exit status is the installer's own (125 for an unexpected question).
@@ -83,6 +89,7 @@ set env(TERM) dumb
 set env(NO_COLOR) 1
 spawn {*}$argv
 expect {
+    -re {(^|\n):: [^\r\n]*\[Y/n\]} { exp_continue }
     -re {Is this ok \[y/N\]} { send "y\r"; exp_continue }
     -re {Continue\? \[y/n} { send "y\r"; exp_continue }
     -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
@@ -114,16 +121,33 @@ install_run() { # install_run LOGNAME [extra args]
     return "$rc"
 }
 
-# What a second run must leave exactly as it was: the home folder (whole tree), the shell
-# start-up files, the installed copy's version, the link folder, the package repo folders.
-# No allow-list: the two snapshots must be identical.
+# What a second run (or a refused run) must leave exactly as it was. Compared: every name under
+# the home with its type, mode and owner, a content hash of every regular file, the installed copy's
+# commit and whether it is clean, and the package repo folders. Left out, each for a stated reason:
+#   ~/src, ~/run-install.sh        the harness's own staged copy and wrapper
+#   ~/.local/share/son-of-anton/.git/   git rewrites its own bookkeeping (FETCH_HEAD, index, logs)
+#                                  whenever soa starts; instead HEAD and "git status" are compared
+#   contents of ~/.local/state/son-of-anton/ and ~/.cache/   the launcher's own state (update stamps):
+#                                  written by soa runs, not by the installer; names, types and modes
+#                                  ARE still compared, so a new or removed file there is a difference
+# A throwaway login runs first, so files a first login creates (history, caches) exist in both snapshots.
 state_snapshot() {
-    find "$USER_HOME" -mindepth 1 | sort
-    for f in .bashrc .profile .bash_profile .bash_login .zshrc; do
-        [ -f "$USER_HOME/$f" ] && sha256sum "$USER_HOME/$f"
-    done
-    run_as 'git -C ~/.local/share/son-of-anton rev-parse HEAD' 2>&1
+    run_as true >/dev/null 2>&1
+    (
+        cd "$USER_HOME" || exit 1
+        find . -mindepth 1 \( -path ./src -o -path ./run-install.sh -o -path ./.local/share/son-of-anton/.git \) -prune -o -exec stat -c '%F %a %U %n' {} + | sort -k4
+        find . \( -path ./src -o -path ./.local/share/son-of-anton/.git -o -path ./.local/state/son-of-anton -o -path ./.cache \) -prune -o -type f -exec sha256sum {} + | sort -k2
+    )
+    run_as 'git -C ~/.local/share/son-of-anton rev-parse HEAD; git -C ~/.local/share/son-of-anton status --porcelain' 2>&1
     ls -A /etc/apt/sources.list.d /etc/apt/keyrings /etc/yum.repos.d /etc/zypp/repos.d 2>/dev/null
+}
+
+# snapshots_same NAME BEFORE AFTER: status 0 when identical; otherwise the first 80 lines of the
+# unified diff go into the summary (one INFO line each) and into $OUT/state-diff-NAME.txt.
+snapshots_same() {
+    diff -u "$2" "$3" >"$OUT/state-diff-$1.txt" && return 0
+    head -80 "$OUT/state-diff-$1.txt" | while IFS= read -r l; do record INFO "diff($1): $l"; done
+    return 1
 }
 
 mode_sudo() {
@@ -158,7 +182,7 @@ mode_sudo() {
     check "second run exits 0" $?
     grep -q 'Nothing needed changing' "$OUT/install-second.log"; check "second run says nothing needed changing" $?
     state_snapshot >"$OUT/state-after-second.txt" 2>&1
-    diff "$OUT/state-before-second.txt" "$OUT/state-after-second.txt" >"$OUT/state-diff-second.txt"; check "second run left the home, start-up files, installed copy and repo folders identical" $?
+    snapshots_same second "$OUT/state-before-second.txt" "$OUT/state-after-second.txt"; check "second run left the home, start-up files, installed copy and repo folders identical" $?
     install_run check --check; check "install.sh --check healthy" $?
 
     # Without a terminal soa only says it is ready (documented); SOA_INPUT=pipe
@@ -189,7 +213,7 @@ mode_nosudo() {
     [ "$rc" != 0 ]; check "install without sudo refuses (exit $rc)" $?
     grep -q 'needs administrator rights, but "sudo" is not available' "$OUT/install-nosudo.log"; check "plain administrator message shown" $?
     state_snapshot >"$OUT/state-after-nosudo.txt" 2>&1
-    diff "$OUT/state-before-nosudo.txt" "$OUT/state-after-nosudo.txt" >"$OUT/state-diff-nosudo.txt"; check "nothing changed in the home folder (whole listing and start-up files)" $?
+    snapshots_same nosudo "$OUT/state-before-nosudo.txt" "$OUT/state-after-nosudo.txt"; check "nothing changed in the home folder (whole listing and start-up files)" $?
     grep -q 'Nothing else was changed' "$OUT/install-nosudo.log"; check "says nothing else was changed" $?
 }
 
@@ -205,7 +229,7 @@ mode_unsupported() {
     [ "$rc" != 0 ]; check "unsupported system refuses (exit $rc)" $?
     grep -q 'I could not find a package manager' "$OUT/install-unsupported.log"; check "plain no-package-manager message" $?
     state_snapshot >"$OUT/home-after.txt" 2>&1
-    cmp -s "$OUT/home-before.txt" "$OUT/home-after.txt"; check "home folder unchanged" $?
+    snapshots_same unsupported "$OUT/home-before.txt" "$OUT/home-after.txt"; check "home folder unchanged" $?
 }
 
 t_start="$(now)"
