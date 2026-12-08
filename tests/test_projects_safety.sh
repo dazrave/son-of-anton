@@ -153,6 +153,29 @@ run_fn "1https://TOKEN123@github.com/o/cred.git${nl}" projects_add
 [ ! -e "$brain/projects/cred" ] && t_ok || t_bad 'accepted'
 t_case '5 the usual ssh form is still fine'
 _proj_addr_ok 'git@github.com:o/r.git'; assert_eq "$PROJ_ADDR" 'git@github.com:o/r.git'
+t_case '5 git helper syntax is refused when pasted (credentials inside)'
+run_fn "1https::https://user:TOKEN123@github.com/o/h.git${nl}" projects_add
+[ ! -e "$brain/projects/h" ] && assert_contains "$T_OUT" 'sign-in' || t_bad 'accepted'
+for bad in 'ext::sh -c touch$IFS/tmp/pwn' 'https::https://github.com/o/r.git' 'file:///etc/passwd' 'http://github.com/o/r.git' \
+    'user:pass@host:path/x.git' 'ssh://user:pw@host/o/r.git' 'ftp://host/x' 'git@host:-x/y' 'relative/path/x/y'; do
+    t_case "5 the form $bad is refused"
+    _proj_addr_ok "$bad"; assert_rc $? 1
+done
+for good in 'https://github.com/o/r.git' 'git@github.com:o/r.git' 'ssh://git@github.com/o/r.git' 'o/r' "$origin"; do
+    t_case "5 the form $good is accepted"
+    _proj_addr_ok "$good"; assert_rc $? 0
+done
+t_case '5 a discovered helper-style origin is normalised and stripped'
+assert_eq "$(_proj_addr_clean 'https::https://user:TOKEN123@github.com/o/r.git')" 'https://github.com/o/r.git'
+t_case '5 a discovered ext:: origin is dropped'
+_proj_addr_ok "$(_proj_addr_clean 'ext::sh -c evil')"; assert_rc $? 1
+t_case '5 a discovered scp origin with a password is dropped'
+_proj_addr_ok "$(_proj_addr_clean 'user:TOKEN123@github.com:o/r.git')"; assert_rc $? 1
+t_case '5 a folder with a helper-style origin never stores the token'
+hf="$HOME/Work/helperfolder"; new_repo "$hf" c
+git -C "$hf" remote add origin 'https::https://user:TOKEN123@github.com/o/helperfolder.git'
+run_fn "2$(pickidx "$hf")Helper Folder${nl}x${nl}" projects_add
+assert_not_contains "$(cat "$brain/projects/helper-folder/README.md")" 'TOKEN123'
 t_case '5 a discovered origin has its sign-in details removed'
 assert_eq "$(_proj_addr_clean 'https://user:TOKEN123@github.com/o/r.git')" 'https://github.com/o/r.git'
 t_case '5 a folder whose origin holds a token never stores it'
@@ -174,23 +197,82 @@ mv() { return 1; }
 _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
 unset -f mv
 [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "rc $rc left $(leftovers)"
+# Fails one specific write only: FAIL_FMT is the printf format, FAIL_ARG a text
+# its first argument must contain. REACHED says the write was really attempted.
+FAIL_FMT='' FAIL_ARG='' REACHED=0
+# shellcheck disable=SC2059
+printf() {
+    if [ -n "$FAIL_FMT" ] && [ "$1" = "$FAIL_FMT" ] && [[ "${2:-}" == *"$FAIL_ARG"* ]]; then REACHED=1; return 1; fi
+    builtin printf -- "$@"
+}
 t_case '6 a failed write of the new row leaves the old file and no temp file'
-FAIL_FMT='%s\t%s\n'
-# shellcheck disable=SC2059
-printf() { [ "$1" = "$FAIL_FMT" ] && return 1; builtin printf -- "$@"; }
+FAIL_FMT='%s\t%s\n' FAIL_ARG='' REACHED=0
 _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
-unset -f printf
-[ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "rc $rc left $(leftovers)"
-t_case '6 a failed copy of the old rows leaves the old file and no temp file'
-FAIL_FMT='%s\n'
-# shellcheck disable=SC2059
-printf() { [ "$1" = "$FAIL_FMT" ] && return 1; builtin printf -- "$@"; }
+FAIL_FMT=''
+[ "$REACHED" -eq 1 ] && [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "reached $REACHED rc $rc left $(leftovers)"
+t_case '6 a failed copy of an old row leaves the old file and no temp file'
+FAIL_FMT='%s\n' FAIL_ARG=$'\t' REACHED=0
 _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
+FAIL_FMT=''
+[ "$REACHED" -eq 1 ] && [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "reached $REACHED rc $rc left $(leftovers)"
 unset -f printf
+t_case '6 a read error on the old file is a failure, never a replacement'
+read() { return 2; }
+_project_record newone "$HOME" >/dev/null 2>&1; rc=$?
+unset -f read
 [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "rc $rc left $(leftovers)"
+t_case '6 and project_path says unknown rather than guess'
+read() { return 2; }
+project_path fa >/dev/null; rc=$?
+unset -f read
+assert_rc "$rc" 1
+t_case '6 an old file that cannot be opened is never replaced'
+if [ "$(id -u)" -eq 0 ]; then t_ok; else
+    chmod 000 "$tsv"
+    _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
+    chmod 600 "$tsv"
+    [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "rc $rc"
+fi
+t_case '6 an old entry that is not a plain file is never replaced'
+command mv "$tsv" "$T_TMP/tsv.keep"; mkdir "$tsv"
+_project_record newone "$HOME" >/dev/null 2>&1; rc=$?
+inner="$(find "$tsv" -mindepth 1 | wc -l)"
+rmdir "$tsv" 2>/dev/null; command mv "$T_TMP/tsv.keep" "$tsv"
+[ "$rc" -ne 0 ] && [ "$inner" -eq 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && t_ok || t_bad "rc $rc inner $inner"
 t_case '6 and it says so plainly'
 mv() { return 1; }; run_fn '' _project_record newone "$HOME"; unset -f mv
 assert_contains "$T_OUT" 'Could not save'
+
+# ---- pair entry point shares the path checks
+pouter="$T_TMP/pouter"; mkdir -p "$pouter"; printf 'OUTSIDE PAIR SECRET\n' >"$pouter/README.md"
+pproj="$HOME/Work/pairproj"; new_repo "$pproj" 'pc'
+write_page pl 'Pl' "$origin" 'x'; _project_record pl "$pproj"
+t_case 'P a good project makes a pair brief'
+assert_contains "$(pair_brief claude claude pl 2>&1)" 'Page body.'
+rm -rf "$brain/projects/pl"; ln -s "$pouter" "$brain/projects/pl"
+t_case 'P a project folder that became a link is refused by the pair brief'
+out="$(pair_brief claude claude pl 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" != *'OUTSIDE PAIR SECRET'* ]] && t_ok || t_bad "rc $rc"
+t_case 'P and by the solo brief'
+out="$(project_brief pl 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" != *'OUTSIDE PAIR SECRET'* ]] && t_ok || t_bad "rc $rc"
+rm "$brain/projects/pl"; write_page pl 'Pl' "$origin" 'x'
+rm "$brain/projects/pl/README.md"; ln -s "$pouter/README.md" "$brain/projects/pl/README.md"
+t_case 'P a README that became a link is refused by the pair brief'
+out="$(pair_brief claude claude pl 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" != *'OUTSIDE PAIR SECRET'* ]] && t_ok || t_bad "rc $rc"
+t_case 'P and by the solo brief (README link)'
+out="$(project_brief pl 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" != *'OUTSIDE PAIR SECRET'* ]] && t_ok || t_bad "rc $rc"
+rm -rf "$brain/projects/pl"; write_page pl 'Pl' "$origin" 'x'
+ln -s "$pouter/README.md" "$brain/projects/pl/notes.md"
+t_case 'P a notes link is not read into a pair brief'
+assert_not_contains "$(pair_brief claude claude pl 2>&1)" 'OUTSIDE PAIR SECRET'
+t_case 'P a bad project name is refused by the pair brief'
+pair_brief claude claude '../x' >/dev/null 2>&1; assert_rc $? 1
+t_case 'P a project with no page is refused by the pair brief'
+pair_brief claude claude nopage >/dev/null 2>&1; assert_rc $? 1
+rm -rf "$brain/projects/pl"
 
 # ---- 7. scaffold failures
 t_case '7 a page that cannot be written does not report success'

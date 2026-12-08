@@ -15,6 +15,7 @@
 
 PROJ_ROOT='' PROJ_SLUG='' PROJ_DIR='' PROJ_SLUGS=() PROJ_EXTRA='' PROJ_ADDR='' PROJ_DEFAULT_NAME=''
 NAME='' SLUG='' PROJ_DEST='' PK_ITEMS=() PK_KINDS=()
+PROJ_TSV_LINES=()
 PB_PART='' PB_BRANCH='' PB_CHANGES='' PB_COMMITS=''
 
 PH_NAME='' PH_REPO='' PH_SUMMARY='' PH_STATUS=''
@@ -104,31 +105,49 @@ _proj_header() {
 
 # ---- where each project lives on this computer (projects.tsv) -----------
 
+# PROJ_TSV_LINES = every line of projects.tsv. Status 0 when read completely
+# (a missing file is just empty); status 1 when the file cannot be opened,
+# is not a plain file, or a read fails part-way. Never a partial answer.
+_proj_tsv_read() {
+    local file fd line rc
+    PROJ_TSV_LINES=()
+    file="$(projects_tsv)"
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
+    [ -f "$file" ] && [ -r "$file" ] || return 1
+    exec {fd}<"$file" || return 1
+    while :; do
+        IFS= read -r -u "$fd" line
+        rc=$?
+        if [ "$rc" -eq 0 ]; then PROJ_TSV_LINES+=("$line"); continue; fi
+        [ "$rc" -ne 1 ] || [ -z "$line" ] || PROJ_TSV_LINES+=("$line")
+        break
+    done
+    exec {fd}<&-
+    [ "$rc" -eq 1 ]
+}
+
 # project_path SLUG -> the absolute folder from projects.tsv; status 1 if unknown.
 project_path() {
-    local file line found=''
+    local line found=''
     slug_ok "$1" || return 1
-    file="$(projects_tsv)"
-    [ -f "$file" ] || return 1
-    while IFS= read -r line || [ -n "$line" ]; do
+    _proj_tsv_read || return 1
+    for line in "${PROJ_TSV_LINES[@]}"; do
         tsv_split "$line"
         [ "${#TSV_FIELDS[@]}" -eq 2 ] && [ "${TSV_FIELDS[0]}" = "$1" ] || continue
         if abs_path_ok "${TSV_FIELDS[1]}"; then found="${TSV_FIELDS[1]}"; fi
-    done <"$file"
+    done
     [ -n "$found" ] || return 1
     printf '%s\n' "$found"
 }
 
 # Print projects.tsv with SLUG pointing at DIR. Any failure is a failure.
 _proj_tsv_build() {
-    local slug="$1" dir="$2" file line
-    file="$(projects_tsv)"
-    if [ -f "$file" ]; then
-        while IFS= read -r line || [ -n "$line" ]; do
-            [ "${line%%$'\t'*}" = "$slug" ] && continue
-            printf '%s\n' "$line" || return 1
-        done <"$file"
-    fi
+    local slug="$1" dir="$2" line
+    _proj_tsv_read || return 1
+    for line in "${PROJ_TSV_LINES[@]}"; do
+        [ "${line%%$'\t'*}" = "$slug" ] && continue
+        printf '%s\n' "$line" || return 1
+    done
     printf '%s\t%s\n' "$slug" "$dir"
 }
 
@@ -162,43 +181,58 @@ _proj_slugify() {
     printf '%s\n' "${s%-}"
 }
 
-# Status 0 if an address carries sign-in details: any user part on a web
-# address, or a password on any other kind of URL.
-_proj_addr_has_login() {
-    local scheme userinfo
-    [[ "$1" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://([^/]*)@ ]] || return 1
-    scheme="${BASH_REMATCH[1],,}" userinfo="${BASH_REMATCH[2]}"
-    case "$scheme" in
-        http|https|ftp|ftps) return 0 ;;
-    esac
-    [[ "$userinfo" == *:* ]]
+# Print an address without a git "helper::" prefix (https::https://..., ext::...).
+_proj_addr_unhelper() {
+    if [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*::(.*)$ ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; else printf '%s\n' "$1"; fi
 }
 
-# Print the address without sign-in details (for addresses found on disk).
+# Status 0 if an address carries sign-in details: any user part on a web
+# address, a password on any other kind of URL, or "user:password@host:path".
+_proj_addr_has_login() {
+    local a scheme userinfo
+    a="$(_proj_addr_unhelper "$1")"
+    if [[ "$a" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://([^/]*)@ ]]; then
+        scheme="${BASH_REMATCH[1],,}" userinfo="${BASH_REMATCH[2]}"
+        case "$scheme" in http|https|ftp|ftps) return 0 ;; esac
+        [[ "$userinfo" == *:* ]]
+        return
+    fi
+    [[ "$a" =~ ^[^/@:]+:[^/@]+@[^/:]+: ]]
+}
+
+# Print an address found on disk, normalised and without sign-in details.
+# Anything whose password cannot be removed safely prints nothing.
 _proj_addr_clean() {
-    local a="$1"
-    if _proj_addr_has_login "$a" && [[ "$a" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@(.*)$ ]]; then
-        a="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    local a
+    a="$(_proj_addr_unhelper "$1")"
+    if _proj_addr_has_login "$a"; then
+        if [[ "$a" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@(.*)$ ]]; then a="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; else a=''; fi
     fi
     printf '%s\n' "$a"
 }
 
-# PROJ_ADDR = a usable repo address. "owner/name" and "github.com/owner/name"
-# are completed. Nothing starting with a dash, nothing with spaces, control
-# characters or sign-in details is accepted, so an address can never turn
-# into an option or carry a password.
+# PROJ_ADDR = a usable repo address, only in the plain forms supported:
+#   owner/name, github.com/owner/name, https://host/path, git@host:path,
+#   ssh://git@host/path, or a full path to a folder on this computer.
+# Anything else is refused: helper syntax (word::...), file:// and other
+# schemes, user:password forms, spaces, control characters, a leading dash.
 _proj_addr_ok() {
-    local a="$1"
+    local a="$1" host='[A-Za-z0-9.-]+(:[0-9]+)?' path='[A-Za-z0-9._~][A-Za-z0-9._~/%+-]*'
     PROJ_ADDR=''
     [ -n "$a" ] && [ "${a:0:1}" != '-' ] || return 1
-    if [[ "$a" =~ [[:space:]] ]] || [[ "$a" =~ [[:cntrl:]] ]]; then return 1; fi
+    if [[ "$a" =~ [[:space:]] ]] || [[ "$a" =~ [[:cntrl:]] ]] || [[ "$a" == *'::'* ]]; then return 1; fi
     ! _proj_addr_has_login "$a" || return 1
     if [[ "$a" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [ ! -e "$a" ]; then
         a="https://github.com/${a%.git}.git"
     elif [[ "$a" == github.com/* ]]; then
         a="https://$a"
     fi
-    PROJ_ADDR="$a"
+    if [[ "$a" =~ ^https://$host/$path$ ]] || [[ "$a" =~ ^ssh://git@$host/$path$ ]] ||
+        [[ "$a" =~ ^git@[A-Za-z0-9.-]+:$path$ ]] || [[ "$a" =~ ^/[^[:cntrl:][:space:]]*$ ]]; then
+        PROJ_ADDR="$a"
+        return 0
+    fi
+    return 1
 }
 
 # One plain sentence for a failed download. Never raw git text.
@@ -386,7 +420,6 @@ project_brief() {
     local slug="$1" common part
     slug_ok "$slug" || return 1
     _projects_root || return 2
-    _proj_dir_ok "$slug" && _proj_file_readable "$PROJ_ROOT/$slug/README.md" || return 1
     _project_part "$slug" || return 1
     part="$PB_PART"
     common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
@@ -405,15 +438,18 @@ _fence() {
 # Everything that came from outside the launcher is fenced as reference text.
 _project_part() {
     local slug="$1" dir page notes_file readme notes mark
+    slug_ok "$slug" || return 1
+    _projects_root || return 1
     page="$PROJ_ROOT/$slug/README.md"
     notes_file="$PROJ_ROOT/$slug/notes.md"
+    _proj_dir_ok "$slug" && _proj_file_readable "$page" || return 1
     mark="$(new_uuid)"
     _proj_header "$page"
     dir="$(project_path "$slug")" || dir='(not on this computer yet)'
     _proj_git_facts "$dir"
-    readme="$(head -n 80 "$page")"
+    readme="$(head -n 80 "$page")" || return 1
     notes='(no notes yet)'
-    if _proj_file_readable "$notes_file"; then notes="$(tail -n 40 "$notes_file")"; fi
+    if _proj_file_readable "$notes_file"; then notes="$(tail -n 40 "$notes_file")" || return 1; fi
     PB_PART="$(_brief_fill "$SOA_ROOT/briefs/project-part.md" "MARK=$mark" \
         "PROJECT_NAME=$(_fence "$mark" NAME "${PH_NAME:-$slug}")" "PROJECT_DIR=$(_fence "$mark" FOLDER "$dir")" \
         "PAGE_PATH=$page" "NOTES_PATH=$notes_file" "BRANCH=$(_fence "$mark" BRANCH "$PB_BRANCH")" \
@@ -547,7 +583,11 @@ _add_from_address() {
         ui_note 'Please paste it without that part. GitHub sign-in is handled in Settings.'
         return 1
     fi
-    _proj_addr_ok "$UI_ANSWER" || { ui_warn 'That does not look like an address I can use.'; return 1; }
+    if ! _proj_addr_ok "$UI_ANSWER"; then
+        ui_warn 'That does not look like an address I can use.'
+        ui_note 'Use owner/name, a https:// address, or git@github.com:owner/name.git'
+        return 1
+    fi
     PROJ_DEFAULT_NAME="$(basename "${PROJ_ADDR%.git}")"
     PROJ_DIR=''
     ui_tick "Address: $(_clean1 "$PROJ_ADDR")"
