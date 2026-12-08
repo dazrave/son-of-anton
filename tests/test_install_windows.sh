@@ -6,6 +6,18 @@
 source "$(dirname "$0")/helpers.sh"
 # Found before the sandbox narrows PATH.
 PSX="$(command -v powershell.exe || true)"
+# Where this shell can see the Windows C: drive, and how to turn a Windows path
+# into one this shell can open: WSL has /mnt/c and wslpath, Git Bash has /c and
+# cygpath. WIN_CD stays empty when neither is there.
+WIN_CD=''
+win_unix() { printf '%s' "$1"; }
+if command -v wslpath >/dev/null 2>&1 && [ -d /mnt/c ]; then
+    WIN_CD=/mnt/c
+    win_unix() { wslpath -u "$1" 2>/dev/null; }
+elif command -v cygpath >/dev/null 2>&1; then
+    WIN_CD="$(cygpath -u 'C:/' 2>/dev/null)"
+    win_unix() { cygpath -u "$1" 2>/dev/null; }
+fi
 t_sandbox
 
 PS1="$SOA_ROOT/install-windows.ps1"
@@ -90,19 +102,19 @@ else
     # Asked for, so every missing prerequisite is a failure with its reason.
     t_case 'Windows checks asked for: powershell.exe is on PATH'
     if [ -n "$PSX" ]; then t_ok; else t_bad 'powershell.exe was not found; run these on WSL, or leave SOA_TEST_WINDOWS unset'; fi
-    t_case 'Windows checks asked for: the Windows drive is mounted at /mnt/c'
-    if [ -d /mnt/c ]; then t_ok; else t_bad '/mnt/c is not there; run these on WSL, or leave SOA_TEST_WINDOWS unset'; fi
+    t_case 'Windows checks asked for: the Windows drive can be reached (/mnt/c on WSL, /c in Git Bash)'
+    if [ -n "$WIN_CD" ] && [ -d "$WIN_CD" ]; then t_ok; else t_bad 'no Windows drive found; run these on WSL or Git Bash on Windows, or leave SOA_TEST_WINDOWS unset'; fi
 fi
-if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -d /mnt/c ]; then
-    base="$(cd /mnt/c && "$PSX" -NoProfile -Command '$env:TEMP' 2>/dev/null | tr -d '\r')"
-    wbase="$(wslpath -u "$base" 2>/dev/null)"
+if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d "$WIN_CD" ]; then
+    base="$(cd "$WIN_CD" && "$PSX" -NoProfile -Command '$env:TEMP' 2>/dev/null | tr -d '\r')"
+    wbase="$(win_unix "$base")"
     t_case 'Windows checks asked for: the Windows temp folder could be found'
     if [ -n "$base" ] && [ -d "$wbase" ]; then t_ok; else t_bad 'asking PowerShell for $env:TEMP gave no usable folder'; fi
     if [ -d "$wbase" ]; then
         work="$wbase/soa-dryrun-$$"
         mkdir -p "$work" && cp "$PS1" "$work/"
         winwork="$base\\soa-dryrun-$$"
-        out="$(set -o pipefail; cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
+        out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
             -DryRun -StateDir "$winwork\\state" -ShortcutDir "$winwork\\desk" 2>&1 | tr -d '\r')"
         rc=$?
         t_case 'dry run: the script parses and finishes'
@@ -239,7 +251,7 @@ Invoke-InstallInside | Out-Null
 "orchestration-healthy-skips=" + ($script:ran.Count -eq 0)
 PSH
         ldir="$(mktemp -d)"
-        hout="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness.ps1" -Dir "$winwork" -LinuxDir "$ldir" 2>&1 | tr -d '\r')"
+        hout="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness.ps1" -Dir "$winwork" -LinuxDir "$ldir" 2>&1 | tr -d '\r')"
         printf '%s\n' "$hout" >"${SOA_HOUT_DUMP:-/dev/null}"
         t_case 'exit 3010 is recognised as success needing a restart'
         assert_contains "$hout" 'feature3010=restart'
@@ -407,9 +419,9 @@ function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join 
 $null = Test-LauncherInstalled
 "real-probe=" + $script:seen
 PSH
-        h2="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness2.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
-        h3="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness3.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
-        h4="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness4.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        h2="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness2.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        h3="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness3.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        h4="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness4.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
         printf '%s\n%s\n%s\n' "$h2" "$h3" "$h4" >"${SOA_HOUT_DUMP2:-/dev/null}"
         t_case 'reset: a concurrent reset is refused'
         assert_contains "$h2" 'reset-concurrent=STOP: Another Son of Anton setup window is already running'
