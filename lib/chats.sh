@@ -181,6 +181,7 @@ chat_older() {
     local -a rows=() items=()
     choose_ai older_chats || return 0
     label="$(provider_call "$SOA_AI" label)"
+    # pipe-ok: process substitution, its status is never read
     mapfile -t rows < <(provider_call "$SOA_AI" list_chats "$(brain_dir)" | head -n 35)
     if [ "${#rows[@]}" -eq 0 ]; then
         ui_note "No earlier $label chats in your brain yet."

@@ -6,7 +6,7 @@ name: installers
 
 on:
   push:
-    branches: [ci/installer-distros]
+    branches: [main, ci/installer-distros]
   pull_request:
     paths:
       - install.sh
@@ -39,6 +39,9 @@ jobs:
           - { name: alpine-unsupported, image: 'alpine:latest', mode: unsupported }
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The checkout is mounted into the containers: keep the job token out of its .git/config.
+          persist-credentials: false
       - name: Run the installer in ${{ matrix.image }}
         id: run
         run: |
@@ -68,3 +71,4 @@ jobs:
         with:
           name: installer-${{ matrix.name }}
           path: ${{ runner.temp }}/out
+          retention-days: 7

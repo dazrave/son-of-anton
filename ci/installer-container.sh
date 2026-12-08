@@ -143,13 +143,9 @@ mode_sudo() {
     run_as 'SOA_INPUT=pipe timeout 90 soa --setup-only </dev/null' >"$OUT/setup-only.log" 2>&1
     local rc=$?
     [ "$rc" != 124 ]; check "soa --setup-only on end-of-input does not hang (exit $rc)" $?
-    if grep -q 'Setup was stopped before it finished.' "$OUT/setup-only.log"; then
-        record PASS "setup-only says it was stopped"
-    else
-        # Known launcher bug (see report): end of input at the first question
-        # does not stop the wizard; it skips every step and writes SETUP_DONE.
-        record INFO "KNOWN-BUG setup-only on end-of-input did not say 'Setup was stopped before it finished.' (exit $rc)"
-    fi
+    grep -q 'Setup was stopped before it finished.' "$OUT/setup-only.log"; check "setup-only on end-of-input says it was stopped" $?
+    [ "$rc" != 0 ]; check "setup-only on end-of-input exits non-zero (exit $rc)" $?
+    run_as 'grep -q "^SETUP_DONE=yes" ~/.config/son-of-anton/* 2>/dev/null'; [ $? != 0 ]; check "setup-only on end-of-input does not mark setup done" $?
 }
 
 mode_nosudo() {

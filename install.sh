@@ -802,14 +802,16 @@ step_look() {
 }
 
 start_soa() {
-    local bin
+    local bin help
     bin="$SOA_BIN_DIR/soa"
     [ "$LINK_OK" = 1 ] || bin="$(link_target)"
     if [ "$HAVE_TTY" = 1 ]; then
         printf '\n'
         say 'Opening Son of Anton...'
-        if [ "$SETUP_ONLY" = 1 ] && "$bin" --help 2>/dev/null | grep -q -- '--setup-only'; then
-            exec "$bin" --setup-only <&3 3<&-
+        if [ "$SETUP_ONLY" = 1 ]; then
+            # The whole help is read first: "| grep -q" under pipefail can read as a broken pipe.
+            help="$("$bin" --help 2>/dev/null)"
+            [[ $help == *--setup-only* ]] && exec "$bin" --setup-only <&3 3<&-
         fi
         [ "$SETUP_ONLY" = 1 ] && note 'When the menu appears, choose 0 (Close) to finish.'
         exec "$bin" <&3 3<&-
