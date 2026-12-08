@@ -247,7 +247,7 @@ t_case 'README drift: a different wait length is caught'
 t_case 'README drift: a different archive age is caught'
 ! msg_ok "$msg_section" "$interval_phrase" "$total_min" $((MSG_TIDY_DAYS + 1)) && t_ok || t_bad 'not caught'
 t_case 'messages: the archive only runs when asked (the only callers are the Messages screen and soa msg tidy)'
-callers="$(grep -rn '_msg_cmd_tidy' "$SOA_ROOT/lib" "$SOA_ROOT/bin" | grep -v 'lib/msg-cmd.sh' | wc -l)"
+callers="$(grep -rn '_msg_cmd_tidy' "$SOA_ROOT/lib" "$SOA_ROOT/bin" | grep -vc 'lib/msg-cmd.sh')"
 assert_eq "$((callers))" 1
 
 # ---- 6. plain words and no em dash ----------------------------------------------
