@@ -25,7 +25,9 @@ mk_world() {
     # curl never touches the network here: it logs and writes a dummy file.
     printf '#!/usr/bin/env bash\necho "curl $*" >>"$PM_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && printf KEY >"$2"; shift; done\nexit 0\n' >"$T_TMP/real/curl"
     chmod +x "$T_TMP/real/curl"
-    for hide in git jq gh; do
+    # gh is always a stub: the real one writes its own state under HOME when run.
+    printf '#!/bin/sh\necho "gh version 2.0.0"\n' >"$T_TMP/real/gh"; chmod +x "$T_TMP/real/gh"
+    for hide in git jq; do
         f="$(command -v "$hide" 2>/dev/null)"
         [ "$hide" = jq ] && f="$T_JQ"
         if [ -n "$f" ]; then ln -s "$f" "$T_TMP/real/$hide"

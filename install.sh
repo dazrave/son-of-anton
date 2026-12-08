@@ -141,12 +141,20 @@ bash_ok() {
     "${1:-${SOA_BASH:-bash}}" -c '[ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 3 ]; }' >/dev/null 2>&1
 }
 
+# Does gh run? (A dry run only looks for it: running gh can write its own
+# small state file.)
+gh_runs() {
+    have gh || return 1
+    [ "$DRY" = 1 ] && return 0
+    gh --version >/dev/null 2>&1
+}
+
 # Fill MISSING_REQUIRED (names), NEED_GH and NEED_BASH.
 find_missing() {
     local t
     MISSING_REQUIRED=()
     for t in git curl jq; do have "$t" || MISSING_REQUIRED+=("$t"); done
-    gh --version >/dev/null 2>&1 || NEED_GH=1
+    gh_runs || NEED_GH=1
     if ! bash_ok; then
         if [ "$(os_name)" = Darwin ]; then NEED_BASH=1; MISSING_REQUIRED+=(bash)
         else
