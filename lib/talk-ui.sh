@@ -118,6 +118,9 @@ talk_setup_step() {
     TALK_ON=(plain)
     TALK_NOTE_TEXT=''
     talk_screen setup && return 0
+    # Input that has ended is not an answer: skip, never "go back" (going back
+    # would only land on this step again).
+    [ "$UI_EOF" = 1 ] && return 1
     [ "$UI_CHOICE" = 0 ] && return "$SOA_BACK"
     return 1
 }

@@ -254,8 +254,8 @@ config_set BRAIN_DIR "$BR"
 new_brain 'A=1\n'
 before="$(commits)"
 out="$(typed '' talk_setup_step)"; rc=$?
-t_case 'setup: end of input on the screen goes back (status 10)'
-assert_rc "$rc" 10
+t_case 'setup: end of input on the screen skips the step (status 1), it never goes back'
+assert_rc "$rc" 1
 t_case 'setup: and nothing was written'
 assert_eq "$(dump)-$(commits)" "$(printf 'A=1\n<end>')-$before"
 t_case 'setup: the screen opens with Plain English on'
@@ -308,5 +308,21 @@ assert_eq "$rc-$(printf '%s' "$out" | grep -c 'Your brain is not set up yet')" '
 # The wizard runs it straight after the brain step, and the real step is the one in the list.
 t_case 'wizard: the step sits right after the brain step'
 assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | sed -n 3,4p | cut -d'|' -f1 | tr '\n' ' ')" 'brain_link_step talk_setup_step '
+
+# Input that ends while the step is showing must not trap the wizard in a loop.
+setup_git_name_step() { return 0; }
+setup_github_step() { return 0; }
+brain_link_step() { return 0; }
+setup_wizard_ai_step() { return 0; }
+setup_shortcut_step() { return 0; }
+config_set BRAIN_DIR "$BR"
+new_brain 'A=1\n'
+out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
+t_case 'wizard: input that ends on this step does not loop (it finishes)'
+assert_rc "$rc" 0
+t_case 'wizard: and it shows this step once, then carries on'
+assert_eq "$(printf '%s' "$out" | grep -c 'How your AI talks')" '1'
+t_case 'wizard: nothing was written for the brain'
+assert_eq "$(dump)" "$(printf 'A=1\n<end>')"
 
 t_finish
