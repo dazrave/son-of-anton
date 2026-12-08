@@ -748,7 +748,7 @@ Files: `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`,
 `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`.
 
 Functions:
-- `setup_shortcut_step` (wizard step 5: 0 / `SOA_BACK` / 1). On WSL it says
+- `setup_shortcut_step` (wizard step 6 of 6: 0 / `SOA_BACK` / 1). On WSL it says
   the Windows setup makes the shortcut and returns 0.
 
 Acceptance cases:
@@ -768,11 +768,14 @@ Acceptance cases:
 7. `launch.bat` opens Windows Terminal with
    `wsl.exe -d Ubuntu --exec bash -lic "exec soa"`, and works without
    Windows Terminal (plain console).
-8. README (A11): two-sentence intro, 3-step install per system, text
-   mock-ups of the real menu, each menu item explained, adding an AI,
-   linking or making a brain, adding a project, five likely problems, and a
-   step-by-step "Setting this up with an AI helper" section with commands,
-   expected output and checks.
+8. README (A11): two-sentence introduction, a 3-step install per system, a
+   text mock-up of the real main menu and tables of the real main, Settings
+   and Helpers rows, the six first-time setup steps, adding an AI, linking or
+   making a brain, adding a project, Pair up, how your AI talks, keeping the
+   computer tidy, helpers and messages, five likely problems, a known limits
+   list, and a step-by-step "Setting this up with an AI helper" section with
+   commands, expected output and checks. `tests/test_install_readme.sh` and
+   `tests/test_readme_facts.sh` rebuild its facts from the code.
 9. No personal names (beyond credits), emails, IPs, hostnames or private
    paths anywhere (grep test).
 10. `install.sh` installs `jq` and a second run checks it is present.
@@ -853,7 +856,7 @@ written. The chat's lock lives outside the folder in `scratch/.locks/<name>.lock
 | `space_launch_check` | Called from `soa_start` before the menu: low-space line, background measure, the once-a-day question or automatic clear. Reads only the cache. |
 | `space_df`, `space_is_low` | Free space on the home folder (`SPACE_FREE_KB`, `SPACE_TOTAL_KB`); low = under 5 GB or 5%. |
 | `space_plan` | `SPACE_PLAN` = what a tidy-up would clear: ended over 7 days ago (measured only from the ended stamp; an idle folder with none is stamped now and left for a later pass), then the others that ended earliest while over the cap; never anything in use. |
-| `tidy_menu` | Settings, "Tidy up". `tidy_report` is the report-only "What else is using space". |
+| `tidy_menu` | Settings, "Tidy up". Row 3 opens `tidy_choose_mode`: Ask me first, Do it for me, Off (nothing is cleared), writing `TIDY=ask\|auto\|off`. `tidy_report` is the report-only "What else is using space". |
 
 **Deletion rules** (all of them, every time, fail closed): only a direct child
 of the root; root is not a link; child is a real folder (not a link) whose

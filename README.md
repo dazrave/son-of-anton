@@ -296,12 +296,12 @@ AIs like to try things out. They download code, make test copies and build trial
 - **Always do this for me.** The same, now and from then on, without asking.
 - **Not now.** Asks again tomorrow.
 
-**Ask, automatic and off.** The setting starts on ask. Automatic clears the same things for you when you open Son of Anton, and tells you what it cleared. Off clears nothing and never asks (the low space warning still shows). The Tidy up screen switches between ask and automatic. To turn it off, add the line `TIDY=off` to the file `~/.config/son-of-anton/config`.
+**Ask, automatic and off.** The setting starts on ask. Automatic clears the same things for you when you open Son of Anton, and tells you what it cleared. Off clears nothing and never asks (the low space warning still shows). You choose between them on the Tidy up screen (Clear automatically): Ask me first is ask, Do it for me is automatic, and Off (nothing is cleared) is off.
 
 **The Tidy up screen.** Press `S`, then `T`. It shows the free space and how many test folders there are. Its rows:
-- **Clear old test folders.** Shows what it would clear and asks first.
+- **Clear old test folders.** Clears chats that ended over 7 days ago, and the next oldest if the total is still over the limit. The screen says "a week old, or over the limit". It shows what it would clear and asks first.
 - **Clear everything not in use.** Includes recent ones. It asks first and the answer starts as No.
-- **Clear automatically.** Turns automatic on or off.
+- **Clear automatically.** Opens a choice of three: Ask me first, Do it for me and Off (nothing is cleared). The current one is marked, Enter keeps it and `0` goes back.
 - **What else is using space.** Only shows, never clears. It lists extra git work folders of your projects, your own items in `/tmp` over 7 days old, and Docker's own summary if Docker is installed. Son of Anton never deletes any of these.
 
 **The promise.** The only thing Son of Anton ever deletes to free space is a test folder it made itself. Before it removes one it checks that the folder is inside its own test folder area, is named the way it names them, holds the marker file it wrote that you own, is not in use by a chat or a program, and has no other drive attached inside it. If any check fails, it leaves the folder alone and says why. It never deletes your brain, your projects or anything else of yours.

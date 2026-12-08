@@ -98,18 +98,41 @@ tidy_clear_all() {
     _tidy_finish "${todo[@]}"
 }
 
-tidy_toggle_auto() {
-    if [ "$(tidy_mode)" = auto ]; then
-        config_set TIDY ask && ui_tick 'The launcher will ask before clearing.'
-    else
-        ui_note 'Automatic means test folders from chats that ended over a week ago are cleared for you.'
-        ui_confirm 'Turn automatic clearing on?' n || return 0
-        config_set TIDY auto && ui_tick 'Automatic clearing is on.'
-    fi
+# Settings, Tidy up, "Clear automatically": a three-way choice. The current
+# one is marked and is what Enter keeps; 0 goes back. Only TIDY is written.
+tidy_choose_mode() {
+    local cur n=0 id label note def=1
+    local -a rows=() ids=()
+    cur="$(tidy_mode)"
+    ui_note 'Old means ended over a week ago. If test folders are still over the limit, the oldest go too.'
+    for id in ask auto off; do
+        n=$((n + 1))
+        ids+=("$id")
+        case "$id" in
+            ask) label='Ask me first' note='asks once a day' ;;
+            auto) label='Do it for me' note='clears when you open it' ;;
+            off) label='Off (nothing is cleared)' note='' ;;
+        esac
+        [ "$id" = "$cur" ] && { note="current${note:+, $note}"; def="$n"; }
+        rows+=("$n|$label|$note")
+    done
+    UI_MENU_DEFAULT="$def" UI_MENU_BACK=0 ui_menu 'When should old test folders be cleared?' "${rows[@]}" '' '0|Back|change nothing' || return 0
+    case "$UI_CHOICE" in
+        1|2|3)
+            id="${ids[UI_CHOICE - 1]}"
+            [ "$id" = "$cur" ] && return 0
+            config_set TIDY "$id" || { ui_warn 'That setting could not be saved.'; return 0; }
+            case "$id" in
+                ask) ui_tick 'The launcher will ask before clearing.' ;;
+                auto) ui_tick 'Automatic clearing is on.' ;;
+                off) ui_tick 'Clearing is off. Nothing will be cleared.' ;;
+            esac ;;
+    esac
+    return 0
 }
 
-_tidy_auto_label() {
-    case "$(tidy_mode)" in auto) printf 'on\n' ;; off) printf 'off (nothing is cleared)\n' ;; *) printf 'off (it asks first)\n' ;; esac
+_tidy_mode_label() {
+    case "$(tidy_mode)" in auto) printf 'Do it for me\n' ;; off) printf 'Off (nothing is cleared)\n' ;; *) printf 'Ask me first\n' ;; esac
 }
 
 tidy_menu() {
@@ -117,15 +140,15 @@ tidy_menu() {
         printf '\n'
         if scratch_supported; then tidy_summary; else _tidy_free_line; fi
         UI_MENU_DEFAULT=0 ui_menu 'Tidy up' \
-            '1|Clear old test folders|over a week old' \
+            '1|Clear old test folders|a week old, or over the limit' \
             '2|Clear everything not in use|default is No' \
-            "3|Clear automatically|$(_tidy_auto_label)" \
+            "3|Clear automatically|$(_tidy_mode_label)" \
             '4|What else is using space|only shows, never clears' \
             '' '0|Back|' || return 0
         case "$UI_CHOICE" in
             1) tidy_clear_old ;;
             2) tidy_clear_all ;;
-            3) tidy_toggle_auto ;;
+            3) tidy_choose_mode ;;
             4) tidy_report ;;
             0) return 0 ;;
         esac

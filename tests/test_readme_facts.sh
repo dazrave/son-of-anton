@@ -218,6 +218,12 @@ t_case 'README drift: a changed age in days is caught'
 ! tidy_ok "$tidy_section" "$low_gb" "$SPACE_LOW_PCT" "$cap_gb" "$old_big_gb" $((SPACE_OLD_DAYS + 1)) "$big_gb" "$tmp_days" && t_ok || t_bad 'not caught'
 t_case 'README drift: a README number the code does not have is caught'
 ! tidy_ok "$tidy_section and also 12 GB" "$low_gb" "$SPACE_LOW_PCT" "$cap_gb" "$old_big_gb" "$SPACE_OLD_DAYS" "$big_gb" "$tmp_days" && t_ok || t_bad 'not caught'
+t_case 'README: the Tidy up screen wording (row note and the three choices) is quoted from the code'
+row_note="$(sed -nE "s/.*'1\|Clear old test folders\|([^']*)'.*/\1/p" "$SOA_ROOT/lib/tidy.sh")"
+choices_ok="$(for c in 'Ask me first' 'Do it for me' 'Off (nothing is cleared)'; do grep -qF "label='$c'" "$SOA_ROOT/lib/tidy.sh" && printf y; done)"
+[ -n "$row_note" ] && [ "$choices_ok" = yyy ] && has_all "$tidy_section" "\"$row_note\"" 'Ask me first' 'Do it for me' 'Off (nothing is cleared)' && t_ok || t_bad "note=[$row_note] choices=[$choices_ok]"
+t_case 'README drift: a changed Tidy up row note is caught'
+! has_all "$tidy_section" '"a week old, or never"' && t_ok || t_bad 'not caught'
 t_case 'tidy: the question is asked at most once a day, as the README says'
 grep -qE -- '-ge 86400' "$SOA_ROOT/lib/space.sh" && assert_contains "$tidy_section" 'at most once a day' || t_bad 'code or README differs'
 
