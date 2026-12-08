@@ -111,30 +111,94 @@ done
 t_case 'sentinel: and the opening screen is exactly one plain name'
 assert_eq "$(strip "$SHOTS/opening.txt" | tr -d '\n')" "$SENT"
 
-# ---- the covered call sites equal the grep of lib/ and bin/ ----------------------------
-# file|how many lines call the name there (a comment is not a call). name.sh
-# counts $(soa_name) only: its other mentions of the stored name are not screens.
+# ---- the covered call sites equal the occurrences found in lib/ and bin/ -------------------
+# One entry per call of the name: file|what it is|the shot that renders it|mode.
+# mode "must": the shot contains the sentinel; "default": the call is in the
+# default-name branch, so its shot must show Son of Anton and no sentinel after it.
 COVERED=(
-    'bin/soa|1|ready'
-    'lib/brain-send.sh|2|send-push, send-state'
-    'lib/helpers-menu.sh|1|connect'
-    'lib/name.sh|5|ask, saved, original (default branch), namescreen, setupstep'
-    'lib/node.sh|3|node-foreign, node-window, node-update'
-    'lib/setup-shortcut.sh|2|shortcut-noterm, shortcut-foreign'
-    'lib/tidy.sh|1|tidy'
-    'lib/ui-intro.sh|1|opening'
-    'lib/ui.sh|1|banner, header'
+    'bin/soa|is ready line|ready|must'
+    'lib/brain-send.sh|push refused, newer notes|send-push|must'
+    'lib/brain-send.sh|destination state, newer notes|send-state|must'
+    'lib/helpers-menu.sh|Connect another app text|connect|must'
+    'lib/name.sh|the question hint (the current name)|ask|must'
+    'lib/name.sh|saved: From now on I am called|saved|must'
+    'lib/name.sh|saved: I will keep the name (default branch)|original|default'
+    'lib/name.sh|the Name screen line|namescreen|must'
+    'lib/name.sh|setup step: Your brain calls this|setupstep|must'
+    'lib/node.sh|a file that is not ours|node-foreign|must'
+    'lib/node.sh|this window cannot see it|node-window|must'
+    'lib/node.sh|not the copy the launcher manages|node-update|must'
+    'lib/setup-shortcut.sh|a file this setup did not make|shortcut-foreign|must'
+    'lib/setup-shortcut.sh|no terminal program found|shortcut-noterm|must'
+    'lib/tidy.sh|never deletes any of these|tidy|must'
+    'lib/ui-intro.sh|the opening screen|opening|must'
+    'lib/ui.sh|the line under the banner|banner|must'
 )
-found=''
-while IFS= read -r f; do
-    rel="${f#"$SOA_ROOT"/}"
-    case "$rel" in lib/name.sh) pat='\$\(soa_name\)' ;; *) pat='\$\(soa_name\)|SOA_NAME_CUSTOM' ;; esac
-    n="$(grep -vE '^[[:space:]]*#' "$f" | grep -cE "$pat")"
-    [ "$n" = 0 ] || found+="$rel|$n"$'\n'
-done < <(ls "$SOA_ROOT"/lib/*.sh "$SOA_ROOT"/bin/soa)
-declared=''
-for c in "${COVERED[@]}"; do IFS='|' read -r f n _ <<<"$c"; declared+="$f|$n"$'\n'; done
-t_case 'sentinel: the call sites this test covers are exactly the ones grep finds (add a new one here)'
-assert_eq "$(printf '%s' "$found" | sort)" "$(printf '%s' "$declared" | sort)"
+# calls_in FILE: how many times the name is called in FILE (comments left out):
+# every $(soa_name) plus every $SOA_NAME_CUSTOM (name.sh keeps its own state in
+# SOA_NAME_CUSTOM, so there only $(soa_name) is a call). Occurrences, not lines.
+calls_in() {
+    local body a b
+    body="$(grep -vE '^[[:space:]]*#' "$1")"
+    a="$(printf '%s\n' "$body" | grep -o '\$(soa_name)' | wc -l)"
+    b="$(printf '%s\n' "$body" | grep -o '\$SOA_NAME_CUSTOM' | wc -l)"
+    case "$1" in */lib/name.sh) b=0 ;; esac
+    printf '%s' "$((a + b))"
+}
+# declared_in LABEL: how many entries of COVERED name this file.
+declared_in() { local c n=0; for c in "${COVERED[@]}"; do [ "${c%%|*}" = "$1" ] && n=$((n + 1)); done; printf '%s' "$n"; }
+# coverage_gaps: the files whose number of calls differs from the number declared.
+coverage_gaps() {
+    local f rel bad=''
+    for f in "$SOA_ROOT"/lib/*.sh "$SOA_ROOT"/bin/soa; do
+        rel="${f#"$SOA_ROOT"/}"
+        [ "$(calls_in "$f")" = "$(declared_in "$rel")" ] || bad+=" $rel"
+    done
+    printf '%s' "$bad"
+}
+t_case 'sentinel: the number of calls of the name in each file equals the number of covered entries (add a new one here)'
+assert_eq "$(coverage_gaps)" ''
+t_case 'sentinel: no entry names a file that is not there or has no call'
+bad=''
+for c in "${COVERED[@]}"; do f="${c%%|*}"; [ -f "$SOA_ROOT/$f" ] && [ "$(calls_in "$SOA_ROOT/$f")" -gt 0 ] || bad+=" $f"; done
+assert_eq "$bad" ''
+# Every entry's shot was rendered, and shows what the entry says.
+for c in "${COVERED[@]}"; do
+    IFS='|' read -r f what shot mode <<<"$c"
+    t_case "covered [$f: $what]: its shot [$shot] was rendered"
+    [ -s "$SHOTS/$shot.txt" ]; assert_rc $? 0
+    if [ "$mode" = must ]; then
+        t_case "covered [$f: $what]: and it contains the sentinel"
+        grep -aq "$SENT" "$SHOTS/$shot.txt"; assert_rc $? 0
+    else
+        t_case "covered [$f: $what]: and it shows the original name, no sentinel after it"
+        out="$(strip "$SHOTS/$shot.txt")"; after="${out#*I will keep the name Son of Anton.}"
+        [ "$after" != "$out" ]; assert_rc $? 0
+        case "$after" in *"$SENT"*) t_bad 'name shown' ;; *) t_ok ;; esac
+    fi
+done
+# No rendered shot that is not covered by an entry (or listed as a screen of its own).
+OWN_SCREENS=(header settings namescreen setupstep ask saved original)
+t_case 'covered: every rendered shot is covered by an entry or is a named screen of its own'
+bad=''
+for f in "$SHOTS"/*.txt; do
+    id="$(basename "$f" .txt)"; ok=0
+    for c in "${COVERED[@]}"; do IFS='|' read -r _ _ sh _ <<<"$c"; [ "$sh" = "$id" ] && ok=1; done
+    for sh in "${OWN_SCREENS[@]}"; do [ "$sh" = "$id" ] && ok=1; done
+    [ "$ok" = 1 ] || bad+=" $id"
+done
+assert_eq "$bad" ''
+
+# Regression: two calls joined on one line plus one new call nobody renders must
+# be seen. The fixture is a copy of a covered file in this test's own folder.
+FXR="$T_TMP/fxroot"; mkdir -p "$FXR/lib"
+cp "$SOA_ROOT/lib/tidy.sh" "$FXR/lib/tidy.sh"
+t_case 'regression: the copy of tidy.sh counts the same as the real file'
+assert_eq "$(calls_in "$FXR/lib/tidy.sh")" "$(calls_in "$SOA_ROOT/lib/tidy.sh")"
+printf '%s\n' 'extra() { ui_note "$(soa_name) and $(soa_name) on one line"; }' 'more() { ui_note "$(soa_name)"; }' >>"$FXR/lib/tidy.sh"
+t_case 'regression: two calls joined on one line plus one new call add three occurrences, not two lines'
+assert_eq "$(( $(calls_in "$FXR/lib/tidy.sh") - $(calls_in "$SOA_ROOT/lib/tidy.sh") ))" '3'
+t_case 'regression: so the accounting no longer matches the declared entries (it would fail)'
+[ "$(calls_in "$FXR/lib/tidy.sh")" != "$(declared_in lib/tidy.sh)" ]; assert_rc $? 0
 
 t_finish
