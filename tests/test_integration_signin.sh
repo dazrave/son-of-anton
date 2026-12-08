@@ -86,4 +86,22 @@ t_run_keys '1\n\n\nx0'
 t_case 'default AI: Antigravity unknown is still offered and chosen with Enter'
 assert_contains "$(t_stub_log)" 'BIN=agy'
 
+# A refused change from the "not checked yet" state is a failure, not a success.
+rm -f "$T_TMP/bin/agy"
+cat >"$T_TMP/bin/agy" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in --version) echo 9.9.9; exit 0 ;; usage) echo 'network is down'; exit 1 ;; esac
+exit 0
+EOS
+chmod +x "$T_TMP/bin/agy"
+set_cache unknown
+routes_set antigravity account
+out="$(printf 'y0' | _setup_ai_pick antigravity 2>&1)"; rc=$?
+t_case 'unchecked: backing out of a sign-in change returns non-zero'
+[ "$rc" -ne 0 ] && t_ok || t_bad "rc $rc"
+t_case 'unchecked: nothing is reported as changed'
+assert_not_contains "$out" 'from now on'
+t_case 'unchecked: the saved route is untouched'
+assert_eq "$(routes_get antigravity)" 'account'
+
 t_finish

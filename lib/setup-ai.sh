@@ -219,7 +219,7 @@ _setup_ai_pick() {
             ui_tick "$label is installed."
             ui_note "I could not check its sign-in just now. It will ask you to sign in itself if it needs to."
             _setup_ai_offer_change "$id" "$label"
-            return 0 ;;
+            return ;;
     esac
     _setup_ai_connect "$id"
 }
