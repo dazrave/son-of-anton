@@ -220,10 +220,15 @@ fx_reset; fx_test untracked_same 'printf "bbbb\n" >"$DECOY_CO/untracked.txt"'
 out="$(fx_run)"; rc=$?
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_untracked_same.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 printf 'aaaa\n' >"$decoy_co/untracked.txt"
-t_case 'guard: with more untracked files than the limit, names, sizes and times are used instead and it still trips'
-fx_reset; fx_test untracked_big 'sleep 1.1; printf "bbbb\n" >"$DECOY_CO/untracked.txt"'
+t_case 'guard: more untracked files than the limit fails the run before any test, saying how many and how to raise it'
+fx_reset; fx_test untracked_big 'echo should-not-run >>"$T_TMP/ran"'
 out="$(SOA_GUARD_UNTRACKED_MAX=0 fx_run)"; rc=$?
-[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_untracked_big.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+[ "$rc" -ne 0 ] && [[ "$out" == *'1 untracked files, more than the limit of 0'* ]] && [[ "$out" == *'SOA_GUARD_UNTRACKED_MAX'* ]] && [[ "$out" != *'fixture'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: raising the limit hashes them all and the same-second overwrite is caught without any sleep'
+fx_reset; fx_test untracked_raised 'printf "cccc\n" >"$DECOY_CO/untracked.txt"'
+out="$(SOA_GUARD_UNTRACKED_MAX=5 fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_untracked_raised.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+printf 'aaaa\n' >"$decoy_co/untracked.txt"
 rm -f "$decoy_co/untracked.txt"
 
 # a git config that is a link, written through
@@ -264,13 +269,15 @@ out="$(fx_run)"; rc=$?
 rm -f "$decoy_home/.local/bin/blinded" "$decoy_home/.local/bin/blinded2"
 
 # ---- the run folder itself cannot be steered ----------------------------------
-t_case 'clean-up: a run folder swapped for a link to a decoy with the same name pattern: the decoy survives'
-decoy_run="$T_TMP/decoy-run"; rm -rf "$decoy_run"; mkdir -p "$decoy_run/keep"
+t_case 'clean-up: a run folder swapped for a link to a decoy: the decoy is entirely unchanged and the runner says so'
+decoy_run="$T_TMP/decoy-run"; rm -rf "$decoy_run"; mkdir -p "$decoy_run/keep"; printf 'precious\n' >"$decoy_run/keep/f"
+decoy_before="$(cd "$decoy_run" && find . -printf '%p %y %s %m %T@\n' | sort; find . -type f -exec cksum {} +)"
 slow_run
 name="$(find "$given" -mindepth 1 -maxdepth 1 -name 'soa-run.*' -printf '%f\n' | head -1)"
 mv "$given/$name" "$given/$name.real" && ln -s "$decoy_run" "$given/$name"
-wait "$run_pid"
-if [ -d "$decoy_run/keep" ] && [[ "$(cat "$T_TMP/slow.out")" == *'run folder not removed'* ]]; then t_ok; else t_bad "$(cat "$T_TMP/slow.out")"; fi
+wait "$run_pid"; rc=$?
+decoy_after="$(cd "$decoy_run" && find . -printf '%p %y %s %m %T@\n' | sort; find . -type f -exec cksum {} +)"
+if [ "$decoy_after" = "$decoy_before" ] && [ "$rc" -ne 0 ] && [[ "$(cat "$T_TMP/slow.out")" == *'run folder was replaced'* ]]; then t_ok; else t_bad "rc $rc: $(cat "$T_TMP/slow.out")"; fi
 rm -rf "$given/${name:?}" "$given/${name:?}.real"
 t_case 'clean-up: an ancestor of the run folder retargeted to a decoy holding a same-named folder: the decoy survives'
 mkdir -p "$T_TMP/slowbase"; decoy_anc="$T_TMP/decoy-anc"; rm -rf "$decoy_anc"
@@ -281,6 +288,48 @@ mv "$T_TMP/slowbase" "$T_TMP/slowbase.real" && ln -s "$decoy_anc" "$T_TMP/slowba
 wait "$run_pid"
 if [ -d "$decoy_anc/$name/keep" ] && [[ "$(cat "$T_TMP/slow.out")" == *'run folder not removed'* ]]; then t_ok; else t_bad "$(cat "$T_TMP/slow.out")"; fi
 rm -rf "$T_TMP/slowbase" "$T_TMP/slowbase.real"
+
+# ---- links: mode and content of what they point at ---------------------------------
+real_tool="$T_TMP/real-tool"; printf '#!/bin/sh\nexit 0\n' >"$real_tool"; chmod 755 "$real_tool"
+export DECOY_REALTOOL="$real_tool"
+ln -s "$real_tool" "$decoy_home/.local/bin/soa"
+t_case 'guard: a linked tool that loses its executable bit is caught'
+fx_reset; fx_test linkmode 'chmod 644 "$DECOY_REALTOOL"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_linkmode.sh changed the soa program in the real ~/.local/bin'* ]] && t_ok || t_bad "rc $rc: $out"
+chmod 755 "$real_tool"
+t_case 'guard: a linked file overwritten with the same size within the same second is caught'
+fx_reset; fx_test linksame 'printf "#!/bin/sh\nexit 1\n" >"$DECOY_REALTOOL"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_linksame.sh changed the soa program in the real ~/.local/bin'* ]] && t_ok || t_bad "rc $rc: $out"
+printf '#!/bin/sh\nexit 0\n' >"$real_tool"
+t_case 'guard: a linked file rewritten with the same size and the same time stamp is caught by its content'
+fx_reset; fx_test linkcontent 'touch -r "$DECOY_REALTOOL" "$T_TMP/stamp"; printf "#!/bin/sh\nexit 2\n" >"$DECOY_REALTOOL"; touch -r "$T_TMP/stamp" "$DECOY_REALTOOL"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_linkcontent.sh changed the soa program in the real ~/.local/bin'* ]] && t_ok || t_bad "rc $rc: $out"
+printf '#!/bin/sh\nexit 0\n' >"$real_tool"
+rm -f "$decoy_home/.local/bin/soa"
+
+# ---- a place that cannot be inspected fails the run ---------------------------------
+t_case 'guard: an unreadable guarded folder fails the run before any test, naming the place'
+if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the unreadable folder case is skipped'; t_ok; else
+    mkdir -p "$decoy_home/.config/son-of-anton"; chmod 000 "$decoy_home/.config/son-of-anton"
+    fx_reset; fx_test unreadable 'echo ran >>"$T_TMP/ran"'
+    out="$(fx_run)"; rc=$?
+    chmod 755 "$decoy_home/.config/son-of-anton"; rm -rf "$decoy_home/.config"
+    [ "$rc" -ne 0 ] && [[ "$out" == *'could not look before the first test (could not inspect '*'.config/son-of-anton)'* ]] && [[ "$out" != *'fixture'* ]] && t_ok || t_bad "rc $rc: $out"
+fi
+t_case 'guard: a failing find fails the run before any test'
+printf '#!/bin/sh\ncase "$*" in *son-of-anton*) exit 1 ;; esac\nexec /usr/bin/find "$@"\n' | t_stub find
+mkdir -p "$decoy_home/.config/son-of-anton"
+fx_reset; fx_test findfail ':'
+out="$(fx_run)"; rc=$?
+rm -f "$T_TMP/bin/find"; rm -rf "$decoy_home/.config"
+[ "$rc" -ne 0 ] && [[ "$out" == *'could not look before the first test (could not inspect '*'son-of-anton)'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a place that does not exist is fine (recorded as absent)'
+fx_reset; fx_test absent_ok ':'
+out="$(fx_run)"; rc=$?
+assert_rc "$rc" 0
 
 # ---- the temp folder's name must not matter -----------------------------------
 t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'

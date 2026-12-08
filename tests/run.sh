@@ -94,10 +94,21 @@ remove_run_dir() {
             echo "run folder not removed (it is no longer the folder that was made): $RUN_PARENT/$RUN_NAME" >&2
             exit 0
         fi
-        chmod -R u+rwX -- "./$RUN_NAME" 2>/dev/null
-        rm -rf -- "./$RUN_NAME"
+        # Folders only (never through a link), so the removal can get in; one file system.
+        find "./$RUN_NAME" -xdev -type d -exec chmod u+rwx -- {} \; 2>/dev/null
+        rm -rf --one-file-system -- "./$RUN_NAME"
     )
 }
+# run_dir_intact: the run folder is still the one that was made (not a link,
+# same identity, and its parent still resolves to the recorded path). Checked
+# before every write the guard makes into it.
+run_dir_intact() {
+    (
+        cd -P -- "$RUN_PARENT" 2>/dev/null && [ "$(pwd -P)" = "$RUN_PARENT" ] &&
+            [ ! -L "./$RUN_NAME" ] && [ "$(stat -c %d:%i -- "./$RUN_NAME" 2>/dev/null)" = "$RUN_ID" ]
+    )
+}
+
 finish_run_dir() {
     if [ "$keep" -eq 1 ]; then
         echo "== kept run folder: $RUN_DIR"
@@ -137,67 +148,111 @@ guard_git() {
         git -C "$GUARD_CHECKOUT" "$@"
 }
 
-# guard_place [MAXDEPTH] PATH...: for each place, the entry itself (a link is
-# recorded as a link), what it points at (type, size, mode, time and, for a
-# file, its content), and the tree at its resolved location (command-line
-# links followed, links inside it shown with their targets' sizes and times).
-guard_place() {
-    local depth=() p
-    if [ "${1:-}" = -maxdepth ]; then depth=(-maxdepth "$2"); shift 2; fi
-    for p in "$@"; do
-        find "$p" -maxdepth 0 -printf 'self %p %y %l\n' 2>/dev/null
-        find -H "$p" "${depth[@]}" -printf '%p %y %s %m %T@ %l\n' 2>/dev/null | LC_ALL=C sort
-        find -H "$p" "${depth[@]}" -type l -exec stat -L -c 'target %n %F %s %Y' -- {} + 2>/dev/null | LC_ALL=C sort
-        if [ -f "$p" ]; then printf 'content %s ' "$p"; cksum <"$p" 2>/dev/null; fi
-    done
+# A regular file's content is hashed up to this size; above it only its size,
+# mode and time are recorded (and the record says so).
+GUARD_HASH_MAX=67108864
+GUARD_WHY=''
+
+# guard_file_facts PATH: type, size, mode, time (to the nanosecond) of what PATH
+# resolves to, and its content hash when it is a regular file within the limit.
+guard_file_facts() {
+    local p="$1" size
+    if [ ! -e "$p" ]; then printf 'dangling %s\n' "$p"; return 0; fi
+    stat -L -c 'target %n %F %s %a %y' -- "$p" || return 1
+    if [ -f "$p" ]; then
+        size="$(stat -L -c %s -- "$p")" || return 1
+        if [ "$size" -le "$GUARD_HASH_MAX" ]; then
+            printf 'content %s ' "$p"; cksum <"$p" || return 1
+        else
+            printf 'content %s not hashed (%s bytes is over the limit)\n' "$p" "$size"
+        fi
+    fi
 }
 
-# guard_checkout OUTFILE: succeeds only if git answered properly.
+# guard_place_one PATH [DEPTH-ARGS...]: one place, see guard_place. Returns 1
+# when any command failed.
+guard_place_one() {
+    local p="$1" l
+    shift
+    find "$p" -maxdepth 0 -printf 'self %p %y %l\n' || return 1
+    find -H "$p" "$@" -printf '%p %y %s %m %T@ %l\n' | LC_ALL=C sort || return 1
+    if [ -L "$p" ]; then guard_file_facts "$p" || return 1; fi
+    find -H "$p" "$@" -type l -print0 >"$GUARD_DIR/links.tmp" || return 1
+    LC_ALL=C sort -z "$GUARD_DIR/links.tmp" >"$GUARD_DIR/links.sorted" || return 1
+    while IFS= read -r -d '' l; do guard_file_facts "$l" || return 1; done <"$GUARD_DIR/links.sorted"
+    if [ -f "$p" ] && [ ! -L "$p" ]; then guard_file_facts "$p" || return 1; fi
+    return 0
+}
+
+# guard_place [-maxdepth N] PATH...: for each place, the entry itself (a link
+# is recorded as a link), what it points at (guard_file_facts), and the tree
+# at its resolved location (command-line links followed; every link inside it
+# shown with its target's facts). A place that does not exist is recorded as
+# absent; any other failure to look returns 1 and sets GUARD_WHY to the place.
+guard_place() {
+    local depth=() p rc=0
+    if [ "${1:-}" = -maxdepth ]; then depth=(-maxdepth "$2"); shift 2; fi
+    for p in "$@"; do
+        if [ ! -e "$p" ] && [ ! -L "$p" ]; then printf 'absent %s\n' "$p"; continue; fi
+        guard_place_one "$p" "${depth[@]}" || { GUARD_WHY="$p"; rc=1; }
+    done
+    return "$rc"
+}
+
+# guard_checkout OUTFILE: succeeds only if git answered properly and every
+# untracked file could be hashed (more than GUARD_UNTRACKED_MAX is a failure:
+# raise SOA_GUARD_UNTRACKED_MAX; nothing is skipped silently). On failure
+# GUARD_ERR says why.
 guard_checkout() {
     local out="$1" n head
     if [ ! -e "$GUARD_CHECKOUT/.git" ]; then
-        guard_place "$GUARD_CHECKOUT" >"$out"
+        guard_place "$GUARD_CHECKOUT" >"$out" || { GUARD_ERR="could not inspect $GUARD_WHY"; return 1; }
         return 0
     fi
+    GUARD_ERR='git could not read the working checkout'
     head="$(guard_git rev-parse HEAD 2>/dev/null)" || return 1
     [ -n "$head" ] || return 1
-    {
-        printf 'head %s\n' "$head"
-        guard_git status --porcelain -uall || exit 1
-        guard_git ls-files -s || exit 1
-        guard_git diff HEAD | cksum || exit 1
-        n="$(guard_git ls-files -o --exclude-standard -z | tr -cd '\0' | wc -c)"
-        if [ "${n:-0}" -le "$GUARD_UNTRACKED_MAX" ]; then
-            printf 'untracked contents:\n'
-            guard_git ls-files -o --exclude-standard -z | (cd "$GUARD_CHECKOUT" && xargs -0 -r cksum -- 2>/dev/null)
-        else
-            printf 'untracked (names, sizes, times only, there are %s):\n' "$n"
-            guard_git ls-files -o --exclude-standard -z | (cd "$GUARD_CHECKOUT" && xargs -0 -r stat -c '%n %s %Y' -- 2>/dev/null)
-        fi
-    } >"$out" 2>/dev/null
-}
-
-# One labelled piece of text per thing guarded, into the folder named by $1.
-# Returns 1 (with the reason in $1/.error) when it could not look.
-guard_take() {
-    local out="$1" p
-    mkdir -p "$out"
-    if ! ( guard_checkout "$out/checkout" ); then
-        echo 'git could not read the working checkout' >"$out/.error"
+    n="$(guard_git ls-files -o --exclude-standard -z | tr -cd '\0' | wc -c)" || return 1
+    if [ "${n:-0}" -gt "$GUARD_UNTRACKED_MAX" ]; then
+        GUARD_ERR="the checkout has $n untracked files, more than the limit of $GUARD_UNTRACKED_MAX; set SOA_GUARD_UNTRACKED_MAX to a larger number, or remove them"
         return 1
     fi
     {
-        guard_place "$GUARD_STUBS"
-        find -H "$GUARD_STUBS" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r cat -- 2>/dev/null | cksum
-    } >"$out/stubfolder"
+        printf 'head %s\n' "$head"
+        guard_git status --porcelain -uall || return 1
+        guard_git ls-files -s || return 1
+        guard_git diff HEAD | cksum || return 1
+        printf 'untracked contents:\n'
+        guard_git ls-files -o --exclude-standard -z | (cd "$GUARD_CHECKOUT" && xargs -0 -r cksum --) || return 1
+    } >"$out" 2>/dev/null
+}
+
+# guard_take DIR: one labelled piece of text per thing guarded, into DIR.
+# Returns 3 when the run folder is no longer the one that was made (nothing is
+# written then), 1 when it could not look (GUARD_ERR says what), else 0.
+guard_take() {
+    local out="$1" p
+    GUARD_ERR=''
+    GUARD_WHY=''
+    run_dir_intact || { GUARD_ERR='the run folder is no longer the folder that was made'; return 3; }
+    mkdir -p "$out"
+    guard_checkout "$out/checkout" || return 1
+    {
+        guard_place "$GUARD_STUBS" &&
+            { find -H "$GUARD_STUBS" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r cat -- | cksum; }
+    } >"$out/stubfolder" || { GUARD_ERR="could not inspect ${GUARD_WHY:-$GUARD_STUBS}"; return 1; }
     guard_place "$GUARD_HOME/.config/son-of-anton" "$GUARD_HOME/.local/state/son-of-anton" \
-        "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" >"$out/home-folders"
-    guard_place -maxdepth 0 "$GUARD_HOME/.local/bin/soa" >"$out/home-soa"
-    guard_place -maxdepth 1 "$GUARD_HOME/.local/bin" >"$out/home-local-bin"
+        "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" >"$out/home-folders" ||
+        { GUARD_ERR="could not inspect $GUARD_WHY"; return 1; }
+    guard_place -maxdepth 0 "$GUARD_HOME/.local/bin/soa" >"$out/home-soa" ||
+        { GUARD_ERR="could not inspect $GUARD_WHY"; return 1; }
+    guard_place -maxdepth 1 "$GUARD_HOME/.local/bin" >"$out/home-local-bin" ||
+        { GUARD_ERR="could not inspect $GUARD_WHY"; return 1; }
     : >"$out/git-config"
     local IFS=:
     for p in $GUARD_GITCONFIG; do
-        [ -n "$p" ] && guard_place -maxdepth 0 "$p" >>"$out/git-config"
+        [ -n "$p" ] || continue
+        guard_place -maxdepth 0 "$p" >>"$out/git-config" || { GUARD_ERR="could not inspect $GUARD_WHY"; return 1; }
     done
     return 0
 }
@@ -218,11 +273,13 @@ guard_label() {
 # make the new state the snapshot (so one escape is reported once). Returns 1
 # on a change and 2 when the guard could not look.
 guard_compare() {
-    local name="$1" f label bad=0
+    local name="$1" f label bad=0 trc
+    run_dir_intact || { echo "FAIL guard: the run folder was replaced during $name; stopping, nothing was written"; return 3; }
     rm -rf -- "${GUARD_DIR:?}/now"
-    if ! guard_take "$GUARD_DIR/now"; then
-        echo "FAIL guard: could not look after $name ($(cat "$GUARD_DIR/now/.error" 2>/dev/null))"
-        return 2
+    guard_take "$GUARD_DIR/now"; trc=$?
+    if [ "$trc" -ne 0 ]; then
+        echo "FAIL guard: could not look after $name ($GUARD_ERR)"
+        return "$((trc == 3 ? 3 : 2))"
     fi
     for f in "$GUARD_DIR/before"/*; do
         label="${f##*/}"
@@ -232,6 +289,7 @@ guard_compare() {
             diff "$f" "$GUARD_DIR/now/$label" | head -6 | sed 's/^/    /'
         fi
     done
+    run_dir_intact || { echo "FAIL guard: the run folder was replaced during $name; stopping, nothing was written"; return 3; }
     rm -rf -- "${GUARD_DIR:?}/before"
     mv -- "$GUARD_DIR/now" "$GUARD_DIR/before"
     return "$bad"
@@ -270,10 +328,10 @@ echo '== tests'
 total_pass=0
 total_fail=0
 guard_ok=1
-if ! guard_take "$GUARD_DIR/before"; then
-    echo "FAIL guard: could not look before the first test ($(cat "$GUARD_DIR/before/.error" 2>/dev/null))"
-    total_fail=$((total_fail + 1))
-    guard_ok=0
+guard_take "$GUARD_DIR/before"; brc=$?
+if [ "$brc" -ne 0 ]; then
+    echo "FAIL guard: could not look before the first test ($GUARD_ERR). No test was run."
+    exit 1
 fi
 while IFS= read -r t; do
     [ -n "$t" ] || continue
@@ -294,6 +352,7 @@ while IFS= read -r t; do
             printf '%s\n' "$gout"
             total_fail=$((total_fail + 1))
             [ "$grc" -eq 2 ] && guard_ok=0
+            [ "$grc" -eq 3 ] && break
         fi
     fi
 done < <(shard_files)

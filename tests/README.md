@@ -45,16 +45,27 @@ Before the first file and after each one, the runner takes a quick fingerprint
 and fails the run, naming the file, if any of these changed:
 
 - the working checkout (git status, the index, the diff against HEAD and the
-  contents of untracked files; with more than 3000 untracked files only their
-  names, sizes and times);
+  contents of untracked files; more than 3000 untracked files stops the run
+  before any test, and `SOA_GUARD_UNTRACKED_MAX` raises the limit);
 - `tests/stubs` (names, sizes, modes and contents);
 - in the real home of whoever started the run: `~/.config/son-of-anton`,
   `~/.local/state/son-of-anton`, `~/.local/share/son-of-anton`,
   `~/.cache/son-of-anton`, `~/.local/bin/soa`, a listing of `~/.local/bin`, and
   the global git config file (size and time).
 
-Links are followed: it records a link and what it points at. Its git calls ignore the caller's `GIT_*` settings, and if git cannot answer the run fails with "could not look". It only reads. A folder that does not exist is a normal state; one that appears
+Links are followed: it records a link and what it points at (type, size, mode,
+time and, for a regular file up to 64 MB, a content hash; above that only size,
+mode and time). A place that does not exist is fine; one that exists but cannot be
+inspected stops the run before any test. Its git calls ignore the caller's `GIT_*` settings, and if git cannot answer the run fails with "could not look". It only reads. A folder that does not exist is a normal state; one that appears
 or changes is a failure. Do not edit the checkout while a run is going: that
 trips the first check. The places can be moved with `SOA_GUARD_HOME`,
 `SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how
 `test_runner.sh` tests the guard against decoys.
+
+## What these safety checks are for
+
+They guard against accidents and leftovers from this project's own test files (a
+stale link, a swapped folder, a helper called with a bad variable), not against a
+test that deliberately races the harness. Removals and writes are checked and
+anchored in the checked folder, but a background process that swaps a folder
+between the check and the write is not defended against.

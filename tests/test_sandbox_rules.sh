@@ -175,6 +175,24 @@ base2="$T_TMP/base2"; mkdir -p "$base2"
 T_BASE_TMP="$base2" child 'N="${T_TMP##*/}"; mkdir -p "$OUT/anc/$N/keep"; mv "$T_BASE_TMP" "$T_BASE_TMP.real"; ln -s "$OUT/anc" "$T_BASE_TMP"; _t_rm_sandbox "$T_TMP"; _t_rm_sandbox "$OUT/anc/$N"' >/dev/null 2>&1
 [ -d "$(find "$decoy/anc" -mindepth 2 -maxdepth 2 -name keep | head -1)" ] && t_ok || t_bad 'decoy folder was removed'
 
+# ---- bin as a leftover link to a real tools folder ---------------------------------
+tools="$T_TMP/outside-of-child/tools"; mkdir -p "$tools"
+for n in claude codex jq; do printf 'real %s\n' "$n" >"$tools/$n"; chmod 755 "$tools/$n"; done
+tools_sum="$(cd "$tools" && cksum claude codex jq; stat -c %a claude codex jq)"
+t_case 'bin link: t_only_stubs refuses a bin that is a link to a real tools folder, and the tools are untouched'
+out="$(child 'rm -rf "$T_TMP/bin"; ln -s "$OUT/tools" "$T_TMP/bin"; t_only_stubs claude codex; echo "rc=$?"')"
+assert_contains "$out" 'could not clear'
+t_case 'bin link: ...the tools folder is byte for byte the same'
+assert_eq "$(cd "$tools" && cksum claude codex jq; stat -c %a claude codex jq)" "$tools_sum"
+t_case 'bin link: _t_hide_jq refuses it too, and the tools are untouched'
+out="$(child 'rm -rf "$T_TMP/bin"; ln -s "$OUT/tools" "$T_TMP/bin"; _t_hide_jq; echo "rc=$?"')"
+assert_contains "$out" 'could not clear'
+assert_eq "$(cd "$tools" && cksum claude codex jq; stat -c %a claude codex jq)" "$tools_sum"
+t_case 'bin link: t_stub_in on a link folder inside the sandbox is refused as well'
+out="$(child 'ln -s "$OUT/tools" "$T_TMP/linkdir"; echo x | t_stub_in "$T_TMP/linkdir" claude')"
+assert_contains "$out" 'is not an existing folder inside the sandbox'
+assert_eq "$(cd "$tools" && cksum claude codex jq; stat -c %a claude codex jq)" "$tools_sum"
+
 # ---- a failed removal never turns into a write through a link ----------------
 t_case 'write: a link that cannot be removed (read-only bin) is refused and the decoy is untouched'
 if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the read-only folder case is skipped'; t_ok; else
