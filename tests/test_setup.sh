@@ -29,7 +29,7 @@ calls=''
 went_back=0
 brain_link_step() { calls+='brain '; if [ "$went_back" = 0 ]; then went_back=1; return "$SOA_BACK"; fi; return 0; }
 setup_wizard >/dev/null </dev/null
-assert_eq "$calls" 'name github brain github brain ai shortcut '
+assert_eq "$calls" 'name github brain github brain talk ai shortcut '
 
 t_case 'a skipped step says it can be done later'
 setup_github_step() { return 1; }
