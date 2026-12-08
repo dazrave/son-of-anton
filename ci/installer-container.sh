@@ -179,6 +179,25 @@ mode_unsupported() {
     cmp -s "$OUT/home-before.txt" "$OUT/home-after.txt"; check "home folder unchanged" $?
 }
 
+mode_diag() {
+    pm_setup 1 || return
+    make_user
+    printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$USER_NAME" >/etc/sudoers.d/tester
+    stage_source
+    cat >/root/diag.exp <<'XEOF'
+set timeout 120
+spawn {*}$argv
+expect {
+    -re {A> } { send "a1\r"; exp_continue }
+    -re {B> } { send "b1\r"; exp_continue }
+    -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
+    -re {\[y/N\]|\[y/n[^\]]*\]} { send "y\r"; exp_continue }
+    eof
+}
+XEOF
+    expect -f /root/diag.exp runuser -l "$USER_NAME" -c "bash $USER_HOME/src/ci/diag-inner.sh" >"$OUT/diag.log" 2>&1
+}
+
 t_start="$(now)"
 . /etc/os-release 2>/dev/null
 record INFO "system=${PRETTY_NAME:-unknown}"
@@ -187,6 +206,7 @@ case "$MODE" in
     sudo) mode_sudo ;;
     nosudo) mode_nosudo ;;
     unsupported) mode_unsupported ;;
+    diag) mode_diag ;;
     *) record FAIL "unknown mode $MODE" ;;
 esac
 record INFO "total_seconds=$(( $(now) - t_start ))"
