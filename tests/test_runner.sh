@@ -5,7 +5,7 @@ source "$(dirname "$0")/helpers.sh"
 real_sc="$(command -v shellcheck || true)"
 [ -n "$real_sc" ] || { [ -x "$HOME/.local/bin/shellcheck" ] && real_sc="$HOME/.local/bin/shellcheck"; }
 t_sandbox
-[ -z "$real_sc" ] || ln -s "$real_sc" "$T_TMP/bin/shellcheck"
+[ -z "$real_sc" ] || t_wrap_tool "$real_sc" "$T_TMP/bin" shellcheck
 
 copy="$T_TMP/repo"
 mkdir -p "$copy"
@@ -39,5 +39,177 @@ printf 'x=$(echo hi)\necho $x\n' >"$copy/linux/warn.sh"
 t_case 'runner: a shellcheck warning in a linux script fails the run'
 check >/dev/null; rc=$?
 { [ -z "$real_sc" ] || [ "$rc" -ne 0 ]; } && t_ok || t_bad 'passed'
+
+# ---- the guard, the clean-up, --keep and --shard ---------------------------
+# A small stand-in project: the real runner and helpers, and fixture test files.
+# Every place the guard watches is moved to a decoy inside this sandbox, so the
+# guard is proved without ever touching the real home or the real checkout.
+fx="$T_TMP/fx"
+fx_make() {
+    rm -rf "$fx"; mkdir -p "$fx/tests"
+    cp "$SOA_ROOT/tests/run.sh" "$SOA_ROOT/tests/helpers.sh" "$fx/tests/"
+    cp -R "$SOA_ROOT/tests/stubs" "$fx/tests/"
+}
+fx_make
+decoy_home="$T_TMP/decoyhome"; decoy_git="$T_TMP/decoygit"; decoy_co="$T_TMP/decoyco"; given="$T_TMP/given"
+mkdir -p "$decoy_home/.local/bin" "$given" "$decoy_co"
+printf '[user]\n\tname = decoy\n' >"$decoy_git"
+printf 'tracked\n' >"$decoy_co/file.txt"
+git -C "$decoy_co" init -q && git -C "$decoy_co" add -A && git -C "$decoy_co" commit -q -m decoy
+export DECOY_HOME="$decoy_home" DECOY_GIT="$decoy_git" DECOY_CO="$decoy_co" DECOY_STUBS="$fx/tests/stubs"
+
+# fx_test NAME BODY: a fixture test file that passes one check and then runs BODY.
+fx_test() {
+    printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/helpers.sh"\nt_sandbox\nt_case fixture\nt_ok\n%s\nt_finish\n' "$2" >"$fx/tests/test_$1.sh"
+}
+# fx_run [ARGS...]: run the stand-in runner with the guard pointed at the decoys.
+fx_run() {
+    (cd "$fx" && TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+        SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
+}
+fx_reset() { rm -f "$fx"/tests/test_*.sh; }
+left() { find "$given" -mindepth 1 | wc -l | tr -d ' '; }
+
+fx_reset; fx_test clean ':'
+t_case 'guard: a clean test file passes and the run succeeds'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && assert_contains "$out" '1 passed, 0 failed' || t_bad "rc $rc $out"
+
+# Each case: NAME, what to say it changed, and the code a test file would run.
+guard_case() {
+    local name="$1" what="$2" body="$3" out rc
+    fx_reset; fx_test "$name" "$body"
+    t_case "guard: $what is caught and the test file is named"
+    out="$(fx_run)"; rc=$?
+    if [ "$rc" -ne 0 ] && [[ "$out" == *"FAIL guard: test_$name.sh changed"* ]]; then t_ok; else t_bad "rc $rc: $out"; fi
+}
+guard_case home_cfg "a new file in ~/.config/son-of-anton" 'mkdir -p "$DECOY_HOME/.config/son-of-anton" && echo x >"$DECOY_HOME/.config/son-of-anton/brain.conf"'
+guard_case home_state "a new file in ~/.local/state/son-of-anton" 'mkdir -p "$DECOY_HOME/.local/state/son-of-anton" && echo x >"$DECOY_HOME/.local/state/son-of-anton/s"'
+guard_case home_share "a new file in ~/.local/share/son-of-anton" 'mkdir -p "$DECOY_HOME/.local/share/son-of-anton" && echo x >"$DECOY_HOME/.local/share/son-of-anton/s"'
+guard_case home_cache "a new file in ~/.cache/son-of-anton" 'mkdir -p "$DECOY_HOME/.cache/son-of-anton" && echo x >"$DECOY_HOME/.cache/son-of-anton/s"'
+guard_case home_soa "a new ~/.local/bin/soa" 'echo x >"$DECOY_HOME/.local/bin/soa"'
+guard_case home_bin "a new program in ~/.local/bin" 'echo x >"$DECOY_HOME/.local/bin/other"'
+guard_case gitcfg "a change to the global git config" 'echo "[core]" >>"$DECOY_GIT"'
+guard_case checkout_edit "an edit to a tracked file in the checkout" 'echo more >>"$DECOY_CO/file.txt"'
+guard_case checkout_new "a new untracked file in the checkout" 'echo x >"$DECOY_CO/stray.txt"'
+guard_case stubs_new "a new file in tests/stubs" 'echo x >"$DECOY_STUBS/newstub"'
+guard_case stubs_edit "a same-size edit of a stub in tests/stubs" 'sed -i "0,/[a-z]/s//Z/" "$DECOY_STUBS/gh"'
+guard_case stubs_mode "a mode change of a stub in tests/stubs" 'chmod 600 "$DECOY_STUBS/gh"'
+guard_case stubs_gone "a deleted stub in tests/stubs" 'rm -f "$DECOY_STUBS/gh"'
+# put the decoys back the way they were
+rm -f "$decoy_home/.local/bin/soa" "$decoy_home/.local/bin/other" "$decoy_co/stray.txt"
+rm -rf "$decoy_home/.config" "$decoy_home/.local/state" "$decoy_home/.local/share" "$decoy_home/.cache"
+printf '[user]\n\tname = decoy\n' >"$decoy_git"; git -C "$decoy_co" checkout -q -- file.txt
+fx_make
+
+t_case 'guard: only the offending test file is named, once, and the files around it still pass'
+fx_reset; fx_test a_before ':'; fx_test b_bad 'echo x >"$DECOY_HOME/.local/bin/other"'; fx_test c_after ':'
+out="$(fx_run)"; rc=$?
+nb="$(printf '%s\n' "$out" | grep -c 'FAIL guard')"
+[ "$rc" -ne 0 ] && [ "$nb" -eq 1 ] && [[ "$out" == *'test_b_bad.sh'* ]] && [[ "$out" != *'test_a_before.sh changed'* ]] && [[ "$out" != *'test_c_after.sh changed'* ]] && t_ok || t_bad "rc $rc count $nb: $out"
+rm -f "$decoy_home/.local/bin/other"
+
+t_case 'guard: a folder that is missing before and after is a normal state'
+fx_reset; fx_test clean2 ':'
+out="$(fx_run)"; rc=$?
+assert_rc "$rc" 0
+
+t_case 'guard: the real home and the real checkout are the default, with no variables set'
+grep -q 'GUARD_HOME="${SOA_GUARD_HOME:-$REAL_HOME}"' "$SOA_ROOT/tests/run.sh" && grep -q 'GUARD_CHECKOUT="${SOA_GUARD_CHECKOUT:-$ROOT}"' "$SOA_ROOT/tests/run.sh" && t_ok || t_bad 'defaults changed'
+
+t_case 'guard: the guard only reads (the decoy checkout index is not rewritten)'
+fx_reset; fx_test clean3 ':'
+before="$(stat -c '%Y %s' "$decoy_co/.git/index")"; sleep 1.1
+fx_run >/dev/null
+assert_eq "$(stat -c '%Y %s' "$decoy_co/.git/index")" "$before"
+
+# ---- clean-up ------------------------------------------------------------------
+fx_reset; fx_test one ':'; fx_test two 'exit 0'; fx_test three 'exit 1'; fx_test four 't_sandbox; t_sandbox'
+t_case 'clean-up: after a whole fixture suite nothing the project made remains in the given folder'
+fx_run >/dev/null
+assert_eq "$(left)" 0
+t_case 'clean-up: ...also when the runner is given a failing run'
+fx_reset; fx_test failing 't_bad boom'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(left)" = 0 ] && t_ok || t_bad "rc $rc left: $(find "$given" -mindepth 1)"
+
+t_case 'clean-up: every test file sees TMPDIR inside the run folder'
+fx_reset; fx_test seetmp 'case "$T_BASE_TMP" in "$GIVEN"/soa-run.*) ;; *) t_bad "base tmp is $T_BASE_TMP" ;; esac'
+GIVEN="$given" out="$(GIVEN="$given" fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && t_ok || t_bad "rc $rc: $out"
+
+# slow_run [PREFIX...]: start the runner in the background (PREFIX is run in front of
+# it and must exec it) on a fixture test that waits two seconds, once it is running.
+slow_run() {
+    fx_reset; fx_test slowfile 'echo ready >"$READY"; sleep 2'
+    rm -f "$T_TMP/ready"
+    "$@" env -C "$fx" READY="$T_TMP/ready" TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+        SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >/dev/null 2>&1 </dev/null &
+    run_pid=$!
+    t_wait_for test -s "$T_TMP/ready"
+}
+t_case 'clean-up: a runner stopped with TERM removes its run folder and exits 143'
+slow_run; kill -TERM "$run_pid" 2>/dev/null; wait "$run_pid"; rc=$?
+[ "$rc" -eq 143 ] && [ "$(left)" = 0 ] && t_ok || t_bad "rc $rc left: $(find "$given" -mindepth 1)"
+t_case 'clean-up: a runner stopped with Ctrl-C (INT) removes its run folder and exits 130'
+# A background program ignores Ctrl-C from the start; perl puts it back first.
+if command -v perl >/dev/null 2>&1; then
+    slow_run perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or exit 127' --; kill -INT "$run_pid" 2>/dev/null; wait "$run_pid"; rc=$?
+    [ "$rc" -eq 130 ] && [ "$(left)" = 0 ] && t_ok || t_bad "rc $rc left: $(find "$given" -mindepth 1)"
+else
+    echo 'note: perl is not installed, so the Ctrl-C clean-up case is skipped'; t_ok
+fi
+t_case 'clean-up: a runner stopped with HUP removes its run folder'
+slow_run; kill -HUP "$run_pid" 2>/dev/null; wait "$run_pid"; rc=$?
+[ "$(left)" = 0 ] && t_ok || t_bad "rc $rc left: $(find "$given" -mindepth 1)"
+
+t_case 'clean-up: the runner never removes a folder that is not its own run folder'
+fx_reset; fx_test plain ':'
+mkdir -p "$given/precious"; echo keep >"$given/precious/f"
+fx_run >/dev/null
+assert_eq "$(cat "$given/precious/f")" keep
+rm -rf "$given/precious"
+
+# ---- --keep -----------------------------------------------------------------
+unset SOA_TEST_KEEP
+t_case '--keep: the run folder stays, its path is printed, and it holds the sandboxes'
+fx_reset; fx_test keepme ':'
+out="$(fx_run --keep)"; rc=$?
+kept="$(printf '%s\n' "$out" | sed -n 's/^== kept run folder: //p')"
+if [ "$rc" -eq 0 ] && [ -d "$kept" ] && [ "$(dirname "$kept")" = "$given" ] && [ "$(find "$kept" -maxdepth 1 -name 'soa-test.*' | wc -l | tr -d ' ')" -ge 1 ]; then t_ok; else t_bad "rc $rc kept [$kept]"; fi
+t_case '--keep: without it nothing is printed about a kept folder'
+case "$(fx_run)" in *'kept run folder'*) t_bad 'printed' ;; *) t_ok ;; esac
+case "$kept" in "$given"/soa-run.*) rm -rf -- "$kept" ;; esac
+assert_eq "$(left)" 0
+
+# ---- --shard ----------------------------------------------------------------
+all_tests="$(find "$SOA_ROOT/tests" -maxdepth 1 -name 'test_*.sh' | LC_ALL=C sort)"
+union=''
+for n in 1 2 3 4; do
+    part="$(bash "$SOA_ROOT/tests/run.sh" --list --shard "$n/4")"
+    t_case "shard $n/4 is not empty"
+    [ -n "$part" ] && t_ok || t_bad 'empty'
+    union="$union$part"$'\n'
+done
+t_case 'shards: every test file is in exactly one of the 4 shards'
+assert_eq "$(printf '%s' "$union" | grep -v '^$' | LC_ALL=C sort)" "$all_tests"
+t_case 'shards: no file appears twice'
+assert_eq "$(printf '%s' "$union" | grep -v '^$' | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" 0
+t_case 'shards: the split is the same every time'
+assert_eq "$(bash "$SOA_ROOT/tests/run.sh" --list --shard 3/4)" "$(bash "$SOA_ROOT/tests/run.sh" --list --shard 3/4)"
+t_case 'shards: 1/1 is the whole suite'
+assert_eq "$(bash "$SOA_ROOT/tests/run.sh" --list --shard 1/1)" "$all_tests"
+t_case 'shards: with no --shard the list is the whole suite'
+assert_eq "$(bash "$SOA_ROOT/tests/run.sh" --list)" "$all_tests"
+for bad in 0/4 5/4 x 1/0 4; do
+    t_case "shards: a bad value [$bad] is refused with status 2"
+    bash "$SOA_ROOT/tests/run.sh" --list --shard "$bad" >/dev/null 2>&1; assert_rc $? 2
+done
+t_case 'shards: the syntax and shellcheck steps run in shard 1 only'
+out1="$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --shard 1/4 no-such-test 2>&1 </dev/null)"
+out2="$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --shard 2/4 no-such-test 2>&1 </dev/null)"
+[[ "$out1" == *'== syntax'* ]] && [[ "$out2" != *'== syntax'* ]] && [[ "$out2" == *'== tests'* ]] && t_ok || t_bad "$out2"
+t_case 'shards: --no-static skips them everywhere'
+case "$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --no-static no-such-test 2>&1 </dev/null)" in *'== syntax'*) t_bad 'ran' ;; *) t_ok ;; esac
 
 t_finish

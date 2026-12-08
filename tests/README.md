@@ -1,0 +1,56 @@
+# Writing and running tests
+
+## Running
+
+- Everything: `bash tests/run.sh` (syntax check, shellcheck, then every test file).
+- One file: `bash tests/test_menu.sh`, or `bash tests/run.sh menu` (any part of the name).
+- A share of the files, as GitHub does: `bash tests/run.sh --shard 2/4`. The
+  syntax and shellcheck steps run in share 1 only. `--list` prints the files a
+  run would use. `--no-static` skips the syntax and shellcheck steps.
+- Look at a failure afterwards: `bash tests/run.sh --keep ...` keeps the run
+  folder and its sandboxes and prints where they are. Delete it yourself.
+
+Every run makes one folder under `$TMPDIR` (or `/tmp`) named `soa-run.*`, puts
+every sandbox inside it and removes it when the run ends, however it ends.
+
+## Rules for a test file
+
+1. Start with `source "$(dirname "$0")/helpers.sh"` and `t_sandbox`. Everything
+   you create goes inside `$T_TMP`. `HOME` is already a folder inside it.
+2. Make a fake program with `t_stub NAME <<'EOS' ... EOS` (it goes in
+   `$T_TMP/bin`) or `t_stub_in DIR NAME` (any folder inside the sandbox). Never
+   use `cat >` or `printf >` for a program: a link at that path would send the
+   write somewhere real. The helpers refuse and replace links instead.
+3. Never make a link to a real program. `t_wrap_tool REAL DIR NAME` writes a tiny
+   script that runs it, and `t_mirror_tools DIR [SKIP...]` does that for every
+   system program. A link to something inside your own sandbox is fine.
+4. Never write to `tests/stubs`. It is checked in and is on every test's `PATH`.
+5. Start the launcher from the checkout only with `--no-update`
+   (`t_run_keys` does), or it may pull an update into your working copy.
+6. No fixed `sleep` to wait for something. Use `t_wait_for COMMAND` (polls for up
+   to 30 seconds) or a marker file the stub writes.
+7. A test that sends itself Ctrl-C must start from `t_sigint_default`: a program
+   started in the background ignores Ctrl-C from the start.
+8. Never aim `rm` at a path you did not make. A fake that must "fail to write"
+   can be a link inside the sandbox that leads to `/dev/full`.
+
+`test_sandbox_rules.sh` scans every test file for the commonest breaks of rules
+2 to 4 (what it does and does not catch is written at the top of its `scan_file`).
+
+## What the guard checks
+
+Before the first file and after each one, the runner takes a quick fingerprint
+and fails the run, naming the file, if any of these changed:
+
+- the working checkout (git status, the index and the diff against HEAD);
+- `tests/stubs` (names, sizes, modes and contents);
+- in the real home of whoever started the run: `~/.config/son-of-anton`,
+  `~/.local/state/son-of-anton`, `~/.local/share/son-of-anton`,
+  `~/.cache/son-of-anton`, `~/.local/bin/soa`, a listing of `~/.local/bin`, and
+  the global git config file (size and time).
+
+It only reads. A folder that does not exist is a normal state; one that appears
+or changes is a failure. Do not edit the checkout while a run is going: that
+trips the first check. The places can be moved with `SOA_GUARD_HOME`,
+`SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how
+`test_runner.sh` tests the guard against decoys.
