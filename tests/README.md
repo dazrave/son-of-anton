@@ -6,7 +6,7 @@
 - One file: `bash tests/test_menu.sh`, or `bash tests/run.sh menu` (any part of the name).
 - A share of the files, as GitHub does: `bash tests/run.sh --shard 2/4`. The
   syntax and shellcheck steps run in share 1 only. `--list` prints the files a
-  run would use. `--no-static` skips the syntax and shellcheck steps.
+  run would use. The shares are balanced by line count plus known run times (`SLOW_SECONDS` in `run.sh`; the runner prints "took N s" for files over 20 s). `--no-static` skips the syntax and shellcheck steps.
 - Look at a failure afterwards: `bash tests/run.sh --keep ...` keeps the run
   folder and its sandboxes and prints where they are. Delete it yourself.
 
@@ -44,14 +44,16 @@ every sandbox inside it and removes it when the run ends, however it ends.
 Before the first file and after each one, the runner takes a quick fingerprint
 and fails the run, naming the file, if any of these changed:
 
-- the working checkout (git status, the index and the diff against HEAD);
+- the working checkout (git status, the index, the diff against HEAD and the
+  contents of untracked files; with more than 3000 untracked files only their
+  names, sizes and times);
 - `tests/stubs` (names, sizes, modes and contents);
 - in the real home of whoever started the run: `~/.config/son-of-anton`,
   `~/.local/state/son-of-anton`, `~/.local/share/son-of-anton`,
   `~/.cache/son-of-anton`, `~/.local/bin/soa`, a listing of `~/.local/bin`, and
   the global git config file (size and time).
 
-It only reads. A folder that does not exist is a normal state; one that appears
+Links are followed: it records a link and what it points at. Its git calls ignore the caller's `GIT_*` settings, and if git cannot answer the run fails with "could not look". It only reads. A folder that does not exist is a normal state; one that appears
 or changes is a failure. Do not edit the checkout while a run is going: that
 trips the first check. The places can be moved with `SOA_GUARD_HOME`,
 `SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how

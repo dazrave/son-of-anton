@@ -41,8 +41,17 @@ if [ -n "$shard" ]; then
     if [ "$shard_m" -lt 1 ] || [ "$shard_n" -lt 1 ] || [ "$shard_n" -gt "$shard_m" ]; then echo "bad --shard value [$shard]" >&2; exit 2; fi
 fi
 
-# Every test file, the same on every machine: biggest first, each given to the
-# share with the fewest lines so far (ties go to the lower share number).
+# Seconds the slow files take on a quiet machine (from a full run; "took N s"
+# lines show new ones). They weigh more than their line count suggests.
+declare -A SLOW_SECONDS=(
+    [test_install.sh]=397 [test_runner.sh]=333 [test_brain_save.sh]=132 [test_brain_update.sh]=71
+    [test_github.sh]=38 [test_state.sh]=35 [test_msg_cmd.sh]=33 [test_name_screens.sh]=25
+    [test_name_briefs.sh]=20 [test_integration_installer.sh]=20
+)
+
+# Every test file, the same on every machine: heaviest first (lines plus 12
+# per known second), each given to the share with the least weight so far
+# (ties go to the lower share number).
 shard_files() {
     local f lines i best
     local -a weight=()
@@ -54,7 +63,7 @@ shard_files() {
         [ "$best" -eq "$shard_n" ] && printf '%s\n' "$f"
     done < <(
         find "$ROOT/tests" -maxdepth 1 -name 'test_*.sh' -type f | while IFS= read -r f; do
-            printf '%08d %s\n' "$((99999999 - $(wc -l <"$f")))" "$f"
+            printf '%08d %s\n' "$((99999999 - $(wc -l <"$f") - 12 * ${SLOW_SECONDS[${f##*/}]:-0}))" "$f"
         done | LC_ALL=C sort | while read -r key f; do printf '%d %s\n' "$((99999999 - 10#$key))" "$f"; done
     ) | LC_ALL=C sort
 }
