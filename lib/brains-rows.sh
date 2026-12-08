@@ -119,6 +119,7 @@ brains_dir_clash() {
 # that is still being added only changes the window's pending entry.
 brains_adopt() {
     local dir="$1" name
+    [ "${dir:0:1}" = / ] || { ui_warn 'I could not use that folder.'; return 1; }
     name="$(_brains_row_name "${BRAINS_CHOSEN_NAME:-$2}")"
     config_value_ok BRAIN_DIR "$dir" || { ui_warn 'I could not remember that folder.'; return 1; }
     soa_with_lock config 10 _brains_adopt_locked "$dir" "$name"

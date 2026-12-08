@@ -76,6 +76,39 @@ t_case 'window: and that start left the usual brain alone'
 assert_eq "$(config_get BRAIN_NAME)" 'Home'
 rm -f "$T_TMP/env.log"
 
+# A chat started after a switch in the same window runs in the NEW brain's folder.
+printf 'a\t%s\tOffice\nb\t%s\tHome\n' "$BR" "$BR3" >"$CFG1/brains.tsv"
+last_chat() { tail -1 "$T_TMP/env.log" 2>/dev/null; }
+reset_usual() { printf 'BRAIN_DIR=%s\nBRAIN_NAME=Home\nSETUP_DONE=yes\nCAREFUL=ask\n' "$BR3" >"$CFG1/config"; : >"$T_TMP/env.log"; }
+reset_usual
+printf 'B1121x0' | "$soa" --no-update --brain a >/dev/null 2>&1
+t_case 'switch then chat (B row): the stub AI ran in the NEW brain folder with the NEW SOA_BRAIN'
+assert_eq "$(last_chat)" "BRAIN=b IN=$(cd -P "$BR3" && pwd -P)"
+reset_usual
+printf '\t121x0' | "$soa" --no-update --brain a >/dev/null 2>&1
+t_case 'switch then chat (Tab): the stub AI ran in the NEW brain folder with the NEW SOA_BRAIN'
+assert_eq "$(last_chat)" "BRAIN=b IN=$(cd -P "$BR3" && pwd -P)"
+
+# Two windows: window 2 switches (and so makes its brain the usual one), then
+# window 1 starts a chat. It runs in window 1's ORIGINAL brain folder.
+BR5="$HOME/Work/brain five"; mkdir -p "$BR5"
+printf 'a\t%s\tOffice\nb\t%s\tHome\nc\t%s\tFive\n' "$BR" "$BR3" "$BR5" >"$CFG1/brains.tsv"
+reset_usual
+fifo="$T_TMP/w1.fifo"; mkfifo "$fifo"
+"$soa" --no-update --brain a <"$fifo" >"$T_TMP/w1.out" 2>&1 &
+w1=$!
+exec 7>"$fifo"
+t_wait_for grep -q 'son of anton' "$T_TMP/w1.out"
+printf 'B2x0' | "$soa" --no-update >/dev/null 2>&1      # window 2 starts in Home (b), goes to Five (c)
+t_case 'two windows: window 2 made Five the usual brain'
+assert_eq "$(config_get BRAIN_NAME)" Five
+: >"$T_TMP/env.log"
+printf '121x0' >&7
+exec 7>&-
+wait "$w1"
+t_case 'two windows: window 1 chat ran in window 1 own brain folder, with its own SOA_BRAIN'
+assert_eq "$(last_chat)" "BRAIN=a IN=$(cd -P "$BR" && pwd -P)"
+
 # ---- --brain ------------------------------------------------------------------------------
 printf 'BRAIN_DIR=%s\nBRAIN_NAME=Home\nSETUP_DONE=yes\n' "$BR3" >"$CFG1/config"   # the usual brain is B again
 cfg_before="$(cat "$CFG1/config")"

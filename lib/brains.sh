@@ -125,6 +125,22 @@ brains_default_id() {
 
 # ---- the folder and the name of the brain this window is in -----------------
 
+# brain_root: the folder of this window's brain, for every caller that goes on
+# to build a path from it, run git in it, cd into it, write or remove there.
+# Prints it and succeeds only when there is one (absolute, not empty); a window
+# whose brain is gone fails with no output. Callers check the status.
+brain_root() {
+    local d
+    d="$(brain_dir)" || return 1
+    [ -n "$d" ] && [ "${d:0:1}" = / ] || return 1
+    printf '%s\n' "$d"
+}
+
+# The one plain line said when a brain is gone and nothing was changed.
+brain_gone_say() {
+    ui_warn 'I cannot find that brain just now, so nothing was changed. Please go back to the main menu.'
+}
+
 # This window's brain: the listed row, or the one being added. A window that
 # has a brain id and no row gets NOTHING (status 1, no output): it never
 # falls back to the usual brain. Only a window with no brain id uses the

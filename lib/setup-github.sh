@@ -107,7 +107,7 @@ _git_offer_drop_brain_name() {
 # this computer, so "just this brain" is offered too.
 setup_git_name_change() {
     local dir
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || { brain_gone_say; return 0; }
     if ! _brain_is_repo "$dir"; then _git_ask_name_for ''; return $?; fi
     ui_menu 'Change my name' \
         '1|Just for this brain|other projects keep their name' \
@@ -364,9 +364,11 @@ _brain_make_in_locked() {
 }
 
 _brain_make_in() {
-    local dir="$1" name="$2" rc
+    local dir="$1" name="$2" rc prev prev_name
+    prev="$(brain_root)" || { brain_gone_say; return 1; }
+    prev_name="$(brain_name)" || { brain_gone_say; return 1; }
     mkdir -p -- "$(dirname "$dir")" || { ui_warn "I could not make the folder for $name."; return 1; }
-    soa_with_lock brain 30 _brain_make_in_locked "$dir" "$name" "$(brain_dir)" "$(brain_name)"
+    soa_with_lock brain 30 _brain_make_in_locked "$dir" "$name" "$prev" "$prev_name"
     rc=$?
     [ "$rc" -eq 75 ] && ui_warn 'Your brain is busy right now. Please try again in a moment.'
     return "$rc"
@@ -434,7 +436,7 @@ _brain_copy_status() {
 # Settings, Brain: put an existing local brain on GitHub (private).
 brain_make_online_copy() {
     local dir name
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || { brain_gone_say; return 1; }
     if [ ! -d "$dir" ] || ! _brain_is_repo "$dir"; then
         ui_warn 'Your brain is not ready for saving yet. Link or make one first.'
         return 1

@@ -52,6 +52,13 @@ careful_ok() {
     ui_confirm 'Start it anyway?' n
 }
 
+# The earlier chats of AI $1 in this window's brain; nothing when it has none.
+_chats_list() {
+    local d
+    d="$(brain_root)" || return 1
+    provider_call "$1" list_chats "$d"
+}
+
 _solo_brief() {
     local TALK_BLOCK='' NAME_BLOCK=''
     declare -F talk_block_load >/dev/null && talk_block_load
@@ -103,7 +110,7 @@ _carry_guard() {
         case " ${skip[*]} " in *" $id "*) continue ;; esac
         CARRY_ID="$id"
         return 0
-    done < <(provider_call "$1" list_chats "$(brain_dir)" 2>/dev/null)
+    done < <(_chats_list "$1" 2>/dev/null)
     return 1
 }
 
@@ -181,7 +188,7 @@ chat_older() {
     local -a rows=() items=()
     choose_ai older_chats || return 0
     label="$(provider_call "$SOA_AI" label)"
-    mapfile -t rows < <(provider_call "$SOA_AI" list_chats "$(brain_dir)" | head -n 35)
+    mapfile -t rows < <(_chats_list "$SOA_AI" | head -n 35)
     if [ "${#rows[@]}" -eq 0 ]; then
         ui_note "No earlier $label chats in your brain yet."
         return 0

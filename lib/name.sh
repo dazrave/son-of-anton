@@ -186,7 +186,8 @@ _name_saved_line() {
 # Settings, "Name".
 name_settings() {
     local -a rows
-    if [ ! -d "$(brain_dir)" ]; then
+    brains_window_guard || return 0
+    if [ ! -d "$(brain_root)" ]; then
         ui_warn 'Your brain is not set up yet. Choose Brain in Settings first.'
         return 0
     fi
@@ -198,6 +199,7 @@ name_settings() {
         name_is_custom && rows+=("2|Back to $SOA_NAME_DEFAULT|use the original name")
         rows+=('' '0|Back|')
         UI_MENU_BACK=0 UI_MENU_DEFAULT=1 ui_menu 'What I am called' "${rows[@]}" || return 0
+        [ "$UI_CHOICE" = 0 ] || brains_window_guard || return 0
         case "$UI_CHOICE" in
             1) _name_settings_change ;;
             2) name_save "$SOA_NAME_DEFAULT" && _name_saved_line ;;
@@ -216,7 +218,7 @@ _name_settings_change() {
 # Wizard step, right after the brain is linked or made. Nothing is written
 # until the person answers.
 name_setup_step() {
-    if [ ! -d "$(brain_dir)" ]; then
+    if [ ! -d "$(brain_root)" ]; then
         ui_note 'Your brain is not set up yet, so this has to wait.'
         return 1
     fi

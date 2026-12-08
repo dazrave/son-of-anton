@@ -104,8 +104,35 @@ assert_eq "[$hits]|$SOA_WIN_ID" '[]|home'
 t_case 'static: nothing outside the list files (brains.sh, brains-rows.sh) reads BRAIN_DIR or BRAIN_NAME from the settings'
 hits_static="$(grep -rnE 'config_(get|read_raw)[ (]+.?BRAIN_(DIR|NAME)' "$SOA_ROOT/lib" "$SOA_ROOT/bin" "$SOA_ROOT/providers" 2>/dev/null | grep -vE '/lib/brains(-rows)?\.sh:')"
 assert_eq "$hits_static" ''
-t_case 'static: an early-exit command that uses a brain settles strictly first (bin/soa)'
-assert_eq "$(grep -c 'SOA_BRAIN_STRICT=1 brains_settle' "$SOA_ROOT/bin/soa")" 2
+# Every early-exit command in bin/soa is in this table, and each one that uses
+# a brain settles STRICTLY before it does. A new command not in the table fails.
+# (This reads bin/soa as text: it cannot see what the command does after the
+# settle, only that the settle line comes before the first call of the command.)
+declare -A early=([second-opinion]=soa_opinion_main [msg]=soa_msg_main)
+cmds="$(grep -oE '^if \[ "\$\{1:-\}" = [a-z-]+ \]' "$SOA_ROOT/bin/soa" | sed 's/.*= //; s/ \]//' | sort | tr '\n' ' ')"
+t_case 'static: every early-exit command in bin/soa is named in this test table'
+assert_eq "$cmds" "$(printf '%s\n' "${!early[@]}" | sort | tr '\n' ' ')"
+for cmd in "${!early[@]}"; do
+    t_case "static: soa $cmd settles strictly before it uses a brain"
+    block="$(sed -n "/= $cmd \]/,/^fi/p" "$SOA_ROOT/bin/soa")"
+    first="$(printf '%s\n' "$block" | grep -n 'SOA_BRAIN_STRICT=1 brains_settle' | head -1 | cut -d: -f1)"
+    use="$(printf '%s\n' "$block" | grep -n "${early[$cmd]}" | tail -1 | cut -d: -f1)"
+    assert_eq "$([ -n "$first" ] && [ -n "$use" ] && [ "$first" -lt "$use" ] && echo before)" before
+done
+
+# No path-building call takes the brain folder unchecked. This reads the
+# library text: the brain folder may be asked for only as brain_root or
+# brain_canonical, in an assignment whose status is checked (|| or &&), or in
+# a "[ ! -d ... ]" test; "BRAIN_DIR=" lines are brief text, not paths. It
+# cannot see a folder passed on in a variable after it was checked, or a
+# helper that ignores a failure it was handed; the "gone brain" tests in
+# test_brains_gone.sh cover those by running each action.
+t_case 'static: no library file uses brain_dir inline (except brief text and the list files; state.sh is covered by resolve_path failing on empty)'
+bad="$(grep -rn 'brain_dir)' "$SOA_ROOT/lib" | grep -vE '/lib/(brains[a-z-]*|state)\.sh:' | grep -v '"BRAIN_DIR=\$(brain_dir)"')"
+assert_eq "$bad" ''
+t_case 'static: brain_root and brain_canonical are only used with their status checked'
+bad="$(grep -rnE 'brain_(root|canonical)\)' "$SOA_ROOT/lib" | grep -vE '/lib/brains[a-z-]*\.sh:' | grep -vE '[A-Za-z_]+="\$\(brain_(root|canonical)\)" *(\|\||&&)|\[ ! -d "\$\(brain_root\)" \]')"
+assert_eq "$bad" ''
 
 # ---- 2. adding a brain is all or nothing ----------------------------------------
 fresh; b_rows home=Home; b_window home; git init -q -b main "$(b_dir home)"

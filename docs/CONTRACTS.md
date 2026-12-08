@@ -1162,6 +1162,15 @@ in Settings, on entering the Brain screen and before every action there. Nothing
 outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
 the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
 `soa save`) call `brains_settle_strict || exit 1` first.
+For the branch that adds `soa save` (and any later early-exit command): put
+`brains_settle_strict || exit 1` before any use of a brain, and add the command to the
+table in `tests/test_brains_safety.sh`. Every brain-path helper now FAILS on an empty or
+unknown brain instead of using the current folder: `resolve_path ""` fails (it never
+means "here"), `brain_root` (the checked brain folder) and `brain_canonical` fail when
+this window has no brain, `_brain_is_repo ""` is false, and `brain_gone_say` is the
+one plain line to show. Callers use `brain_root` in a checked assignment and stop with that
+line, changing nothing; `tests/test_brains_gone.sh` takes the brain away from under each
+action, from a git folder and from a plain one, and compares everything on disk.
 
 **Switching** (`brains_switch ID`, main menu `B` and Tab, Settings, Brain). It never
 stops, signals or touches a running chat; chats already open stay in their own

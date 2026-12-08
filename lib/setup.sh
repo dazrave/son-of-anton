@@ -122,7 +122,7 @@ settings_projects_home() {
 # brain inside it sees nothing new.
 _projects_home_brain_note() {
     local home="$1" bdir
-    bdir="$(brain_dir)" || return 0
+    bdir="$(brain_root)" || return 0
     [ -n "$bdir" ] || return 0
     if [ "$(brains_count)" -lt 2 ] && path_inside "$bdir" "$home"; then return 0; fi
     ui_note "Your brain stays where it is: $bdir"
