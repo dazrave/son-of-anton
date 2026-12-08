@@ -163,5 +163,18 @@ _brains_adopt_locked() {
     fi
     _brains_write_rows || return 1
     if [ "$was_default" = 1 ]; then _config_write_many BRAIN_DIR "$dir" BRAIN_NAME "$name" || return 1; fi
+    _brains_mark_linked
+    return 0
+}
+
+# Setup made or linked a brain at least once (the silent first-start row for the
+# default folder does not count). New file, then move; under the config lock.
+brains_ever_linked() { [ -f "$(config_dir)/brain-linked" ]; }
+_brains_mark_linked() {
+    local f tmp
+    f="$(config_dir)/brain-linked"
+    [ -f "$f" ] && return 0
+    tmp="$(mktemp "$f.XXXXXX")" || return 0
+    if printf 'yes\n' >"$tmp"; then mv -f "$tmp" "$f" || rm -f "$tmp"; else rm -f "$tmp"; fi
     return 0
 }

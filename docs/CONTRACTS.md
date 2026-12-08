@@ -1178,6 +1178,17 @@ in Settings, on entering the Brain screen and before every action there. Nothing
 outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
 the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
 `soa save`) call `brains_settle_strict || exit 1` first.
+**Setup resumes the brain step** (`brain_setup_step`, `lib/brains-ui.sh`; the wizard step
+for "Your brain"). When the usual brain is already a real brain (the launcher's marker
+files and its own git folder) it says so, keeps it by default, and carries on with what
+had not finished (online copy, send); the first version is trusted for the default
+answer only when it is one save holding only the starter files. "Choose a different one"
+is the all-or-nothing add flow. Choosing a brain already on the list inside an add ends
+the add with nothing added (`BRAINS_ADD_USED`). End of input returns 1 and leaves
+`UI_EOF` set; only Escape and Back return `SOA_BACK`. `brain-linked` in the config
+folder records that setup ever made or linked a brain, so a deleted brain is mentioned
+but the untouched first-start default is not.
+
 For the branch that adds `soa save` (and any later early-exit command): put
 `brains_settle_strict || exit 1` before any use of a brain, and add the command to the
 table in `tests/test_brains_safety.sh`. Every brain-path helper now FAILS on an empty or

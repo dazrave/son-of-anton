@@ -454,17 +454,26 @@ brain_make_online_copy() {
 
 # A folder name that is already a brain on the list is never a dead end: offer
 # to use that brain. 0 = it was used (this window and the usual brain moved to it).
+# Status 0 = used it; 1 = not on the list, or the person said no; 2 = it is on
+# the list but its folder is gone (said plainly; the caller asks again).
+# Inside "Add another brain" (a pending brain) using one ENDS the add with
+# nothing added: BRAINS_ADD_USED names the brain the window is in now.
 _brain_use_listed() {
-    local dest i
+    local dest i id name
     [ -n "$1" ] || return 1
     dest="$(config_get PROJECTS_HOME)/$1"
-    [ -d "$dest" ] || return 1
     brains_read
     for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
         _brains_same_dir "${BRAINS_DIR[i]}" "$dest" || continue
-        ui_say "That is a brain you already have: ${BRAINS_NAME[i]}"
+        id="${BRAINS_ID[i]}" name="${BRAINS_NAME[i]}"
+        if [ ! -d "$dest" ]; then
+            ui_warn "That brain is on your list, but its folder is gone: $name"
+            return 2
+        fi
+        ui_say "That is a brain you already have: $name"
         ui_confirm 'Use it?' y || return 1
-        brains_switch "${BRAINS_ID[i]}" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
+        brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
+        BRAINS_ADD_USED="$name"
         return 0
     done
     return 1
@@ -475,7 +484,8 @@ _brain_make_new() {
     while :; do
         ui_ask 'What should the brain folder be called?' "${BRAINS_SUGGEST:-my-brain}" || return 1
         name="$(_brain_clean_name "$UI_ANSWER")"
-        _brain_use_listed "$name" && return 0
+        _brain_use_listed "$name"
+        case $? in 0) return 0 ;; 2) continue ;; esac
         _brain_new_dest "$name" && break
     done
     _brain_make_in "$BRAIN_DEST" "$name" || return 1
