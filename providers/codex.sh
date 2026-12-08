@@ -22,11 +22,11 @@
 #    credential store" (cli_auth_credentials_store), so saving a key replaces
 #    an account sign-in; the key route asks before doing that.
 #    Codex's status command can tell an account sign-in from a key sign-in
-#    (read in the 0.174.0 source by the reviewer); the launcher does not rely
+#    (from the 0.174.0 source); the launcher does not rely
 #    on it. Codex's own browser sign-in signs the current login out first.
 #  - Codex's own settings (config.toml, including forced_login_method and
-#    custom providers) are deliberately NOT read or judged by the launcher
-#    (decided 8 Dec): the limit is said once when account or key is chosen,
+#    custom providers) are deliberately NOT read or judged by the launcher:
+#    the limit is said once when account or key is chosen,
 #    and "existing" is the way to use whatever they set.
 #  - NOT verified, so not relied on: which of a saved login and an environment
 #    variable wins (the page does not say), whether those variables work in a
