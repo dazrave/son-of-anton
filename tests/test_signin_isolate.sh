@@ -20,39 +20,25 @@ main_env() {
 opinion() { : >"$STUB_LOG"; ( main_env soa_opinion_main --ai "$1" --ask "$T_TMP/ask.txt" >/dev/null 2>&1 ); }
 saw() { grep -c "^ENV_$1=" "$STUB_LOG"; }
 
-# ---- default set: a second opinion from inside another AI's environment ----
+# ---- default path: NOTHING is removed from the person's environment --------------
+# (the cross-AI removal below applies only inside a sign-in set)
 STUB_ANSWER=fine opinion codex
 t_case 'default: the second AI (Codex) started'
 assert_contains "$(t_stub_log)" 'BIN=codex'
 for v in $ALL_OTHERS; do
-    t_case "default: Codex never sees $v (not in the chat, not in a sign-in check)"
-    assert_eq "$(saw "$v")" '0'
+    t_case "default: Codex still sees $v (the person's own environment is left alone)"
+    [ "$(saw "$v")" -ge 1 ] && t_ok || t_bad "not seen"
 done
-t_case 'default: its own variable from the person shell is untouched'
-: >"$STUB_LOG"
-( OPENAI_API_KEY=mine STUB_ANSWER=fine main_env soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" >/dev/null 2>&1 )
-assert_contains "$(signin_seen_lines)" 'ENV_OPENAI_API_KEY=set'
-
-# ---- the other direction, and ordinary chats --------------------------------
 : >"$STUB_LOG"
 OPENAI_API_KEY=o-key CODEX_HOME=/main/codex ANTHROPIC_API_KEY=mine _chat_go new claude '' "$ID1" hi >/dev/null 2>&1
 t_case 'chat: Claude keeps its own key'
 assert_eq "$(saw ANTHROPIC_API_KEY)" '1'
-t_case 'chat: Claude never sees the Codex key or folder'
-assert_eq "$(saw OPENAI_API_KEY)$(saw CODEX_HOME)" '00'
+t_case 'chat: and the Codex variables of the person are still there'
+assert_eq "$(saw OPENAI_API_KEY)$(saw CODEX_HOME)" '11'
 : >"$STUB_LOG"
 GEMINI_API_KEY=g XAI_API_KEY=x ANTHROPIC_API_KEY=a OPENAI_API_KEY=o _chat_go new gemini '' "$ID1" hi >/dev/null 2>&1
-t_case 'chat: Gemini sees only its own key'
-assert_eq "$(signin_seen_lines)" 'ENV_GEMINI_API_KEY=set'
-: >"$STUB_LOG"
-ANTHROPIC_API_KEY=a CLAUDE_CONFIG_DIR=/x session_build resume codex '' "$ID1" '' >/dev/null 2>&1 &&
-    ANTHROPIC_API_KEY=a CLAUDE_CONFIG_DIR=/x session_run >/dev/null 2>&1
-t_case 'resume: Codex sees nothing of Claude'
-assert_eq "$(saw ANTHROPIC_API_KEY)$(saw CLAUDE_CONFIG_DIR)" '00'
-: >"$STUB_LOG"
-( ANTHROPIC_API_KEY=a printf '\n\n\n\n' | _helper_launch Scout codex 'Look' >/dev/null 2>&1 )
-t_case 'helper: Codex sees nothing of Claude'
-assert_eq "$(saw ANTHROPIC_API_KEY)" '0'
+t_case 'chat: Gemini sees the whole environment the person had'
+assert_eq "$(saw GEMINI_API_KEY)$(saw XAI_API_KEY)$(saw ANTHROPIC_API_KEY)$(saw OPENAI_API_KEY)" '1111'
 
 # ---- the same under a non-default set --------------------------------------
 signin_set_create work 'Work' 2>/dev/null

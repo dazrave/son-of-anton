@@ -52,4 +52,4 @@ Open risks
 - Codex (setting name found in the installed 0.174.0 binary; the value `file` is from the docs only): the launcher now writes `cli_auth_credentials_store = "file"` into a new set's Codex `config.toml` (never over an existing file). Whether keyring entries are keyed by folder is still not verified.
 - Variables that select an account, project or endpoint are cleared in a set (list in docs/CONTRACTS.md 22.1). The extra Gemini names were read from the installed 0.29.5 source; the Claude and Codex ones from documentation and were not run.
 - Grok has never been run here: its label stays "meant to be separate, not proven".
-
+- With no sign-in set in use the launcher removes nothing from the person's environment when it starts an AI (a key exported in their own shell stays); only a key the launcher itself saved is kept to its own AI. Inside a set the other AIs' own key, login and folder variables are removed, never shared cloud, proxy or GitHub names.

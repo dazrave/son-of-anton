@@ -487,10 +487,10 @@ time. Carry on without it, or ask again with a shorter question." and exits 124;
 nothing is saved. TERM, INT and HUP stop the second AI's group, remove the
 working files and the running-chat record, release the lock and exit 143, 130
 or 129 (SIGKILL cannot be caught). `briefs/pair.md` tells the main AI the limit
-(`{{OPINION_LIMIT}}`) and what that line means. Before anything runs, the
-other AIs' key and sign-in folder variables are removed from this process
-(`keys_scrub_foreign`, review D6); `keys_run_with` removes them from every AI it
-starts, on every route.
+(`{{OPINION_LIMIT}}`) and what that line means. Inside a sign-in set only
+(section 24.2), the other AIs' key and sign-in folder variables are removed from
+this process (`keys_scrub_foreign`, review D6) and by `keys_run_with`; with no
+set nothing is removed.
 
 ```
 soa second-opinion --ai ID [--project SLUG-OR-FULL-PATH] --ask FILE [--model ID]
@@ -1423,19 +1423,25 @@ nothing).
 
 The person's OWN shell environment (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`,
 `GOOGLE_APPLICATION_CREDENTIALS` outside a set, and the like) is passed to AIs
-as the person set it. The launcher's promise is narrower: the keys IT saved,
-and the declared key and sign-in variables of OTHER AIs, never cross from one
-AI to another. Inside a set the variables in 24.1 are also cleared, but only
+as the person set it. The launcher's promise is narrower: the keys IT saved
+never cross from one AI to another, and inside a sign-in set the declared key
+and sign-in variables of OTHER AIs do not either. Inside a set the variables in 24.1 are also cleared, but only
 for the AI that owns them (Gemini's own names are cleared for Gemini only).
 
-Which names are "another AI's" (`keys.sh`, `_keys_own_vars`): an AI's key
-(`key_env`), its other login variables (`ambient_key_env`) and its config
-folder variable (`signin_vars`). Never the `signin_clear` names, and never a
-shared name: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`, `CLOUDSDK_*`,
-`AWS_*`, `AZURE_*`, proxy variables, `GH_TOKEN`, `GITHUB_TOKEN` pass to every AI
-(`_keys_shared_name`). On the default path (no set) the only difference from
-before the sign-in work is that the other AIs' key and folder variables are
-removed (D6); a table in `tests/test_keys_default_path.sh` pins every AI.
+The default path (no sign-in set) removes NOTHING from the person's
+environment when it starts an AI: not other AIs' key names, not folder
+variables, nothing. A person with `OPENAI_API_KEY` exported in their own shell
+who starts a Claude chat keeps it. What the launcher has always promised on the
+default path is unchanged: a key the LAUNCHER saved goes only to its own AI.
+
+Only inside a sign-in set, where the person asked for separation, the other
+AIs' own key, login and folder variables are removed from an AI
+(`keys.sh` `_keys_own_vars`: `key_env`, `ambient_key_env`, `signin_vars`; never
+the `signin_clear` names; never a shared name: `GOOGLE_APPLICATION_CREDENTIALS`,
+`GOOGLE_CLOUD_*`, `CLOUDSDK_*`, `AWS_*`, `AZURE_*`, proxy variables, `GH_TOKEN`,
+`GITHUB_TOKEN`; see `_keys_shared_name`). `tests/test_keys_default_path.sh`
+pins both tables; the default one compares the child's whole environment with
+the launcher's own.
 
 ### 24.3 Requirements for the multi-brain lane (from the 2j review)
 

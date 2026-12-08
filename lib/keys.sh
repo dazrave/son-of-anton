@@ -263,9 +263,10 @@ _keys_foreign_vars() {
 
 # keys_scrub_foreign AI: remove the other AIs' variables from THIS process.
 # For a process that exists only to start AI (`soa second-opinion`), so its
-# sign-in checks and the AI it starts never see them.
+# sign-in checks and the AI it starts never see them. Only inside a sign-in set.
 keys_scrub_foreign() {
     local name
+    [ -n "$(signin_set_current)" ] || return 0
     provider_known "$1" || return 0
     while IFS= read -r name; do unset -v "$name"; done < <(_keys_foreign_vars "$1")
     return 0
@@ -277,8 +278,8 @@ keys_scrub_foreign() {
 #    AI's other key variables;
 #  - account: none of the AI's key variables (a stray one in the person's shell
 #    cannot switch billing);
-#  - existing, or no route chosen: the environment untouched, except that the
-#    other AIs' key and sign-in folder variables are always removed.
+#  - existing, or no route chosen: the environment untouched (inside a sign-in
+#    set the other AIs' key and sign-in folder variables are removed).
 # Nothing is exported in the caller's shell and nothing is printed. The export
 # is a builtin, so a key is never in a process listing.
 keys_run_with() { _keys_quiet _keys_run_with "$@"; }
@@ -296,10 +297,14 @@ _keys_run_with() {
             drop+=("$var")
         done < <(_keys_ambient_vars "$ai")
     fi
-    # Always, on every route: another AI's key and sign-in folder never go on.
-    while IFS= read -r var; do
-        [ -n "$var" ] && drop+=("$var")
-    done < <(_keys_foreign_vars "$ai")
+    # Only inside a sign-in set (the person asked for separation): another AI's
+    # key and sign-in folder never go on. With no set nothing is removed from the
+    # person's own environment.
+    if [ -n "$(signin_set_current)" ]; then
+        while IFS= read -r var; do
+            [ -n "$var" ] && drop+=("$var")
+        done < <(_keys_foreign_vars "$ai")
+    fi
     (
         if [ "${#drop[@]}" -gt 0 ]; then
             unset "${drop[@]}" || exit 126

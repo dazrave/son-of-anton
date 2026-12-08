@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The default path (no sign-in set): an AI gets the person's whole environment
-# except the OTHER AIs' own key and config-folder variables. Shared cloud names
-# (Google, AWS, Azure, proxies, GitHub tokens) are the person's own and always
-# pass through, for every AI. A table, not a spot check.
+# The default path (no sign-in set): the launcher removes NOTHING from the
+# person's environment when it starts an AI. The child's environment is the
+# launcher's own plus, on a key route, the AI's own saved key. Inside a set the
+# AI gets only its OWN key, login and folder variables of the other AIs removed
+# (never shared cloud, proxy or GitHub names): a table, not a spot check.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
 source "$(dirname "$0")/helpers.sh"
 source "$(dirname "$0")/signin_world.sh"
@@ -17,31 +18,37 @@ declare -A OWN=(
   [grok]='XAI_API_KEY GROK_HOME')
 ALL="$SHARED ${OWN[claude]} ${OWN[codex]} ${OWN[gemini]} ${OWN[grok]}"
 
-# An AI that writes down the NAMES it can see (never values) among the ones we set.
+# An AI that writes down its whole environment (sorted, names and values).
 for ai in claude codex gemini grok; do
     t_stub "$ai" <<EOS
 #!/usr/bin/env bash
 case "\${1:-}" in --version|-v) echo 9.9.9; exit 0 ;; esac
 case "\${1:-} \${2:-}" in 'auth status'|'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
+env | sort >"$T_TMP/envseen.$ai"
 for v in $ALL; do [ -n "\${!v+x}" ] && echo "\$v"; done | sort >"$T_TMP/seen.$ai"
 exit 0
 EOS
 done
 
-run_with_everything() { # run_with_everything AI
-    local v
-    rm -f "$T_TMP/seen.$1"
+# What the launcher itself adds to a chat's environment (not the person's).
+strip_launcher() { grep -vE '^(_|SHLVL|PWD|OLDPWD|TMPDIR|SOA_SCRATCH|SOA_[A-Z_]*)=' ; }
+
+run_with_everything() { # run_with_everything AI [extra VAR=value ...]
+    local v ai="$1"
+    shift
+    rm -f "$T_TMP/seen.$ai" "$T_TMP/envseen.$ai" "$T_TMP/launcher.env"
     (
-        for v in $ALL; do export "$v=x"; done
-        _chat_go new "$1" '' "$ID1" hi >/dev/null 2>&1
+        for v in $ALL; do export "$v=value-of-$v"; done
+        for v in "$@"; do export "$v"; done
+        env | sort >"$T_TMP/launcher.env"
+        _chat_go new "$ai" '' "$ID1" hi >/dev/null 2>&1
     )
 }
 
 for ai in claude codex gemini grok; do
     run_with_everything "$ai"
-    want="$(tr ' ' '\n' <<<"$SHARED ${OWN[$ai]}" | sort)"
-    t_case "default path, $ai: sees the shared names and its own, and nothing of the other AIs"
-    assert_eq "$(cat "$T_TMP/seen.$ai" 2>/dev/null)" "$want"
+    t_case "default path, $ai: the child's whole environment is the launcher's own, nothing removed"
+    assert_eq "$(strip_launcher <"$T_TMP/envseen.$ai")" "$(strip_launcher <"$T_TMP/launcher.env")"
 done
 
 t_case 'default path: a Claude chat on Vertex keeps all three Google names'
@@ -50,13 +57,26 @@ rm -f "$T_TMP/seen.claude"
   _chat_go new claude '' "$ID1" hi >/dev/null 2>&1 )
 assert_eq "$(grep -cE '^(GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|CLOUDSDK_CONFIG)$' "$T_TMP/seen.claude")" '3'
 
+# A key the LAUNCHER saved goes only to its own AI.
+printf 'SAVED-CLAUDE-KEY-1234567890\n' | keys_set ANTHROPIC_API_KEY >/dev/null 2>&1
+routes_set claude key
+rm -f "$T_TMP/envseen.claude"
+( unset ANTHROPIC_API_KEY; _chat_go new claude '' "$ID1" hi >/dev/null 2>&1 )
+t_case 'default path: the launcher-saved Claude key reaches Claude on the key route'
+assert_eq "$(grep -c '^ANTHROPIC_API_KEY=SAVED-CLAUDE-KEY-1234567890$' "$T_TMP/envseen.claude")" '1'
+rm -f "$T_TMP/envseen.codex"
+( unset ANTHROPIC_API_KEY; _chat_go new codex '' "$ID1" hi >/dev/null 2>&1 )
+t_case 'default path: and never reaches Codex'
+assert_eq "$(grep -c 'SAVED-CLAUDE-KEY' "$T_TMP/envseen.codex")" '0'
+routes_clear claude; keys_remove ANTHROPIC_API_KEY >/dev/null 2>&1
+
 # The same for a second opinion started from inside another AI's environment.
-t_case 'second opinion: shared names reach the second AI as well'
-rm -f "$T_TMP/seen.codex"
+t_case 'second opinion, default path: the second AI gets the launcher environment untouched'
+rm -f "$T_TMP/envseen.codex"
 printf 'Q\n' >"$T_TMP/ask.txt"
-( for v in $ALL; do export "$v=x"; done; STUB_ANSWER=fine soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" >/dev/null 2>&1 )
-want="$(tr ' ' '\n' <<<"$SHARED ${OWN[codex]}" | sort)"
-assert_eq "$(cat "$T_TMP/seen.codex" 2>/dev/null)" "$want"
+( for v in $ALL; do export "$v=value-of-$v"; done; env | sort >"$T_TMP/launcher.env"
+  soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" >/dev/null 2>&1 )
+assert_eq "$(strip_launcher <"$T_TMP/envseen.codex")" "$(strip_launcher <"$T_TMP/launcher.env")"
 
 # ---- inside a set: the shared cloud names still pass through, for every AI -----------
 signin_set_create work Work >/dev/null 2>&1
