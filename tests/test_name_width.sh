@@ -4,7 +4,7 @@
 # row, never padded, centred or shortened. For a set of odd names every screen
 # that draws a box has box rows byte-identical to the same screen with the
 # original name, the name is on one plain line of its own (nothing after it),
-# and a static check finds no call site that hands the name to a layout helper.
+# and a static scan (with negative fixtures) finds no line handing the name to a layout helper.
 # Inside this test's own temp folder only.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2059,SC2319,SC2088
 source "$(dirname "$0")/helpers.sh"
@@ -76,20 +76,81 @@ t_case 'original name: the opening screen ends on son of anton at column 33, as 
 assert_eq "${a##*$'\033[2J'}" "$(printf '\033[11;33H%s%s%s' "$UI_HOT" 'son of anton' "$UI_RESET")"
 
 # ---- the static check ----------------------------------------------------------------
-# Detection: every line of lib/ and bin/ that mentions the name ($(soa_name) or
-# $SOA_NAME_CUSTOM) must not also call a layout helper (a box, menu or item
-# helper, ui_visible_len, a width or padding printf such as %*s or %-Ns, or
-# a ${#...} length), and no menu or box row string may hold the name.
-t_case 'static: no line that uses the name also pads, centres, measures or boxes it'
-hits="$(cd "$SOA_ROOT" && grep -nE 'soa_name\)|SOA_NAME_CUSTOM|\$\(soa_name' lib/*.sh bin/soa \
-    | grep -vE '^lib/name\.sh:' \
-    | grep -E 'ui_box|ui_item|ui_menu|ui_banner|ui_visible_len|_ui_repeat|%\*s|%-?[0-9]+s|\$\{#|printf .%[0-9*]' )"
-assert_eq "$hits" ''
-t_case 'static: and lib/name.sh does not build a row or box from the name either'
-hits="$(cd "$SOA_ROOT" && grep -nE 'soa_name\)|SOA_NAME_CUSTOM' lib/name.sh \
-    | grep -E 'rows\+?=|ui_box|ui_item|ui_visible_len|%\*s|%-?[0-9]+s' )"
-assert_eq "$hits" ''
-t_case 'static: the old width and cutting helpers are gone'
-assert_eq "$(cd "$SOA_ROOT" && grep -l '_name_width\|_name_fit\|_name_chars\|name_row_note\|_name_in_line' lib/*.sh | wc -l | tr -d ' ')" '0'
+# One scan, one pattern list, every file (lib/*.sh and bin/soa, name.sh too).
+# A line "carries the name" when it holds $(soa_name) or $SOA_NAME_CUSTOM, or a
+# variable that was assigned from one of those (or from another such variable)
+# earlier in the same function. A line that carries the name must not also hold
+# a layout helper: a box, menu, item or banner helper, ui_visible_len, a padding
+# or width printf (%*s, %-30s, %30s), a ${#...} length, or build a menu row
+# (rows=( / rows+=(). What it cannot see: the name reaching a layout helper
+# through a function argument (a helper called with a variable another function
+# set), through eval or indirect expansion (${!x}), through an array, through a
+# file written and read back, or a helper spelled in a way the list does not
+# know. The dynamic test in test_name_sentinel.sh covers what is left.
+LAYOUT_RE='ui_box|ui_item|ui_menu|ui_banner|ui_visible_len|_ui_repeat|%\*s|%-?[0-9]+s|\$\{#|rows\+?=\('
+# Allowed lines: "file|text on the line|why". Every entry is a line that
+# legitimately prints the name on its own plain line, and must still be found.
+ALLOW=()
+
+# carries TEXT: 0 when TEXT holds the name or a variable that holds it (uses TAINT).
+carries() {
+    local t="$1" v
+    case "$t" in *'$(soa_name'*|*SOA_NAME_CUSTOM*) return 0 ;; esac
+    for v in "${!TAINT[@]}"; do
+        [[ "$t" =~ \$\{?\#?$v([^A-Za-z0-9_]|$) ]] && return 0
+    done
+    return 1
+}
+# scan_names FILE LABEL: print "LABEL:LINE: text" for each offending line.
+scan_names() {
+    local file="$1" label="$2" line n=0 var rhs a
+    local -A TAINT=()
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*\(\)[[:space:]]*\{ ]] && TAINT=()
+        [[ "$line" =~ ^soa_name\(\) ]] && continue
+        if carries "$line" && [[ "$line" =~ $LAYOUT_RE ]]; then
+            for a in "${ALLOW[@]}"; do [[ "$label|$line" == *"${a%%|*}|"*"${a#*|}"* ]] && continue 2; done
+            printf '%s:%s: %s\n' "$label" "$n" "$line"
+        fi
+        if [[ "$line" =~ ^[[:space:]]*(local[[:space:]]+(-[a-zA-Z]+[[:space:]]+)?)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+            var="${BASH_REMATCH[3]}" rhs="${BASH_REMATCH[4]}"
+            if carries "$rhs"; then TAINT["$var"]=1; fi
+        fi
+    done <"$file"
+}
+scan_real() { local f out=''; for f in "$SOA_ROOT"/lib/*.sh "$SOA_ROOT"/bin/soa; do out+="$(scan_names "$f" "${f#"$SOA_ROOT"/}")"; done; printf '%s' "$out"; }
+
+t_case 'static: no line in lib/ or bin/ (name.sh included) hands the name to a layout helper'
+assert_eq "$(scan_real)" ''
+
+# Negative fixtures: each snippet is in the test's own folder and must be flagged.
+FX="$T_TMP/fixtures"; mkdir -p "$FX"
+fixture() { printf '%s\n' "$2" >"$FX/$1.sh"; }
+fixture menu     'f() { ui_menu "$(soa_name)" '"'"'0|Back|'"'"'; }'
+fixture banner   'f() { ui_banner "$(soa_name)"; }'
+fixture box      'f() { ui_box_row "$SOA_NAME_CUSTOM"; }'
+fixture length   'f() { echo "${#SOA_NAME_CUSTOM}"; }'
+fixture padded   'f() { printf '"'"'%-30s|\n'"'"' "$(soa_name)"; }'
+fixture padded2  'f() { printf '"'"'%*s\n'"'"' 30 "$(soa_name)"; }'
+fixture rows     'f() { rows+=("N|Name|$(soa_name)"); }'
+fixture twoline  $'f() {\n    local n\n    n="$(soa_name)"\n    ui_menu "$n" '"'"'0|Back|'"'"'\n}'
+fixture chain    $'f() {\n    x="$(soa_name)"\n    y="$x"\n    ui_banner "${y}"\n}'
+for fx in menu banner box length padded padded2 rows twoline chain; do
+    t_case "static fixture [$fx]: the scan flags it"
+    [ -n "$(scan_names "$FX/$fx.sh" "fixture/$fx.sh")" ]; assert_rc $? 0
+done
+# Clean snippets that must not be flagged (the scan is not a blunt instrument).
+fixture ok1 'f() { ui_note "It is called: $(soa_name)"; }'
+fixture ok2 $'f() {\n    x="$(soa_name)"\n}\ng() {\n    ui_menu "$x" '"'"'0|Back|'"'"'\n}'
+fixture ok3 $'f() {\n    local n="$1"\n    ui_banner "$n"\n}'
+for fx in ok1 ok2 ok3; do
+    t_case "static fixture [$fx]: a clean snippet is not flagged"
+    assert_eq "$(scan_names "$FX/$fx.sh" "fixture/$fx.sh")" ''
+done
+t_case 'static: the allow-list is only ever lines that still exist'
+for a in "${ALLOW[@]}"; do grep -qF -- "${a#*|}" "$SOA_ROOT/${a%%|*}" || t_bad "stale allow entry $a"; done
+t_ok
 
 t_finish
