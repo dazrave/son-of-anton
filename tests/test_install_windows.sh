@@ -117,18 +117,32 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
             -DryRun -StateDir "$winwork\\state" -ShortcutDir "$winwork\\desk" 2>&1 | tr -d '\r')"
         rc=$?
-        t_case 'dry run: the script parses and finishes'
-        assert_contains "$out" 'That was a dry run. Nothing was changed.'
-        t_case 'dry run: reports the Windows build check'
-        assert_contains "$out" 'Windows build'
-        t_case 'dry run: shows all six steps'
-        assert_contains "$out" 'Step 6 of 6'
-        t_case 'dry run: detection reports WSL and Ubuntu state'
-        assert_contains "$out" 'Ubuntu'
-        t_case 'dry run: prints the shortcut it would make'
-        assert_contains "$out" 'DRY RUN: create shortcut'
-        t_case 'dry run: exit status is 0'
-        assert_rc "$rc" 0
+        # The script refuses to run as administrator (by design), and the hosted
+        # Windows runner's user is one. Then the run stops at the identity check:
+        # that refusal is what is proved, and the full dry run needs a normal user.
+        elev="$("$PSX" -NoProfile -Command '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)' 2>/dev/null | tr -d '\r')"
+        if [ "$elev" = True ]; then
+            echo 'note: this Windows shell is elevated, so the dry run stops at the administrator check; the full dry run needs a normal user'
+            t_case 'dry run (elevated shell): the script refuses to run as administrator'
+            assert_contains "$out" 'not as administrator'
+            t_case 'dry run (elevated shell): it still reported the Windows build check first'
+            assert_contains "$out" 'Windows build'
+            t_case 'dry run (elevated shell): it stopped with a non-zero status'
+            [ "$rc" -ne 0 ] && t_ok || t_bad 'exit status 0'
+        else
+            t_case 'dry run: the script parses and finishes'
+            assert_contains "$out" 'That was a dry run. Nothing was changed.'
+            t_case 'dry run: reports the Windows build check'
+            assert_contains "$out" 'Windows build'
+            t_case 'dry run: shows all six steps'
+            assert_contains "$out" 'Step 6 of 6'
+            t_case 'dry run: detection reports WSL and Ubuntu state'
+            assert_contains "$out" 'Ubuntu'
+            t_case 'dry run: prints the shortcut it would make'
+            assert_contains "$out" 'DRY RUN: create shortcut'
+            t_case 'dry run: exit status is 0'
+            assert_rc "$rc" 0
+        fi
         t_case 'dry run: no state folder, shortcut folder or launcher files were created'
         [ ! -e "$work/state" ] && [ ! -e "$work/desk" ] && t_ok || t_bad "$(ls "$work")"
         # ---- the pure functions, loaded without running anything ----
