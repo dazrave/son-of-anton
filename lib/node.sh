@@ -97,18 +97,21 @@ soa_node_route() {
     if [ "$old" = 1 ]; then ui_say 'I can try to add a newer one for you now.'
     else ui_say 'This AI needs a free helper program called Node. I can add it for you now.'; fi
     ui_confirm 'Go ahead?' y || return 1
-    bash "$SOA_ROOT/install.sh" "${args[@]}" || return 1
+    bash "$SOA_ROOT/install.sh" "${args[@]}" || return $?
     soa_node_forget
     soa_node_fits "$min" || { soa_node_say_old "$min" "$label"; return 1; }
+}
+
+# soa_node_ready MIN: 0 when node and npm are both there and Node fits MIN.
+soa_node_ready() {
+    command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && soa_node_fits "${1:-}"
 }
 
 # soa_need_node [MIN [LABEL]]: 0 when node and npm are both available (and, when
 # MIN is given, Node is version MIN or newer). Otherwise soa_node_route.
 soa_need_node() {
     soa_node_forget
-    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && soa_node_fits "${1:-}"; then
-        return 0
-    fi
+    soa_node_ready "${1:-}" && return 0
     soa_node_route "${1:-}" "${2:-}"
 }
 
