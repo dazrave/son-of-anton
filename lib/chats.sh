@@ -106,19 +106,24 @@ _proc_start() {
     printf '%s\n' "$stat"
 }
 
-# update_mark_set AI: called by the updater (in its own process) before AI's update.
+# update_mark_set AI [PID]: the marker names the process that is doing the
+# replacing: PID (default: this process). The updater first names itself, then
+# the process that runs the AI's update, so the marker stays true for exactly
+# as long as that process lives, even if the updater is stopped part way.
 update_mark_set() {
-    local file tmp start me="$BASHPID"
+    local file tmp start owner="${2:-$BASHPID}" me="$BASHPID"
     file="$(_update_marker)"
-    start="$(_proc_start "$me")" || start=''
+    start="$(_proc_start "$owner")" || start=''
     tmp="$file.$me"
     mkdir -p "$(state_dir)" || return 1
-    printf '%s\t%s\t%s\n' "$1" "$me" "$start" >"$tmp" && mv -f "$tmp" "$file"
+    printf '%s\t%s\t%s\n' "$1" "$owner" "$start" >"$tmp" && mv -f "$tmp" "$file"
 }
 
-# update_mark_clear: removes the marker when it is this process's own.
+# update_mark_clear [PID]: removes the marker when it names PID (default: this
+# process). A marker of a process that is still replacing files is never removed
+# by anyone else.
 update_mark_clear() {
-    local file ai pid me="$BASHPID"
+    local file ai pid me="${1:-$BASHPID}"
     file="$(_update_marker)"
     [ -f "$file" ] || return 0
     IFS=$'\t' read -r ai pid _ <"$file"
@@ -168,21 +173,45 @@ update_wait_for() {
     return 0
 }
 
-# The background update, one AI at a time, with the marker around each one.
-# (tools_update_background in lib/self-update.sh runs this under the lock.)
+# _update_run_marked AI: run AI's update in its own process group, bounded to
+# 300 s like run_limited, with the marker naming THAT process (its pid and start
+# time). If the updater is stopped (window closed, TERM) the update goes on in
+# its own group, and the marker stays true until that process ends, after which
+# it is ignored as dead: a live update is never left unmarked.
+_update_run_marked() {
+    local id="$1" pid watcher rc had_m=0
+    update_mark_set "$id"
+    [[ "$-" == *m* ]] && had_m=1
+    set -m
+    ( provider_call "$id" update ) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    [ "$had_m" = 1 ] || set +m
+    update_mark_set "$id" "$pid"
+    # The watcher ends with the update (so a stopped updater leaves nothing
+    # behind, and the `tools` lock is let go when the update ends), or stops it
+    # after 300 s.
+    ( exec 2>/dev/null; for _ in $(seq 3000); do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.1; done; _kill_group "$pid" ) &
+    watcher=$!
+    { wait "$pid"; rc=$?; } 2>/dev/null
+    pkill -P "$watcher" 2>/dev/null
+    { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+    update_mark_clear "$pid"
+    return "$rc"
+}
+
+# The AI updates, one AI at a time, each with the marker around it. Used by the
+# background update at launch and by Settings, "Update now", under lock `tools`.
 _tools_update_each_marked() {
     local id label
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
     while IFS= read -r id; do
         [ -n "$id" ] || continue
         label="$(provider_call "$id" label)"
-        update_mark_set "$id"
-        if run_limited 300 provider_call "$id" update >/dev/null 2>&1; then
+        if _update_run_marked "$id"; then
             ui_tick "$label is up to date."
         else
             ui_warn "$label could not update just now. It will try again tomorrow."
         fi
-        update_mark_clear
     done < <(providers_installed)
     return 0
 }
@@ -200,13 +229,19 @@ _chat_can_start() {
     }
 }
 
-# _chat_watch_start BASELINE FLAG: in the background, make FLAG once a chat
-# record (state_dir/running) that is not in BASELINE appears, i.e. once the
-# chat's own process got as far as registering itself. Prints its pid.
+# _chat_watch_start BASELINE FLAG: a background watcher (its pid in
+# _CHAT_WATCHER) that makes FLAG once a chat record (state_dir/running) that is
+# not in BASELINE appears, i.e. once the chat's own process got as far as
+# registering itself. It ends by itself: when the flag is made, when this
+# launcher is gone (then it also removes the flag), or after the longest a
+# chat start can take (the brain wait plus 5 s).
 _chat_watch_start() {
-    local f
+    local parent="$BASHPID" life
+    life="$(_chat_watch_life)"
     (
-        while [ ! -e "$2" ]; do
+        end=$((SECONDS + life))
+        while [ "$SECONDS" -lt "$end" ]; do
+            kill -0 "$parent" 2>/dev/null || { rm -f "$2"; exit 0; }
             for f in "$(state_dir)"/running/*; do
                 [ -f "$f" ] || continue
                 case " $1 " in *" ${f##*/} "*) ;; *) : >"$2"; exit 0 ;; esac
@@ -214,26 +249,33 @@ _chat_watch_start() {
             sleep 0.2
         done
     ) </dev/null >/dev/null 2>&1 &
-    printf '%s\n' "$!"
+    _CHAT_WATCHER=$!
+}
+
+# The brain wait (SOA_BRAIN_LOCK_WAIT, whole number 1 to 600, else 30) plus 5 s.
+_chat_watch_life() {
+    local v="${SOA_BRAIN_LOCK_WAIT:-30}"
+    if [[ "$v" =~ ^[0-9]{1,3}$ ]] && [ $((10#$v)) -ge 1 ] && [ $((10#$v)) -le 600 ]; then printf '%s\n' "$((10#$v + 5))"
+    else printf '35\n'; fi
 }
 
 # _chat_run_recorded ENTRY: session_run, and take the history line back when the
-# chat never started: the brain was busy (75), the AI program could not be run
-# (126, 127), or Ctrl-C ended it before it had registered itself. Status 75 =
-# not started (the caller says nothing more), 0 = it ran.
+# chat never started: the brain was busy (75), or the program could not run
+# (126, 127) or Ctrl-C ended it (130, 143) before the chat had registered itself
+# (an AI that ran and itself exits with one of those keeps its line). Status 75
+# = not started (the caller says nothing more), 0 = it ran.
 _chat_run_recorded() {
-    local entry="$1" flag baseline='' f rc watcher me="$BASHPID"
+    local entry="$1" flag baseline='' f rc me="$BASHPID"
     flag="$(state_dir)/start-flag.$me"
     for f in "$(state_dir)"/running/*; do [ -f "$f" ] && baseline+="${f##*/} "; done
-    watcher="$(_chat_watch_start "$baseline" "$flag")"
+    _chat_watch_start "$baseline" "$flag"
     session_run
     rc=$?
-    kill "$watcher" 2>/dev/null
-    wait "$watcher" 2>/dev/null
-    case "$rc" in
-        75|126|127) _chat_unrecord "$entry"; rm -f "$flag"; return 75 ;;
-        130|143) [ -e "$flag" ] || { _chat_unrecord "$entry"; rm -f "$flag"; return 75; } ;;
-    esac
+    kill "$_CHAT_WATCHER" 2>/dev/null
+    wait "$_CHAT_WATCHER" 2>/dev/null
+    if [ "$rc" = 75 ] || { [[ "$rc" =~ ^(126|127|130|143)$ ]] && [ ! -e "$flag" ]; }; then
+        _chat_unrecord "$entry"; rm -f "$flag"; return 75
+    fi
     rm -f "$flag"
     return 0
 }

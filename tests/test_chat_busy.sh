@@ -94,4 +94,33 @@ t_case 'control: Ctrl-C after the AI registered itself keeps the line and says "
 out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
 assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$((n0 + 1))|1"
 rm -f "$(state_dir)/running/99999"
+n0=$((n0 + 1))
+for code in 126 127; do
+    session_run() { mkdir -p "$(state_dir)/running"; printf '%s\t%s\n' "$PWD" claude >"$(state_dir)/running/99999"; sleep 1; return "$code"; }
+    t_case "N3: an AI that ran and itself exits $code keeps its line and says Back from"
+    out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
+    assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$((n0 + 1))|1"
+    n0=$((n0 + 1))
+    rm -f "$(state_dir)/running/99999"
+done
+
+# ---- N4: the start watcher ends by itself and leaves nothing
+t_case 'N4: no start-flag file is left after any of the cases above'
+ls "$(state_dir)"/start-flag.* >/dev/null 2>&1 && t_bad 'a start-flag file is left' || t_ok
+t_case 'N4: a launcher killed before the chat registers leaves no watcher polling and no flag'
+( _chat_watch_start "" "$(state_dir)/start-flag.test"; echo "$_CHAT_WATCHER" >"$T_TMP/watcher"; sleep 30 ) &
+LAUNCHER=$!
+t_wait_for test -s "$T_TMP/watcher"
+kill -KILL "$LAUNCHER"; wait "$LAUNCHER" 2>/dev/null
+W="$(cat "$T_TMP/watcher")"
+t0=$SECONDS
+for _ in $(seq 50); do kill -0 "$W" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$W" 2>/dev/null && t_bad 'the watcher is still polling 5 s after its launcher was killed' || t_ok
+t_case 'N4: and it left no flag file'
+[ ! -e "$(state_dir)/start-flag.test" ] && t_ok || t_bad 'flag left'
+t_case 'N4: the watcher of a launcher that stays up still ends within the chat-start window'
+SOA_BRAIN_LOCK_WAIT=1 _chat_watch_start "" "$(state_dir)/start-flag.test2"
+W="$_CHAT_WATCHER"
+t_wait_for bash -c "! kill -0 $W 2>/dev/null" && t_ok || t_bad 'the watcher outlived its time limit'
+rm -f "$(state_dir)"/start-flag.test2
 t_cleanup

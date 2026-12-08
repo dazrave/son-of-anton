@@ -121,13 +121,37 @@ _update_marker_live claude && t_ok || t_bad 'not live'
 t_case 'when the AI update ends, the marker is gone'
 t_wait_for test ! -e "$marker" && t_ok || t_bad 'still there'
 
-rm -f "$hold" "$(_tools_stamp)"
-tools_update_background
-t_wait_for test -s "$marker"
-IFS=$'\t' read -r _ mpid _ <"$marker"
-kill -TERM "$mpid"
-t_case 'the updater is stopped part way: the marker is removed'
-t_wait_for test ! -e "$marker" && t_ok || t_bad 'left behind'
-t_case 'and its AI program stub is let go (hold file) without harm'
-: >"$hold"; t_ok
+# ---- the updater is stopped part way: the update goes on, and so does the marker
+for sig in HUP TERM; do
+    rm -f "$hold" "$(_tools_stamp)" "$marker"
+    tools_update_background
+    updater=$!
+    t_wait_for test -s "$marker"
+    # Wait until the marker names the process that runs the update (not the updater).
+    t_wait_for bash -c "IFS=\$'\t' read -r _ p _ <'$marker'; [ \"\$p\" != '$updater' ]"
+    kill -"$sig" "$updater"
+    t_wait_for bash -c "! kill -0 $updater 2>/dev/null"
+    t_case "updater stopped with $sig: the AI update is still running, so its marker is still true"
+    _update_marker_live claude && t_ok || t_bad 'marker gone or dead while the update runs'
+    t_case "updater stopped with $sig: a chat start for that AI still waits (it waits, then is refused at a 5 s cap)"
+    out="$(SOA_UPDATE_WAIT=5 update_wait_for claude 2>&1)"; rc=$?
+    assert_eq "$rc" 1
+    : >"$hold"
+    t_case "updater stopped with $sig: when the update ends, the marker is dead and nothing waits"
+    t_wait_for bash -c "IFS=\$'\t' read -r _ p _ <'$marker'; ! kill -0 \"\$p\" 2>/dev/null"
+    assert_eq "$(elapsed update_wait_for claude)" 0
+    rm -f "$hold" "$marker"
+done
+
+# ---- Settings, "Update now" marks the AI too
+rm -f "$hold" "$(_tools_stamp)" "$marker"
+( tools_update_now >/dev/null 2>&1 ) &
+NOW=$!
+t_case 'Update now names the AI it is replacing'
+for _ in $(seq 100); do _update_marker_live claude && break; sleep 0.1; done
+_update_marker_live claude && t_ok || t_bad 'no marker'
+: >"$hold"
+wait "$NOW"
+t_case 'and the marker is dead when it ends'
+assert_eq "$(elapsed update_wait_for claude)" 0
 t_cleanup

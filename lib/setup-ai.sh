@@ -222,6 +222,17 @@ _setup_ai_connect() {
     if provider_has "$id" node_problem && provider_call "$id" node_problem; then
         _setup_ai_needs_node "$id" "$label" || return 1
     elif ! provider_call "$id" installed; then
+        # An AI that runs on Node: look at Node FIRST, so nobody is asked to
+        # install something that cannot work (and told to "try again").
+        if provider_has "$id" node_min; then
+            soa_node_forget
+            if ! soa_node_ready "$(provider_call "$id" node_min)"; then
+                soa_node_route "$(provider_call "$id" node_min)" || {
+                    ui_note "Once you have a newer Node, open Add an AI again and pick $label."
+                    return 1
+                }
+            fi
+        fi
         _setup_ai_install "$id" "$label" || return 1
     fi
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then

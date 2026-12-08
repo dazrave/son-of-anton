@@ -34,12 +34,17 @@ prov_gemini_caps() { printf 'new carry_on careful\n'; }
 # The tool runs inside node, so its process shows as "node". A bare "node"
 # would count every Node program in the brain (a docs server, an editor's
 # helper) as an AI, so node counts only when one word of its command line ENDS
-# with the program npm puts on PATH ("node /.../bin/gemini") or with the
-# package's own entry file ("node /.../@google/gemini-cli/bundle/gemini.js",
-# the "bin" of @google/gemini-cli per `npm view`). One rule per line: NAME,
-# a tab, then the ending.
+# with one of these (a folder name alone never matches):
+#   /bin/gemini  the program npm, nvm, linuxbrew or the launcher put on PATH
+#                ("node /.../bin/gemini"); every package version.
+#   /@google/gemini-cli/dist/index.js     the entry file of the older packages
+#                (seen in an install from Feb 2026), when started through a shim
+#                that runs the real file (volta, pnpm) instead of the link.
+#   /@google/gemini-cli/bundle/gemini.js  the entry file now ("bin" of
+#                @google/gemini-cli 0.72.1 per `npm view @google/gemini-cli bin`).
+# One rule per line: NAME, a tab, then the ending.
 prov_gemini_process_names() { printf 'gemini\n'; }
-prov_gemini_process_rules() { printf 'node\t/bin/gemini\nnode\t/@google/gemini-cli/bundle/gemini.js\n'; }
+prov_gemini_process_rules() { printf 'node\t/bin/gemini\nnode\t/@google/gemini-cli/dist/index.js\nnode\t/@google/gemini-cli/bundle/gemini.js\n'; }
 
 # The least Node this AI runs on, from the engines field the package publishes
 # (npm view @google/gemini-cli engines, read 8 Dec 2026): node >=20.

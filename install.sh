@@ -736,16 +736,24 @@ node_fits_min() {
 node_candidate_major() {
     local out='' line v
     case "${PKG:-}" in
-        apt-get) out="$(apt-cache policy nodejs 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1)" ;;
-        dnf) out="$(dnf -q info nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
-        zypper) out="$(zypper --non-interactive info nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
-        pacman) out="$(pacman -Si nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        # Every question is answered from what is already on disk (no network),
+        # asks for the CANDIDATE (not the installed copy), and is time limited.
+        apt-get) out="$(node_probe apt-cache policy nodejs | sed -n 's/^ *Candidate: *//p' | head -n 1)" ;;
+        dnf) out="$(node_probe dnf -C -q info --available nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        zypper) out="$(node_probe zypper --non-interactive --no-refresh info nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        pacman) out="$(node_probe pacman -Si nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
     esac
     # A leading epoch ("2:18.19") is not the version.
     if [[ "$out" =~ ^[0-9]+:(.*)$ ]]; then line="${BASH_REMATCH[1]}"; else line="$out"; fi
     [[ "$line" =~ ^([0-9]+)\. ]] || return 0
     v="${BASH_REMATCH[1]}"
     printf '%s\n' "$v"
+}
+
+# node_probe COMMAND...: one package-manager question, 20 seconds at most (when
+# `timeout` exists; a Mac may not have it). Its errors are not shown.
+node_probe() {
+    if have timeout; then timeout 20 "$@" 2>/dev/null </dev/null; else "$@" 2>/dev/null </dev/null; fi
 }
 
 # With --min: is the package manager's Node new enough to be worth a password?
@@ -891,9 +899,10 @@ main() {
     parse_args "$@"
     setup_look
     open_tty
+    # A question, not an install: no banner, nothing but the plain answer.
+    if [ "$ONLY" = node ] && [ "$CAN_HELP" = 1 ]; then detect_pkg; node_route_can_help; exit $?; fi
     printf '\n  %sSon of Anton: installer%s\n' "$C_GREEN" "$C_OFF"
     if [ "$CHECK" = 1 ]; then health_check; exit $?; fi
-    if [ "$ONLY" = node ] && [ "$CAN_HELP" = 1 ]; then detect_pkg; node_route_can_help; exit $?; fi
     if [ "$ONLY" = node ]; then only_node || exit 1; exit 0; fi
     step_look || exit 1
     step_helpers || exit 1

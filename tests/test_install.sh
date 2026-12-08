@@ -679,6 +679,49 @@ cand '(none)'
 run_install --only node --min 20 --can-help
 t_case '--can-help: nothing known about the offer rules nothing out'
 [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+# N6: --can-help reads the CANDIDATE, from what is on disk, never the network.
+# Each stub answers the way the real tool does: the INSTALLED copy comes first.
+probe_pm() { # probe_pm NAME INSTALLED AVAILABLE: only that package manager exists
+    local name="$1" inst="$2" avail="$3" body="$T_TMP/probe.body"
+    mk_world
+    printf '#!/bin/sh\necho v%s.0.0\n' "${inst%%.*}" | t_stub node
+    printf '#!/bin/sh\necho "%s $*" >>"%s/pm.log"\ncase "$*" in\n' "$name" "$T_TMP" >"$body"
+    case "$name" in
+        dnf) printf '%s\n' "*--available*) printf 'Name : nodejs\\nVersion      : $avail\\nRelease : 1\\n' ;;" \
+                "*) printf 'Installed Packages\\nName : nodejs\\nVersion      : $inst\\nRelease : 1\\n\\nAvailable Packages\\nName : nodejs\\nVersion      : $avail\\n' ;;" >>"$body" ;;
+        zypper) printf '%s\n' "*--no-refresh*) printf 'Name        : nodejs\\nVersion     : $avail-150500.1\\nInstalled   : No\\n' ;;" \
+                "*) printf 'Name        : nodejs\\nVersion     : $inst-1\\nInstalled   : Yes\\n' ;;" >>"$body" ;;
+        pacman) printf '%s\n' "*-Si*) printf 'Name            : nodejs\\nVersion         : $avail-1\\n' ;;" \
+                "*) printf 'Name            : nodejs\\nVersion         : $inst-1\\n' ;;" >>"$body" ;;
+        apt-get) printf '%s\n' "*) printf 'nodejs:\\n  Installed: $inst\\n  Candidate: $avail\\n  Version table:\\n' ;;" >>"$body" ;;
+    esac
+    printf 'esac\nexit 0\n' >>"$body"
+    if [ "$name" = apt-get ]; then
+        t_stub apt-cache <"$body"; printf '#!/bin/sh\nexit 0\n' | t_stub apt-get
+    else t_stub "$name" <"$body"; fi
+}
+for pm in apt-get dnf zypper pacman; do
+    probe_pm "$pm" 18.19.1 22.1.0
+    run_install --only node --min 20 --can-help
+    t_case "N6 $pm: Node 18 installed, Node 22 available: the candidate counts, so it can help"
+    [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+    probe_pm "$pm" 22.1.0 18.19.1
+    run_install --only node --min 20 --can-help
+    t_case "N6 $pm: Node 22 installed, only Node 18 available: the candidate counts, so it cannot help"
+    [ "$IRC" -eq 1 ] && [[ "$IO" == *'only has Node 18'* ]] && t_ok || t_bad "rc=$IRC $IO"
+    t_case "N6 $pm: no installer banner on a can-help question"
+    assert_not_contains "$IO" 'Son of Anton: installer'
+done
+t_case 'N6 dnf: asked from the cache only (-C), never the network'
+probe_pm dnf 18.19.1 22.1.0; run_install --only node --min 20 --can-help
+assert_contains "$(cat "$T_TMP/pm.log")" 'dnf -C'
+t_case 'N6 zypper: asked without refreshing (--no-refresh)'
+probe_pm zypper 18.19.1 22.1.0; run_install --only node --min 20 --can-help
+assert_contains "$(cat "$T_TMP/pm.log")" '--no-refresh'
+mk_world; mk_apt
+printf '#!/bin/sh\ncat "%s/cand" 2>/dev/null\n' "$T_TMP" | t_stub apt-cache
+cand() { printf 'nodejs:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$1" >"$T_TMP/cand"; }
+printf '#!/bin/sh\necho v18.19.0\n' | t_stub node; printf '#!/bin/sh\necho v18.19.0\n' | t_stub_in "$T_TMP/real" node; printf '#!/bin/sh\nexit 0\n' | t_stub npm
 cand '22.1.0-1'
 answers y
 run_install --only node --min 20

@@ -79,6 +79,16 @@ t_case 'a command builder that starts an AI program: the self-check fails (the s
 out="$(selfcheck_copy c3)"
 assert_contains "$out" 'it started a program that belongs to you'
 
+mkcopy c6
+sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npm --version >\/dev\/null 2>\&1/' "$T_TMP/c6/providers/gemini.sh"
+t_case 'N8: a command builder that runs npm is caught by the npm stand-in'
+out="$(selfcheck_copy c6)"
+assert_contains "$out" 'it started a program that belongs to you'
+mkcopy c7
+sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npx --version >\/dev\/null 2>\&1/' "$T_TMP/c7/providers/gemini.sh"
+t_case 'N8: a command builder that runs npx is caught by the npx stand-in'
+out="$(selfcheck_copy c7)"
+assert_contains "$out" 'it started a program that belongs to you'
 mkcopy c4
 t_case 'control: an untouched copy passes'
 out="$(selfcheck_copy c4)"

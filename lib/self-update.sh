@@ -95,6 +95,9 @@ tools_update_due() {
     [ "$age" -ge 72000 ]
 }
 
+# Kept for callers that want an update without the chat marker; the launcher
+# itself now uses _tools_update_each_marked (lib/chats.sh).
+# shellcheck disable=SC2329
 _tools_update_each() {
     local id label
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
@@ -112,7 +115,7 @@ _tools_update_each() {
 
 # Settings, Update now: update every installed AI, saying how each went.
 tools_update_now() {
-    soa_with_lock tools 5 _tools_update_each
+    soa_with_lock tools 5 _tools_update_each_marked
     [ $? -eq 75 ] && ui_note 'An update is already running.'
     return 0
 }

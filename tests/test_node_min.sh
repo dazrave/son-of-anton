@@ -123,6 +123,29 @@ assert_not_contains "$out" 'try again from this list'
 t_case 'picking it: the package manager is not run when it cannot help'
 assert_eq "$(cat "$T_TMP/install.log")" '--only node --min 20 --can-help'
 
+# ---- N5: a fresh Gemini on a too-old Node that the package manager cannot fix:
+# Node is looked at FIRST, so nobody is asked to install what cannot work.
+rm -f "$HOME/.local/bin/gemini" "$lib/gemini"
+# A PATH with Node 18 and no Gemini at all.
+mkdir -p "$T_TMP/n18"
+printf '#!/usr/bin/env bash\necho v18.19.0\n' | t_stub_in "$T_TMP/n18" node
+printf '#!/usr/bin/env bash\nexit 0\n' | t_stub_in "$T_TMP/n18" npm
+soa_node_forget
+export PATH="$HOME/.local/bin:$T_TMP/n18:$T_TMP/nonode"
+command -v gemini >/dev/null 2>&1 && t_bad "a gemini is still on PATH: $(command -v gemini)"
+: >"$T_TMP/install.log"; rm -f "$T_TMP/npm.log"
+t_case 'N5: fresh Gemini, Node 18, package manager cannot help: the plain Node line, nothing else'
+out="$(SOA_ROOT="$T_TMP/root"; printf 'y\ny\n' | _setup_ai_pick gemini 2>&1 </dev/null)"
+assert_contains "$out" 'only has Node 18'
+t_case 'N5: no "Go ahead?", no "Installing", no "not on this computer yet", no "try again from this list"'
+bad=''
+for w in 'Go ahead' 'Installing' 'not on this computer yet' 'try again from this list' 'could not be installed'; do
+    case "$out" in *"$w"*) bad="$bad [$w]" ;; esac
+done
+[ -z "$bad" ] && t_ok || t_bad "said:$bad"
+t_case 'N5: the installer was only asked the question, and npm never ran'
+assert_eq "$(cat "$T_TMP/install.log")|$([ -e "$T_TMP/npm.log" ] && echo ran || echo clean)" '--only node --min 20 --can-help|clean'
+
 # ---- the Node check: kept per process, bounded
 printf '#!/usr/bin/env bash\necho x >>"%s/node.calls"\necho v22.0.0\n' "$T_TMP" | t_stub node
 printf '#!/usr/bin/env bash\nexit 0\n' | t_stub npm
