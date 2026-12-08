@@ -137,14 +137,29 @@ _setup_ai_finished() {
     esac
 }
 
-# After a failed attempt, an AI whose sign-in can sign the person out first
-# (it offers `sign_in_replaces`) has its REAL state checked: restoring the earlier
-# route is only honest while the credentials it points at are still there. If
-# they are gone, the route is cleared and the person is told plainly. $3 = 1
-# when the AI was signed in before the attempt.
+# Is the AI really signed in, whatever the recorded route? The "existing" route
+# counts as signed in without looking, so while it is the earlier route the
+# AI's plain credential check (`signed_in_plain`, when it has one) is used.
+_setup_ai_really_in() {
+    if [ "$2" = existing ] && provider_has "$1" signed_in_plain; then
+        provider_call "$1" signed_in_plain >/dev/null 2>&1
+    else
+        provider_call "$1" signed_in >/dev/null 2>&1
+    fi
+}
+
+# Does a sign-in attempt for this AI need its real state checked afterwards?
+# (`sign_in_replaces`: status 0 = it can leave the person signed out.)
+_setup_ai_replaces() { provider_has "$1" sign_in_replaces && provider_call "$1" sign_in_replaces; }
+
+# After a failed attempt, an AI whose sign-in can sign the person out first has
+# its REAL state checked: restoring the earlier route is only honest while the
+# credentials it points at are still there. If they are gone, the route is
+# cleared and the person is told plainly. $3 = 1 when the AI was signed in
+# before the attempt, $4 = the earlier route.
 _setup_ai_after_failure() {
     [ "$3" = 1 ] || return 0
-    provider_call "$1" signed_in >/dev/null 2>&1 && return 0
+    _setup_ai_really_in "$1" "$4" && return 0
     routes_clear "$1" >/dev/null 2>&1
     ui_warn "$2 is now signed out. Open Add an AI to sign in again."
 }
@@ -156,7 +171,7 @@ _setup_ai_after_failure() {
 _setup_ai_sign_in() {
     local id="$1" label="$2" prev was_in=0
     prev="$(routes_get "$id")"
-    if provider_has "$id" sign_in_replaces && provider_call "$id" signed_in >/dev/null 2>&1; then was_in=1; fi
+    if _setup_ai_replaces "$id" && _setup_ai_really_in "$id" "$prev"; then was_in=1; fi
     _setup_ai_route "$id" || { ui_note 'No problem. You can sign in later from this list.'; return 1; }
     _setup_ai_switch_ok "$id" "$SETUP_AI_ROUTE" "$label" || return 1
     _setup_ai_remember_route "$id" || return 1
@@ -167,7 +182,7 @@ _setup_ai_sign_in() {
         _setup_ai_rollback "$id" "$prev"
         ui_warn "Sign-in to $label did not finish."
         ui_note 'You can try again from this list whenever you like.'
-        _setup_ai_after_failure "$id" "$label" "$was_in"
+        _setup_ai_after_failure "$id" "$label" "$was_in" "$prev"
         return 1
     fi
     hash -r 2>/dev/null
@@ -176,7 +191,7 @@ _setup_ai_sign_in() {
         _setup_ai_rollback "$id" "$prev"
         ui_warn "I could not find a sign-in for $label."
         ui_note 'If you did finish signing in, try again from this list, or pick another AI.'
-        _setup_ai_after_failure "$id" "$label" "$was_in"
+        _setup_ai_after_failure "$id" "$label" "$was_in" "$prev"
         return 1
     fi
     _setup_ai_finished "$id" "$label"

@@ -129,9 +129,8 @@ t_case 'claude and codex: the flag finder sees flags (not passing on an empty se
 rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
 mapfile -t sample < <(gather_core codex)
 [ "$(flags_of "${sample[@]}" | sort -u | wc -l)" -ge 5 ] && t_ok || t_bad 'too few flags found'
-t_case 'claude: sign-in flags and subcommands used by the routes are in the capture (auth login --claudeai, auth status)'
+t_case 'claude: sign-in flags and subcommands used by the routes are in the capture (auth login, auth status)'
 ok=1
-for w in --claudeai --console; do in_capture claude-2.1.339-help.txt "$w" || ok=0; done
 grep -q '^Usage: claude auth login' "$FX/claude-2.1.339-help.txt" && grep -q '^Usage: claude auth status' "$FX/claude-2.1.339-help.txt" || ok=0
 [ "$ok" = 1 ] && t_ok || t_bad 'missing'
 t_case 'claude: the capture shows auth login has no way to be given a key (so none is used)'

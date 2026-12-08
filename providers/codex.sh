@@ -69,7 +69,19 @@ _codex_quiet() {
 # from an account login (not verified), so both follow `codex login status`.
 prov_codex_signed_in() {
     [ "$(_codex_route)" = existing ] && return 0
-    codex login status >/dev/null 2>&1
+    _codex_run codex login status >/dev/null 2>&1
+}
+
+# The plain credential check, whatever route is recorded (used to look at the
+# real state after a failed attempt from the "existing" route).
+prov_codex_signed_in_plain() { codex login status >/dev/null 2>&1; }
+
+# Runs a Codex command with the environment of the chosen route (the same as a
+# chat gets): on account and key the sign-in variables are removed, so a stray
+# one cannot satisfy or redirect a sign-in or a status check. No route chosen or
+# "existing": untouched, exactly as before.
+_codex_run() {
+    if declare -F keys_run_with >/dev/null 2>&1; then keys_run_with codex "$@"; else "$@"; fi
 }
 
 # The launcher does not read, parse or judge Codex's own settings file
@@ -95,12 +107,14 @@ prov_codex_sign_in_methods() {
 # shell cannot change which login runs:
 #  https://learn.chatgpt.com/docs/config-file/environment-variables :
 #   CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID,
-#   OPENAI_IDENTITY_TOKEN_FILE, OPENAI_WORKLOAD_IDENTITY_CONTEXT
+#   OPENAI_IDENTITY_TOKEN_FILE
+#  (OPENAI_WORKLOAD_IDENTITY_CONTEXT on the same page is audit attribution only,
+#  not sign-in, so it is left alone)
 #  https://learn.chatgpt.com/docs/auth (the piped-login example): OPENAI_API_KEY
 # There is no key_env: the key is kept by Codex, never handed over.
 prov_codex_ambient_key_env() {
     printf '%s\n' OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN \
-        OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT
+        OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE
 }
 
 # Both sign-in kinds can end with Codex signed out (an account sign-in signs
@@ -132,7 +146,7 @@ _codex_store_key() {
         printf '  That does not look like a key, so nothing was saved. Please check it and try again.\n' >&2
         return 1
     fi
-    printf '%s\n' "$value" | codex login --with-api-key
+    printf '%s\n' "$value" | _codex_run codex login --with-api-key
     rc=$?
     value=''
     return "$rc"
@@ -140,7 +154,7 @@ _codex_store_key() {
 
 # Saving a key replaces the sign-in Codex already has (it keeps just one).
 _codex_key_replace_ok() {
-    codex login status >/dev/null 2>&1 || return 0
+    _codex_run codex login status >/dev/null 2>&1 || return 0
     printf 'Codex is already signed in on this computer. Saving a key here replaces that sign-in.\n'
     declare -F ui_confirm >/dev/null 2>&1 || return 1
     ui_confirm 'Replace it with a key?' n || { printf 'Okay, nothing was changed.\n'; return 1; }
@@ -149,7 +163,7 @@ _codex_key_replace_ok() {
 # Codex's own browser sign-in signs the current login out first (the
 # 0.174.0 source, cli/src/login.rs), so stopping half-way leaves Codex signed out.
 _codex_account_replace_ok() {
-    codex login status >/dev/null 2>&1 || return 0
+    _codex_run codex login status >/dev/null 2>&1 || return 0
     printf 'Signing in with your account first signs Codex out of its current sign-in, such as a key. If you stop half-way, Codex will be signed out and you will need to sign in again.\n'
     declare -F ui_confirm >/dev/null 2>&1 || return 1
     ui_confirm 'Go ahead?' n || { printf 'Okay, nothing was changed.\n'; return 1; }
@@ -163,7 +177,7 @@ prov_codex_sign_in() {
         account)
             _codex_limit_say
             _codex_account_replace_ok || return 1
-            codex login ;;
+            _codex_run codex login ;;
         key)
             _codex_limit_say
             _codex_key_replace_ok || return 1

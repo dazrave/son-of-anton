@@ -81,9 +81,9 @@ t_case 'account route: signed in follows claude auth status (out)'
 STUB_CLAUDE_SIGNED_IN=0 provider_call claude signed_in; assert_rc $? 1
 t_case 'account route: a key in the environment does not count'
 ANTHROPIC_API_KEY="$KEY" STUB_CLAUDE_SIGNED_IN=0 provider_call claude signed_in; assert_rc $? 1
-t_case 'account route: the sign-in is the claude.ai one'
+t_case 'account route: the sign-in is exactly the plain vendor sign-in, as on main'
 : >"$STUB_LOG"; provider_call claude sign_in account >/dev/null 2>&1
-assert_eq "$(grep '^ARG=' "$STUB_LOG" | tr '\n' ' ')" 'ARG=auth ARG=login ARG=--claudeai '
+assert_eq "$(grep '^ARG=' "$STUB_LOG" | tr '\n' ' ')" 'ARG=auth ARG=login '
 t_case 'account route: a failed sign-in keeps its own status'
 STUB_CHAT_RC=42 provider_call claude sign_in account >/dev/null 2>&1; assert_rc $? 42
 
@@ -206,19 +206,20 @@ for r in account key existing; do
     build >/dev/null; assert_rc $? 0
     rmdir "$CLAUDE_USER/settings.json"
 done
-t_case 'signed_in on every route opens no settings file'
-for r in account key existing; do routes_set claude "$r"; : >"$SHIMLOG"; ANTHROPIC_API_KEY="$KEY" provider_call claude signed_in; done
-assert_not_contains "$(cat "$SHIMLOG")" 'settings'
-t_case 'sign_in on every route opens no settings file and is not refused'
-printf '{"apiKeyHelper":"/bin/h"}\n' >"$CLAUDE_USER/settings.json"
-: >"$SHIMLOG"
-rc=0
 for r in account key existing; do
-    routes_set claude "$r"
-    printf '%s\n' "$KEY" | provider_call claude sign_in "$r" >/dev/null 2>&1 || rc=1
+    routes_set claude "$r"; : >"$SHIMLOG"; ANTHROPIC_API_KEY="$KEY" provider_call claude signed_in
+    t_case "signed_in on the $r route opens no settings file"
+    assert_not_contains "$(cat "$SHIMLOG")" 'settings'
 done
-assert_eq "$rc" 0
-assert_not_contains "$(cat "$SHIMLOG")" 'settings'
+printf '{"apiKeyHelper":"/bin/h"}\n' >"$CLAUDE_USER/settings.json"
+for r in account key existing; do
+    routes_set claude "$r"; : >"$SHIMLOG"
+    printf '%s\n' "$KEY" | provider_call claude sign_in "$r" >/dev/null 2>&1; rc=$?
+    t_case "sign_in on the $r route is not refused and opens no settings file"
+    shimlog="$(<"$SHIMLOG")"
+    case "$shimlog" in *settings*) opened=1 ;; *) opened=0 ;; esac
+    assert_eq "$rc:$opened" '0:0'
+done
 for tool in jq cat grep sed awk head python3; do rm -f "$T_TMP/bin/$tool"; done
 [ -n "$T_JQ" ] && ln -s "$T_JQ" "$T_TMP/bin/jq"; hash -r
 rm -f "$CLAUDE_USER/settings.json" "$T_TMP/proj/.claude/"settings*.json
@@ -237,7 +238,7 @@ t_case 'existing route: no limit sentence (nothing is changed on that route)'
 assert_not_contains "$(provider_call claude sign_in existing 2>&1)" 'those settings still apply'
 
 # ---- stripping: exactly the documented sign-in variables (code.claude.com/docs/en/authentication)
-STRIP=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE)
+STRIP=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_AWS_API_KEY AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN)
 t_case 'the ambient list is exactly the documented sign-in variables, nothing more'
 assert_eq "$(provider_call claude ambient_key_env | sort | tr '\n' ' ')" "$(printf '%s\n' "${STRIP[@]}" | sort | tr '\n' ' ')"
 probe() { env "$@" bash -c 'true'; }
@@ -266,6 +267,47 @@ for r in account key existing none; do
     assert_eq "$(export CLAUDE_CODE_USE_POWERSHELL_TOOL=1; child_has CLAUDE_CODE_USE_POWERSHELL_TOOL)" 'set'
 done
 rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+
+# ---- the sign-in command and the status check run with the SAME environment as a chat
+# A stand-in that logs which listed variables each of its runs can see.
+cat >"$T_TMP/bin/claude" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+seen=''
+for v in $T_LISTED; do [ -n "${!v:-}" ] && seen+="$v "; done
+echo "CMD=$* SEEN=$seen" >>"$STUB_LOG"
+[ "${1:-} ${2:-}" = 'auth status' ] && exit "${STUB_STATUS_RC:-0}"
+exit 0
+EOS
+chmod +x "$T_TMP/bin/claude"; hash -r
+export T_LISTED="${STRIP[*]} CLAUDE_CODE_USE_POWERSHELL_TOOL"
+all_set() { local v; for v in $T_LISTED; do export "$v=x"; done; }
+run_all_set() ( all_set; "$@" )
+seen_of() { grep "CMD=$1 " "$STUB_LOG" | sed 's/.*SEEN=//'; }
+for r in account existing none; do
+    reset; [ "$r" = none ] || routes_set claude "$r"; : >"$STUB_LOG"
+    run_all_set provider_call claude sign_in account >/dev/null 2>&1
+    run_all_set provider_call claude signed_in
+    sin="$(seen_of 'auth login')"; sst="$(seen_of 'auth status')"
+    if [ "$r" = account ]; then
+        t_case "account route: the sign-in child sees none of the sign-in variables, only the unrelated one"
+        assert_eq "$sin" 'CLAUDE_CODE_USE_POWERSHELL_TOOL '
+        t_case "account route: the status check child sees none of them either"
+        assert_eq "$sst" 'CLAUDE_CODE_USE_POWERSHELL_TOOL '
+    else
+        t_case "$r route: the sign-in child gets the environment untouched"
+        assert_eq "$sin" "$T_LISTED "
+        t_case "$r route: the status check child gets the environment untouched"
+        [ "$r" = existing ] && assert_eq "$sst" '' || assert_eq "$sst" "$T_LISTED "
+    fi
+done
+reset; routes_set claude key; : >"$STUB_LOG"
+run_all_set provider_call claude signed_in
+printf '%s\n' "$KEY" | provider_call claude sign_in key >/dev/null 2>&1
+t_case 'key route: no tool child runs for the sign-in or the check (the key is kept by the launcher)'
+assert_eq "$(grep -c CMD= "$STUB_LOG")" '0'
+rm -f "$T_TMP/bin/claude"; hash -r
+reset
 
 # ---- wording that matches the vendor
 t_case 'account line: no plan list, says it is a paid subscription'

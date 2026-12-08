@@ -73,6 +73,14 @@ _claude_quiet() {
     return "$_rc"
 }
 
+# Runs a Claude command with the environment of the chosen route (the same as a
+# chat gets): on account and key the sign-in variables are removed, so a stray
+# one cannot satisfy or redirect a sign-in or a status check. No route chosen or
+# "existing": untouched, exactly as before.
+_claude_run() {
+    if declare -F keys_run_with >/dev/null 2>&1; then keys_run_with claude "$@"; else "$@"; fi
+}
+
 # `claude auth status` exits 0 only when signed in (checked both ways). The
 # chosen route decides what counts; none chosen = exactly the old behaviour.
 # A key is never claimed to work: only a chat can tell.
@@ -83,9 +91,14 @@ _claude_signed_in() {
             _claude_key_ok "${ANTHROPIC_API_KEY:-}" && return 0
             _claude_saved_key_ok ;;
         existing) return 0 ;;
-        *) claude auth status >/dev/null 2>&1 ;;
+        *) _claude_run claude auth status >/dev/null 2>&1 ;;
     esac
 }
+
+# The plain credential check, whatever route is recorded (used to look at the
+# real state after a failed attempt from the "existing" route, which always
+# counts as signed in).
+prov_claude_signed_in_plain() { claude auth status >/dev/null 2>&1; }
 
 # The launcher does not read, parse or judge Claude's own settings files (user,
 # project or local): what is in them is Claude's business. The limit is said
@@ -95,7 +108,8 @@ _claude_limit_say() {
 }
 
 # Routes (see the evidence above):
-#  - account: `claude auth login --claudeai`, the person's Claude plan.
+#  - account: `claude auth login` (the vendor default, as before routes), the
+#    person's Claude subscription.
 #  - key: a Claude Console key, billed by use.
 #  - existing: whatever is already set up (a Console login, a cloud provider,
 #    a key in the environment, an earlier sign-in).
@@ -109,15 +123,35 @@ prov_claude_sign_in_methods() {
 prov_claude_key_env() { printf 'ANTHROPIC_API_KEY\n'; }
 # Every variable that can make Claude use a different login than the route
 # chosen (removed from its environment on the account and key routes).
-# Exactly the sign-in variables named on https://code.claude.com/docs/en/authentication
-# (precedence list, federation and long-lived-token sections), listed by name,
-# never by pattern: other CLAUDE_CODE_USE_* names (for example
-# CLAUDE_CODE_USE_POWERSHELL_TOOL) are not sign-in and are left alone.
+# Exactly the variables Anthropic documents as supplying credentials or choosing
+# the provider / sign-in path, listed by name, never by pattern (other
+# CLAUDE_CODE_USE_* names, for example CLAUDE_CODE_USE_POWERSHELL_TOOL which only
+# controls a tool, are not sign-in and are left alone). Sources:
+#  A = https://code.claude.com/docs/en/authentication (precedence list,
+#      federation and long-lived-token sections)
+#  E = https://code.claude.com/docs/en/env-vars (read 8 Dec 2026)
+#   ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN ......... A, E (credentials)
+#   CLAUDE_CODE_OAUTH_TOKEN ......................... A, E (credential)
+#   CLAUDE_CODE_OAUTH_REFRESH_TOKEN, _SCOPES ........ E (login exchanges the
+#       token instead of opening a browser)
+#   CLAUDE_CODE_USE_BEDROCK / _VERTEX / _FOUNDRY .... A, E (provider)
+#   CLAUDE_CODE_USE_ANTHROPIC_AWS, _ANTHROPIC_GOOGLE_CLOUD, _MANTLE ... E (provider)
+#   ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
+#   ANTHROPIC_ORGANIZATION_ID ....................... A, E (federation / profile)
+#   ANTHROPIC_IDENTITY_TOKEN_FILE ................... A (federation token file)
+#   ANTHROPIC_AWS_API_KEY, AWS_BEARER_TOKEN_BEDROCK,
+#   ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN ... E (credentials)
+# Not listed on purpose: endpoint and region settings, workspace and project
+# ids, client-certificate (mTLS) files and general AWS keys, which are not the
+# choice of who is signed in.
 prov_claude_ambient_key_env() {
     printf '%s\n' ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN \
+        CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES \
         CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY \
+        CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE \
         ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID \
-        ANTHROPIC_IDENTITY_TOKEN_FILE
+        ANTHROPIC_IDENTITY_TOKEN_FILE \
+        ANTHROPIC_AWS_API_KEY AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN
 }
 
 # A sign-in attempt may end with Claude signed out (not verified either way), so
@@ -131,8 +165,7 @@ prov_claude_sign_in() {
         '') claude auth login ;;
         account)
             _claude_limit_say
-            if declare -F keys_run_with >/dev/null 2>&1; then keys_run_with claude claude auth login --claudeai
-            else claude auth login --claudeai; fi ;;
+            _claude_run claude auth login ;;
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
             _claude_limit_say

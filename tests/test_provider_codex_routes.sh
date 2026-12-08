@@ -66,7 +66,7 @@ case "$lines" in *CLI*|*env\ *|*token*|*API\ key*) t_bad "[$lines]" ;; *) t_ok ;
 t_case 'Codex keeps its own key, so no key variable is handed over'
 provider_has codex key_env; assert_rc $? 1
 amb="$(provider_call codex ambient_key_env | tr '\n' ' ')"
-STRIP=(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_WORKLOAD_IDENTITY_CONTEXT)
+STRIP=(OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE)
 t_case 'the ambient list is exactly the documented sign-in variables, nothing more'
 assert_eq "$(provider_call codex ambient_key_env | sort | tr '\n' ' ')" "$(printf '%s\n' "${STRIP[@]}" | sort | tr '\n' ' ')"
 
@@ -262,7 +262,7 @@ assert_not_contains "$(provider_call codex sign_in existing 2>&1)" 'those settin
 # ---- stripping: exactly the documented sign-in variables
 # https://learn.chatgpt.com/docs/config-file/environment-variables (CODEX_API_KEY,
 # CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
-# OPENAI_WORKLOAD_IDENTITY_CONTEXT) and https://learn.chatgpt.com/docs/auth (OPENAI_API_KEY)
+# is NOT one: audit attribution only) and https://learn.chatgpt.com/docs/auth (OPENAI_API_KEY)
 child_has() { keys_run_with codex bash -c "[ -n \"\${$1:-}\" ] && echo set || echo unset"; }
 reset
 for v in "${STRIP[@]}"; do
@@ -279,13 +279,52 @@ for v in "${STRIP[@]}"; do
     t_case "no route: $v is passed through"
     assert_eq "$(export "$v=x"; child_has "$v")" 'set'
 done
-t_case 'an unrelated variable survives on every route'
-rc=0
-for r in account key existing none; do
-    if [ "$r" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set codex "$r"; fi
-    [ "$(export CODEX_HOME_NOTE=1; child_has CODEX_HOME_NOTE)" = set ] || rc=1
+for u in CODEX_HOME_NOTE OPENAI_WORKLOAD_IDENTITY_CONTEXT; do
+    for r in account key existing none; do
+        if [ "$r" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set codex "$r"; fi
+        t_case "$r route: $u is not a sign-in variable and survives"
+        assert_eq "$(export "$u=1"; child_has "$u")" 'set'
+    done
 done
-assert_eq "$rc" 0
+
+# ---- the sign-in command and the status checks run with the SAME environment as a chat
+cat >"$T_TMP/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+seen=''
+for v in $T_LISTED; do [ -n "${!v:-}" ] && seen+="$v "; done
+echo "CMD=$* SEEN=$seen" >>"$STUB_LOG"
+[ "${1:-} ${2:-}" = 'login --with-api-key' ] && cat >/dev/null
+[ "${1:-} ${2:-}" = 'login status' ] && exit "${STUB_STATUS_RC:-0}"
+exit 0
+EOS
+chmod +x "$T_TMP/bin/codex"; hash -r
+export T_LISTED="${STRIP[*]} OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+all_set() { local v; for v in $T_LISTED; do export "$v=x"; done; }
+run_all_set() ( all_set; "$@" )
+seen_of() { grep "CMD=$1 " "$STUB_LOG" | sed 's/.*SEEN=//' | sort -u; }
+for r in account key; do
+    reset; routes_set codex "$r"; : >"$STUB_LOG"
+    if [ "$r" = account ]; then printf 'y' | run_all_set provider_call codex sign_in account >/dev/null 2>&1
+    else printf 'y%s\n' "$KEY" | run_all_set provider_call codex sign_in key >/dev/null 2>&1; fi
+    run_all_set provider_call codex signed_in
+    t_case "$r route: the status check children see none of the sign-in variables"
+    assert_eq "$(seen_of 'login status')" 'OPENAI_WORKLOAD_IDENTITY_CONTEXT '
+    t_case "$r route: the sign-in child sees none of the sign-in variables"
+    if [ "$r" = account ]; then assert_eq "$(seen_of 'login')" 'OPENAI_WORKLOAD_IDENTITY_CONTEXT '
+    else assert_eq "$(seen_of 'login --with-api-key')" 'OPENAI_WORKLOAD_IDENTITY_CONTEXT '; fi
+done
+for r in existing none; do
+    reset; [ "$r" = none ] || routes_set codex "$r"; : >"$STUB_LOG"
+    printf 'y' | run_all_set provider_call codex sign_in account >/dev/null 2>&1
+    run_all_set provider_call codex signed_in
+    t_case "$r: the sign-in child gets the environment untouched"
+    assert_eq "$(seen_of 'login')" "$T_LISTED "
+    t_case "$r: a status check, where one runs, gets it untouched too"
+    if [ "$r" = existing ]; then assert_eq "$(seen_of 'login status')" "$T_LISTED "; else assert_eq "$(seen_of 'login status')" "$T_LISTED "; fi
+done
+rm -f "$T_TMP/bin/codex"; hash -r
+reset
 
 # ---- tracing never shows a key
 reset; mkcodex

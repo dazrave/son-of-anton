@@ -237,7 +237,8 @@ printf 'a question\n' >"$T_TMP/q.md"
     ui_init
     soa_opinion_main --ai codex --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null
 )
-assert_contains "$(head -n1 "$T_TMP/keys.log" 2>/dev/null)" 'KEYS codex codex exec'
+# (the sign-in status check now goes through the hook too, so the opinion's own run is not the first line)
+assert_contains "$(cat "$T_TMP/keys.log" 2>/dev/null)" 'KEYS codex codex exec'
 
 # The real lane files define these hooks; the "absent" cases hide them.
 cat >"$T_TMP/no-hooks.sh" <<EOS

@@ -251,13 +251,28 @@ up on this computer' if that is what you want."
 
 | | Claude | Codex |
 |---|---|---|
-| account | `claude auth login --claudeai` ("uses your Claude subscription; Anthropic lists paid plans for this") | `codex login` ("uses your ChatGPT plan; how much you can use depends on the plan"); asks first when Codex is signed in, because its browser sign-in signs the current login out first |
+| account | `claude auth login`, the plain vendor sign-in as before routes ("uses your Claude subscription; Anthropic lists paid plans for this") | `codex login` ("uses your ChatGPT plan; how much you can use depends on the plan"); asks first when Codex is signed in, because its browser sign-in signs the current login out first |
 | key | the launcher keeps `ANTHROPIC_API_KEY` (`key_env`), handed over by `keys_run_with`; Claude has no standard-input or prompt way to take a key | `codex login --with-api-key`, key on standard input, kept by Codex itself (no `key_env`; one login, so it asks before replacing an existing one) |
 | existing | counts as signed in without checking; environment untouched | the same |
 | `signed_in` | key: a key of plain shape in the environment or saved; account / none: `claude auth status` | account / key / none: `codex login status`. Codex's status command can tell an account sign-in from a key sign-in (read in the 0.174.0 source); the launcher does not rely on that |
-| removed from the child on `account` and `key` (nothing on `existing` or no route) | exactly: `ANTHROPIC_API_KEY` (kept on `key`, where the saved key is handed over), `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_IDENTITY_TOKEN_FILE` (code.claude.com/docs/en/authentication). Other names, such as `CLAUDE_CODE_USE_POWERSHELL_TOOL`, are not sign-in and are left alone | exactly: `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `OPENAI_FEDERATION_RULE_ID`, `OPENAI_IDENTITY_TOKEN_FILE`, `OPENAI_WORKLOAD_IDENTITY_CONTEXT` (learn.chatgpt.com/docs/config-file/environment-variables and /docs/auth) |
+| removed from the child on `account` and `key` (nothing on `existing` or no route) | exactly: `ANTHROPIC_API_KEY` (kept on `key`, where the saved key is handed over), `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_OAUTH_SCOPES`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`, `CLAUDE_CODE_USE_MANTLE`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_IDENTITY_TOKEN_FILE`, `ANTHROPIC_AWS_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_FOUNDRY_API_KEY`, `ANTHROPIC_FOUNDRY_AUTH_TOKEN` (code.claude.com/docs/en/authentication and /env-vars). Other names, such as `CLAUDE_CODE_USE_POWERSHELL_TOOL`, are not sign-in and are left alone | exactly: `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `OPENAI_FEDERATION_RULE_ID`, `OPENAI_IDENTITY_TOKEN_FILE` (learn.chatgpt.com/docs/config-file/environment-variables and /docs/auth). `OPENAI_WORKLOAD_IDENTITY_CONTEXT` is audit attribution only and is left alone |
 
-`sign_in_replaces` (optional, no arguments): status 0 when a sign-in attempt can
+The sign-in command itself and the status checks around it run with the same
+route environment as a chat (`keys_run_with`), so a stray variable cannot satisfy or
+redirect a sign-in; with no route or `existing` they are untouched.
+
+People who are signed OUT: an installed but signed-out Claude or Codex, when a
+sign-in is started (first run or Add an AI), IS asked "How do you want to sign
+in?" - that is the feature, not a compatibility break. The backward-compatibility
+rule protects people who are already signed in. Choosing the account route runs
+the same vendor command as before routes existed (`claude auth login`, `codex
+login`); tested in `tests/test_no_route_flows.sh`.
+
+`signed_in_plain` (optional): the plain credential check that ignores the
+recorded route (the "existing" route always counts as signed in, so after a
+failed attempt from it Add an AI uses this to see the real state).
+
+`sign_in_replaces` (optional, no arguments; its status is honoured): status 0 when a sign-in attempt can
 leave the AI signed out. Add an AI then records whether it was signed in before;
 after a failed or cancelled attempt it checks `signed_in` for real. Still signed
 in: the earlier route is restored. Signed out: the route is cleared and it says

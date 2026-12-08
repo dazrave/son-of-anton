@@ -55,8 +55,8 @@ reset; run_add '11'
 t_case 'Claude: an account sign-in that does not end signed in is not claimed, and the route is put back (none)'
 assert_contains "$out" 'I could not find a sign-in'
 assert_eq "$(routes_get claude)" ''
-t_case 'Claude: the account sign-in really ran the claude.ai login'
-assert_contains "$(t_stub_log)" 'ARG=--claudeai'
+t_case 'Claude: the account sign-in really ran the plain vendor login'
+assert_contains "$(t_stub_log)" 'ARG=login'
 
 reset; STUB_CLAUDE_SIGNED_IN=1 run_add '1y3'
 t_case 'Claude: a signed-in Claude offers to change how you sign in; existing is remembered'
@@ -214,6 +214,44 @@ reset
 STUB_LOGIN=fail run_add '11'
 t_case 'a person who was signed out is not told they are now signed out'
 assert_not_contains "$out" 'is now signed out'
+
+# ---- a failed attempt from the EXISTING route: the real state is checked, not the
+# route (which always counts as signed in)
+reset; signed_in_codex; routes_set codex existing
+STUB_LOGIN=cancel run_add '2y1y'
+t_case 'Codex from existing, cancelled after signing out: the route is cleared, not left on existing'
+assert_eq "$(routes_get codex)" ''
+t_case 'Codex from existing, cancelled after signing out: it says plainly that Codex is signed out'
+assert_contains "$out" "$SIGNEDOUT_MSG"
+reset; signed_in_codex; routes_set codex existing
+STUB_LOGIN=fail run_add '2y1y'
+t_case 'Codex from existing, failed with the sign-in still there: existing is put back'
+assert_eq "$(routes_get codex)" 'existing'
+assert_not_contains "$out" 'is now signed out'
+reset; routes_set codex existing
+STUB_LOGIN=fail run_add '2y1'
+t_case 'Codex from existing but never really signed in: no false "now signed out"'
+assert_not_contains "$out" 'is now signed out'
+reset; touch "$T_TMP_STATE_CLAUDE"; routes_set claude existing
+STUB_LOGIN=cancel run_add '1y1'
+t_case 'Claude from existing, cancelled after signing out: the route is cleared and it says so'
+assert_eq "$(routes_get claude)" ''
+assert_contains "$out" 'Claude is now signed out. Open Add an AI to sign in again.'
+reset; touch "$T_TMP_STATE_CLAUDE"; routes_set claude existing
+STUB_LOGIN=fail run_add '1y1'
+t_case 'Claude from existing, failed with the sign-in still there: existing is put back'
+assert_eq "$(routes_get claude)" 'existing'
+assert_not_contains "$out" 'is now signed out'
+
+# ---- the hook is CALLED and its status honoured (status 1 = nothing to check)
+t_case 'a provider whose sign_in_replaces answers "no" is not checked after a failure'
+# shellcheck disable=SC2329
+prov_codex_sign_in_replaces() { return 1; }
+reset; signed_in_codex; routes_set codex key
+STUB_LOGIN=cancel run_add '2y1y'
+assert_not_contains "$out" 'is now signed out'
+assert_eq "$(routes_get codex)" 'key'
+unset -f prov_codex_sign_in_replaces; source "$SOA_ROOT/providers/codex.sh"
 
 rm -f "$T_TMP/bin/codex"; hash -r
 t_finish

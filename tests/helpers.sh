@@ -15,6 +15,9 @@ T_JQ="$(command -v jq || true)"
 t_sandbox() {
     T_TMP="$(mktemp -d "${TMPDIR:-/tmp}/soa-test.XXXXXX")" || { echo 'cannot make a temporary folder' >&2; exit 1; }
     [ -d "$T_TMP" ] || { echo 'cannot make a temporary folder' >&2; exit 1; }
+    # Any bare mktemp in the code under test stays inside this test's own folder.
+    mkdir -p "$T_TMP/tmp"
+    export TMPDIR="$T_TMP/tmp"
     export HOME="$T_TMP/home"
     mkdir -p "$HOME/Work" "$T_TMP/bin"
     export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"

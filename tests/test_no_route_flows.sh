@@ -62,7 +62,7 @@ check_flow() { # NAME OUTPUT [expected BIN]
 
 for ai in claude codex; do
     other=codex; [ "$ai" = codex ] && other=claude
-    idx=1; [ "$ai" = codex ] && idx=2
+    idx=1; oidx=2; [ "$ai" = codex ] && { idx=2; oidx=1; }
     config_set DEFAULT_AI "$ai"; config_set CAREFUL ask
     rm -f "$ROUTES" "$HOME/.local/state/son-of-anton/history.tsv"
 
@@ -88,8 +88,8 @@ for ai in claude codex; do
 
     # Pair up: this AI with the other as second.
     t_only_stubs; mkai claude auth; mkai codex login; hash -r
-    : >"$STUB_LOG"; t_run_keys '5111y\n0'
-    check_flow "$ai pair up (both installed)" "$T_OUT"
+    : >"$STUB_LOG"; t_run_keys "5${idx}${oidx}11y\\n0"
+    check_flow "$ai pair up as the main AI, $other as the second" "$T_OUT" "$ai"
 
     # Add an AI: the ONE allowed question.
     t_only_stubs; mkai claude auth; mkai codex login; hash -r
@@ -108,5 +108,32 @@ for ai in claude codex; do
     t_case "$ai Add an AI: and backing out says nothing was signed in or changed"
     assert_not_contains "$T_OUT" 'now signed out'
 done
+
+# ---- Signed OUT: the rule protects people who are already signed in. A person
+# whose Claude or Codex is installed but signed out, and who starts a sign-in
+# (first run or Add an AI), IS asked "How do you want to sign in?" - that is the
+# feature. Choosing the account route runs the SAME vendor sign-in command as
+# before routes existed (claude: `claude auth login`; codex: `codex login`).
+t_only_stubs claude codex
+export STUB_CLAUDE_SIGNED_IN=0 STUB_CODEX_SIGNED_IN=0
+for ai in claude codex; do
+    idx=1; want='ARG=auth ARG=login '; [ "$ai" = codex ] && { idx=2; want='ARG=login '; }
+    rm -f "$ROUTES"
+    : >"$STUB_LOG"
+    out="$(printf '%b' "${idx}1" | setup_ai_first_run 2>&1)"
+    t_case "$ai signed out, first run: the person IS asked how to sign in"
+    assert_contains "$out" 'How do you want to sign in?'
+    t_case "$ai signed out, first run: choosing the account route runs the same vendor sign-in as before"
+    assert_eq "$(grep '^ARG=' "$STUB_LOG" | tr '\n' ' ')" "$want"
+    rm -f "$ROUTES"; : >"$STUB_LOG"
+    out="$(printf '%b' "${idx}1" | setup_ai_add 2>&1)"
+    t_case "$ai signed out, Add an AI: the person IS asked how to sign in"
+    assert_contains "$out" 'How do you want to sign in?'
+    t_case "$ai signed out, Add an AI: the account route runs the same vendor sign-in as before"
+    assert_eq "$(grep '^ARG=' "$STUB_LOG" | tr '\n' ' ')" "$want"
+    t_case "$ai signed out: it was a choice made at the question, so nothing else is asked first"
+    assert_not_contains "$out" 'Change how you sign in'
+done
+unset STUB_CLAUDE_SIGNED_IN STUB_CODEX_SIGNED_IN
 
 t_finish
