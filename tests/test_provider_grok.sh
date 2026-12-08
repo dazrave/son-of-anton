@@ -238,14 +238,14 @@ SAVEKEY='xai-dummydummydummydummydummy'
 
 # ---- sign-in routes and saved keys
 t_case 'routes: the account suggested first'
-assert_eq "$(provider_call grok sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'account key '
+assert_eq "$(provider_call grok sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'account key existing '
 t_case 'every route line has id, label and a note'
 bad=0; while IFS='|' read -r a b c d; do [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -z "$d" ] || bad=1; done < <(provider_call grok sign_in_methods)
 assert_eq "$bad" '0'
 t_case 'the key route says pay as you go'
 assert_contains "$(provider_call grok sign_in_methods | grep '^key|')" 'pay as you go'
 t_case 'the account route says what plan it needs'
-assert_contains "$(provider_call grok sign_in_methods | grep '^account|')" 'SuperGrok'
+assert_contains "$(provider_call grok sign_in_methods | grep '^account|')" 'Grok plan'
 t_case 'the variable the tool reads'
 assert_eq "$(provider_call grok key_env)" 'XAI_API_KEY'
 t_case 'an unknown route is refused'
@@ -255,6 +255,7 @@ out="$(printf '%s\n' "$SAVEKEY" | provider_call grok sign_in key 2>&1)"
 assert_not_contains "$out" "$SAVEKEY"
 t_case 'and it is saved under the right name'
 assert_eq "$(keys_get XAI_API_KEY)" "$SAVEKEY"
+routes_set grok key
 t_case 'a saved key counts as signed in'
 provider_call grok signed_in; assert_rc $? 0
 t_case 'a saved key that is too short does not count'
@@ -263,16 +264,75 @@ provider_call grok signed_in; assert_rc $? 1
 keys_remove XAI_API_KEY
 t_case 'after removing the key it is signed out again'
 provider_call grok signed_in; assert_rc $? 1
-t_case 'keys_env_for hands the saved key to this AI only'
+t_case 'keys_env_for hands the saved key over on the key route'
 printf '%s\n' "$SAVEKEY" | keys_set XAI_API_KEY >/dev/null 2>&1
 keys_env_for grok
 assert_eq "${KEYS_ENV[*]}" "XAI_API_KEY=$SAVEKEY"
-t_case 'the stub AI gets the key in its environment, not its arguments'
+t_case 'keys_run_with delivers the key in the AI environment (ENVSET marker required)'
 : >"$STUB_LOG"
-provider_call grok command new ask '' "$T_TMP" '' 'hi' && ( export "${KEYS_ENV[@]}"; "${SOA_CMD[@]}" )
+provider_call grok command new ask '' "$T_TMP" '' 'hi' && keys_run_with grok "${SOA_CMD[@]}"
 assert_contains "$(t_stub_log)" 'ENVSET=XAI_API_KEY'
 t_case 'and the key is nowhere in the logged arguments'
 assert_not_contains "$(t_stub_log)" "$SAVEKEY"
+t_case 'on the account route nothing is handed over'
+routes_set grok account; : >"$STUB_LOG"
+provider_call grok command new ask '' "$T_TMP" '' 'hi' && keys_run_with grok "${SOA_CMD[@]}"
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'with no route chosen nothing is handed over either'
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; : >"$STUB_LOG"
+provider_call grok command new ask '' "$T_TMP" '' 'hi' && keys_run_with grok "${SOA_CMD[@]}"
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'a saved key does not count on the account route'
+routes_set grok account
+provider_call grok signed_in; assert_rc $? 1
 keys_remove XAI_API_KEY
+
+# ---- routes decide which credentials count
+mkdir -p "$HOME/.grok"
+printf '{"https://x":{"key":"session-key-value"}}\n' >"$HOME/.grok/auth.json"
+unset XAI_API_KEY GROK_HOME
+t_case 'account route: a login session counts'
+routes_set grok account; provider_call grok signed_in; assert_rc $? 0
+t_case 'key route: a login session does not count'
+routes_set grok key; provider_call grok signed_in; assert_rc $? 1
+t_case 'key route: a key in the environment counts'
+XAI_API_KEY="$SAVEKEY" provider_call grok signed_in; assert_rc $? 0
+rm -f "$HOME/.grok/auth.json"
+t_case 'account route: a key in the environment does not count'
+routes_set grok account; XAI_API_KEY="$SAVEKEY" provider_call grok signed_in; assert_rc $? 1
+t_case 'existing route: a per-model api_key in Grok own settings counts'
+routes_set grok existing
+printf '[model.grok-build]\napi_key = "xai-dummydummydummy"\n' >"$HOME/.grok/config.toml"
+provider_call grok signed_in; assert_rc $? 0
+t_case 'existing route: an external sign-in command counts'
+printf '[auth]\nauth_provider_command = "/usr/local/bin/provider"\n' >"$HOME/.grok/config.toml"
+provider_call grok signed_in; assert_rc $? 0
+t_case 'existing route: an empty api_key does not count'
+printf '[model.x]\napi_key = ""\n' >"$HOME/.grok/config.toml"
+provider_call grok signed_in; assert_rc $? 1
+rm -f "$HOME/.grok/config.toml"
+t_case 'existing route: nothing there means not signed in'
+provider_call grok signed_in; assert_rc $? 1
+t_case 'a key cannot be added while a login session exists (Grok uses the session first)'
+printf '{"https://x":{"key":"session-key-value"}}\n' >"$HOME/.grok/auth.json"
+out="$(printf '%s\n' "$SAVEKEY" | provider_call grok sign_in key 2>&1)"; rc=$?
+assert_rc "$rc" 1
+t_case 'and it says how to switch, in plain words'
+assert_contains "$out" 'grok logout'
+t_case 'and no key was saved'
+keys_get XAI_API_KEY >/dev/null; assert_rc $? 1
+rm -f "$HOME/.grok/auth.json" "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'the cost wording does not claim a full plan list'
+assert_not_contains "$(provider_call grok sign_in_methods)" 'SuperGrok'
+
+# ---- a failed account sign-in keeps its status
+cat >"$T_TMP/bin/grok" <<'G'
+#!/usr/bin/env bash
+exit "${STUB_ACCOUNT_RC:-0}"
+G
+chmod +x "$T_TMP/bin/grok"
+t_case 'a failed account sign-in keeps its own status'
+STUB_ACCOUNT_RC=42 provider_call grok sign_in account >/dev/null 2>&1; assert_rc $? 42
+rm -f "$T_TMP/bin/grok"
 
 t_finish

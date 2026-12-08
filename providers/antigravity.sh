@@ -24,10 +24,13 @@
 #    GEMINI_API_KEY is not set: the documented key route.
 #  - `agy usage` and `agy models` signed out print "Please sign in..." and
 #    exit 1 without opening a browser. That is the sign-in check.
-#  - `--mode=bogus` only warns, so no mode flag is used for "ask": the
-#    default mode, which the modes page says "Pauses for interactive diff
-#    review before modifying or creating files, and asks before running
-#    terminal commands".
+#  - `--mode=bogus` only warns, and has no value for the default (ask) mode,
+#    so ask is forced with --settings={"agentMode":""} instead (see
+#    careful_args). `--settings` is in `agy --help`; the inline JSON was
+#    accepted and honoured (the modelProvider probe above).
+#  - Captures of `agy --help` and these probes are in
+#    tests/fixtures/vendor-help/agy-1.5.25-*.txt, and a test checks that every
+#    flag this file emits appears in them.
 #
 # Not declared, because it could not be verified:
 #  - second_opinion: plan mode is described as using read-only tools but the
@@ -73,9 +76,9 @@ prov_antigravity_install() {
 # itself in the background).
 prov_antigravity_update() { _agy_find; agy update; }
 
-# A key saved by the launcher (lib/keys.sh), if that file is loaded.
-_agy_saved_key() { declare -F keys_get >/dev/null 2>&1 && keys_get GEMINI_API_KEY 2>/dev/null; }
+_agy_route() { declare -F routes_get >/dev/null 2>&1 && routes_get antigravity; }
 _agy_key_ok() { [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
+_agy_saved_key_ok() { declare -F keys_check >/dev/null 2>&1 && keys_check GEMINI_API_KEY '^[^[:space:]]{20,}$'; }
 
 # Settings file named on the install page for the key route.
 _agy_settings() { printf '%s/.gemini/antigravity-cli/settings.json\n' "$HOME"; }
@@ -85,53 +88,104 @@ _agy_settings_say_gemini() {
     [ "$(jq -r '.modelProvider // empty' "$(_agy_settings)" 2>/dev/null)" = gemini ]
 }
 
-# Signed in only when something real says so:
-#  - a key saved by the launcher (the launcher then starts agy in key mode), or
-#  - a key in the environment AND settings.json choosing the gemini provider
-#    (the documented key route), or
-#  - `agy usage`, which signed out exits 1 with "Please sign in" and never
-#    opens a browser. It asks Google's servers for account quota, so it is
-#    limited to 10 seconds. Signed-in output was not seen (no account).
-prov_antigravity_signed_in() {
-    _agy_key_ok "$(_agy_saved_key)" && return 0
-    _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini && return 0
-    _agy_find || return 1
-    if declare -F run_limited >/dev/null 2>&1; then
-        run_limited 10 agy usage >/dev/null 2>&1 </dev/null
-    else
-        timeout 10 agy usage >/dev/null 2>&1 </dev/null
+# The account check. `agy usage` asks Google's servers, so it is never run
+# while a menu is drawn. agy_refresh_signin runs it once (10 second limit) and
+# keeps the answer for ten minutes in the state folder: "in", "out" (it said
+# "please sign in") or "unknown" (it timed out or failed for another reason,
+# for example no network). Setup calls it when "Add an AI" opens and after a
+# sign-in; signed_in only reads the answer.
+_agy_cache_file() { printf '%s/antigravity-signin\n' "$(state_dir)"; }
+
+_agy_cache_write() {
+    local file tmp
+    file="$(_agy_cache_file)"
+    mkdir -p "$(dirname "$file")" || return 1
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    if printf '%s %s\n' "$(date +%s)" "$1" >"$tmp" && mv -f "$tmp" "$file"; then return 0; fi
+    rm -f "$tmp"
+    return 1
+}
+
+# in | out | unknown, and the cache entry is stale after 600 seconds.
+_agy_cache_read() {
+    local stamp result now
+    read -r stamp result <"$(_agy_cache_file)" 2>/dev/null || { printf 'unknown\n'; return 0; }
+    now="$(date +%s)"
+    if [[ "$stamp" =~ ^[0-9]+$ ]] && [ $((now - stamp)) -lt 600 ] && [ "$now" -ge "$stamp" ]; then
+        case "$result" in in|out) printf '%s\n' "$result"; return 0 ;; esac
     fi
+    printf 'unknown\n'
+}
+
+agy_refresh_signin() { prov_antigravity_refresh_signin; }
+prov_antigravity_refresh_signin() {
+    local out rc
+    _agy_find || { _agy_cache_write unknown; return 0; }
+    out="$(run_limited 10 agy usage 2>&1 </dev/null)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then _agy_cache_write in
+    elif [ "$rc" -ne 124 ] && [[ "$out" == *[Pp]lease\ sign\ in* ]]; then _agy_cache_write out
+    else _agy_cache_write unknown; fi
+    return 0
+}
+
+# "Signed in" means credentials for the CHOSEN route are configured, never that
+# they work (only a real request can tell). Route from routes_get (none =
+# "existing"):
+#  - key: a key saved by the launcher (GEMINI_API_KEY handed over for this run
+#    only), or a key in the environment with settings.json choosing the gemini
+#    provider (the documented key route).
+#  - account: the last cached `agy usage` answer. Only a definite "out"
+#    counts as signed out; unknown (never checked, no network) is not treated
+#    as signed out, because agy asks for a sign-in itself when it starts.
+#  - existing: the environment key with settings.json, or the account answer.
+prov_antigravity_signed_in() {
+    case "$(_agy_route)" in
+        key)
+            _agy_saved_key_ok && return 0
+            _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini ;;
+        account) _agy_find && [ "$(_agy_cache_read)" != out ] ;;
+        *)
+            _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini && return 0
+            _agy_find && [ "$(_agy_cache_read)" != out ] ;;
+    esac
 }
 
 # Routes (install page, "Sign-in"): a personal Google account (free, Pro or
 # Ultra) with "Google OAuth"; Gemini Enterprise or Google Cloud billing with
 # "Use a Google Cloud project" on the same first screen; a Gemini API key from
 # Google AI Studio read from GEMINI_API_KEY. The Application Default
-# Credentials route needs gcloud and is not offered.
+# Credentials route is only reachable as "use what is already set up".
 prov_antigravity_sign_in_methods() {
     printf '%s\n' \
         'account|Sign in with my Google account|free, or a paid Pro or Ultra plan' \
-        'key|Use a Gemini key|pay as you go; you get the key from Google AI Studio'
+        'key|Use a Gemini key|pay as you go, billed by Google; you get the key from Google AI Studio' \
+        'existing|Use what is already set up on this computer|for a Google Cloud setup or a key you have already added'
 }
 
 prov_antigravity_key_env() { printf 'GEMINI_API_KEY\n'; }
 
-# prov_antigravity_sign_in [METHOD]: account (default) | key.
+# prov_antigravity_sign_in [METHOD]: account (default) | key | existing.
+# A failed sign-in keeps its status: only a clean exit (0) counts.
 prov_antigravity_sign_in() {
+    local rc
     case "${1:-account}" in
         account)
             printf 'Antigravity will open and ask how to sign in.\n'
             printf 'Choose the personal Google account option. Work accounts choose the\n'
             printf 'Google Cloud project option. When you are in, type /quit to come back.\n'
             _agy_find
-            # Its exit status is not used: leaving may end any way, and the
-            # caller checks signed_in afterwards.
             agy
-            return 0 ;;
+            rc=$?
+            [ "$rc" -eq 0 ] && prov_antigravity_refresh_signin
+            return "$rc" ;;
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
             printf 'Get a key from Google AI Studio (it is billed by use), then paste it here.\n'
             keys_set GEMINI_API_KEY ;;
+        existing)
+            printf 'Antigravity will use what is already set up on this computer.\n'
+            prov_antigravity_refresh_signin ;;
         *) return 1 ;;
     esac
 }
@@ -140,12 +194,20 @@ prov_antigravity_sign_in() {
 prov_antigravity_models() { printf '%s\n' '|Usual|your Antigravity default'; }
 prov_antigravity_opinion_model() { printf '\n'; }
 
-# Default mode asks (see the evidence above); --dangerously-skip-permissions
-# is listed by `agy --help` as "Auto-approve all tool permission requests".
+# Asking is forced, not assumed: since 1.5.7 agy starts in "auto" mode where
+# it is available (https://antigravity.google/docs/cli/modes), which edits
+# without showing a diff. The modes page gives the setting agentMode, "" for the
+# default (ask) mode, and `agy --help` documents --settings as "Settings for
+# this session only, never saved: a JSON object of settings.json keys". So ask
+# adds --settings={"agentMode":""}. (--mode has no value for the default mode.)
+# go uses --dangerously-skip-permissions, "Auto-approve all tool permission
+# requests without prompting" in `agy --help`. Both parse (captures in
+# tests/fixtures/vendor-help/). NOT verified signed in: that the empty
+# agentMode wins over an agentMode already in the person's own settings.json.
 prov_antigravity_careful_args() {
     case "$1:$2" in
-        ask:new|ask:resume|ask:carry_on) SOA_ARGS=() ;;
-        go:new|go:resume|go:carry_on) SOA_ARGS=(--dangerously-skip-permissions) ;;
+        ask:new|ask:resume|ask:carry_on) SOA_ARGS=(); _AGY_ASK=1 ;;
+        go:new|go:resume|go:carry_on) SOA_ARGS=(--dangerously-skip-permissions); _AGY_ASK=0 ;;
         *) SOA_ARGS=(); return 1 ;;
     esac
 }
@@ -162,8 +224,8 @@ prov_antigravity_careful_note() {
 # Every value is glued to its flag with "=", the form probed above. No folder
 # flag exists: callers run it from SOA_CMD_CWD. Whether --add-dir can be used
 # with --continue could not be checked, so that is refused, never dropped.
-# With a saved key the launcher asks for key mode for this run only
-# (--settings, "never saved") and the key itself travels in the environment.
+# Key mode is asked for per run (--settings, "never saved") only on the key
+# route; the key itself travels in the environment (keys_run_with).
 prov_antigravity_command() {
     local action="$1" careful="$2" model="$3" cwd="$4" chat_id="$5" prompt="$6" dir
     shift 6
@@ -179,11 +241,22 @@ prov_antigravity_command() {
     [ "$action" = carry_on ] && SOA_CMD+=(--continue)
     [ -n "$model" ] && SOA_CMD+=("--model=$model")
     SOA_CMD+=("${SOA_ARGS[@]}")
-    _agy_key_ok "$(_agy_saved_key)" && SOA_CMD+=('--settings={"modelProvider":"gemini"}')
+    _agy_settings_arg
     for dir in "$@"; do [ -n "$dir" ] && SOA_CMD+=("--add-dir=$dir"); done
     SOA_CMD+=("${SOA_EXTRA_OPTS[@]}")
     [ -n "$prompt" ] && SOA_CMD+=("--prompt-interactive=$prompt")
     SOA_CMD_CWD="$cwd"
+}
+
+# One --settings value for this run only (never saved): ask mode, and the
+# gemini provider when the person chose the key route and a key is saved.
+_agy_settings_arg() {
+    local json=''
+    [ "${_AGY_ASK:-0}" = 1 ] && json='"agentMode":""'
+    if [ "$(_agy_route)" = key ] && _agy_saved_key_ok; then
+        json+="${json:+,}\"modelProvider\":\"gemini\""
+    fi
+    [ -z "$json" ] || SOA_CMD+=("--settings={$json}")
 }
 
 # The tool picks its own chat id and no listing was verified.

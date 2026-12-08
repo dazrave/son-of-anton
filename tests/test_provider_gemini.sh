@@ -24,7 +24,7 @@ assert_eq "$(provider_call gemini label)" 'Gemini'
 t_case 'about is plain English (no CLI)'
 assert_not_contains "$(provider_call gemini about)" 'CLI'
 t_case 'about says what is needed'
-assert_contains "$(provider_call gemini about)" 'paid'
+assert_contains "$(provider_call gemini about)" 'business'
 t_case 'only verified capabilities are declared'
 assert_eq "$(provider_call gemini caps)" 'new carry_on careful'
 t_case 'no second opinion: it cannot be the second AI'
@@ -212,14 +212,14 @@ SAVEKEY='AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMY12345'
 
 # ---- sign-in routes and saved keys
 t_case 'routes: the key suggested first'
-assert_eq "$(provider_call gemini sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'key account '
+assert_eq "$(provider_call gemini sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'key account existing '
 t_case 'every route line has id, label and a note'
 bad=0; while IFS='|' read -r a b c d; do [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -z "$d" ] || bad=1; done < <(provider_call gemini sign_in_methods)
 assert_eq "$bad" '0'
 t_case 'the key route says pay as you go'
 assert_contains "$(provider_call gemini sign_in_methods | grep '^key|')" 'pay as you go'
 t_case 'the account route says what plan it needs'
-assert_contains "$(provider_call gemini sign_in_methods | grep '^account|')" 'paid'
+assert_contains "$(provider_call gemini sign_in_methods | grep '^account|')" 'business'
 t_case 'the variable the tool reads'
 assert_eq "$(provider_call gemini key_env)" 'GEMINI_API_KEY'
 t_case 'an unknown route is refused'
@@ -229,6 +229,7 @@ out="$(printf '%s\n' "$SAVEKEY" | provider_call gemini sign_in key 2>&1)"
 assert_not_contains "$out" "$SAVEKEY"
 t_case 'and it is saved under the right name'
 assert_eq "$(keys_get GEMINI_API_KEY)" "$SAVEKEY"
+routes_set gemini key
 t_case 'a saved key counts as signed in'
 provider_call gemini signed_in; assert_rc $? 0
 t_case 'a saved key that is too short does not count'
@@ -237,16 +238,78 @@ provider_call gemini signed_in; assert_rc $? 1
 keys_remove GEMINI_API_KEY
 t_case 'after removing the key it is signed out again'
 provider_call gemini signed_in; assert_rc $? 1
-t_case 'keys_env_for hands the saved key to this AI only'
+t_case 'keys_env_for hands the saved key over on the key route'
 printf '%s\n' "$SAVEKEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
 keys_env_for gemini
 assert_eq "${KEYS_ENV[*]}" "GEMINI_API_KEY=$SAVEKEY"
-t_case 'the stub AI gets the key in its environment, not its arguments'
+t_case 'keys_run_with delivers the key in the AI environment (ENVSET marker required)'
 : >"$STUB_LOG"
-provider_call gemini command new ask '' "$T_TMP" '' 'hi' && ( export "${KEYS_ENV[@]}"; "${SOA_CMD[@]}" )
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"
 assert_contains "$(t_stub_log)" 'ENVSET=GEMINI_API_KEY'
 t_case 'and the key is nowhere in the logged arguments'
 assert_not_contains "$(t_stub_log)" "$SAVEKEY"
+t_case 'on the account route nothing is handed over'
+routes_set gemini account; : >"$STUB_LOG"
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'with no route chosen nothing is handed over either'
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; : >"$STUB_LOG"
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+t_case 'a saved key does not count on the account route'
+routes_set gemini account
+provider_call gemini signed_in; assert_rc $? 1
 keys_remove GEMINI_API_KEY
+
+# ---- routes decide which credentials count
+rm -f "$HOME/.gemini/oauth_creds.json"; unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI
+mkdir -p "$HOME/.gemini"; printf '{"refresh_token":"r"}\n' >"$HOME/.gemini/oauth_creds.json"
+t_case 'account route: a saved Google sign-in counts'
+routes_set gemini account; provider_call gemini signed_in; assert_rc $? 0
+t_case 'account route: a key in the environment does not count'
+rm -f "$HOME/.gemini/oauth_creds.json"
+GEMINI_API_KEY="$SAVEKEY" provider_call gemini signed_in; assert_rc $? 1
+t_case 'key route: a saved Google sign-in does not count'
+printf '{"refresh_token":"r"}\n' >"$HOME/.gemini/oauth_creds.json"
+routes_set gemini key; provider_call gemini signed_in; assert_rc $? 1
+t_case 'key route: a key in the environment counts'
+GEMINI_API_KEY="$SAVEKEY" provider_call gemini signed_in; assert_rc $? 0
+t_case 'existing route: a saved Google sign-in counts'
+routes_set gemini existing; provider_call gemini signed_in; assert_rc $? 0
+rm -f "$HOME/.gemini/oauth_creds.json"
+t_case 'existing route: Vertex express mode (GOOGLE_API_KEY) counts'
+GOOGLE_API_KEY="$SAVEKEY" GOOGLE_GENAI_USE_VERTEXAI=true provider_call gemini signed_in; assert_rc $? 0
+t_case 'existing route: nothing there means not signed in'
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'the existing route says nothing is handed over'
+printf '%s\n' "$SAVEKEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
+: >"$STUB_LOG"
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"
+assert_not_contains "$(t_stub_log)" 'ENVSET'
+keys_remove GEMINI_API_KEY; rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+t_case 'the existing route recognises every cloud variable it relies on, declared consistently'
+assert_eq "$(provider_call gemini key_env)" 'GEMINI_API_KEY'
+
+# ---- a failed account sign-in keeps its status
+cat >"$T_TMP/bin/gemini" <<'G'
+#!/usr/bin/env bash
+exit "${STUB_ACCOUNT_RC:-0}"
+G
+chmod +x "$T_TMP/bin/gemini"
+t_case 'a failed account sign-in keeps its own status'
+STUB_ACCOUNT_RC=42 provider_call gemini sign_in account >/dev/null 2>&1; assert_rc $? 42
+t_case 'a clean exit is success'
+STUB_ACCOUNT_RC=0 provider_call gemini sign_in account >/dev/null 2>&1; assert_rc $? 0
+rm -f "$T_TMP/bin/gemini"
+t_case 'a failed key save keeps its status'
+provider_call gemini sign_in key </dev/null >/dev/null 2>&1; assert_rc $? 1
+t_case 'the existing route needs nothing and succeeds'
+provider_call gemini sign_in existing >/dev/null 2>&1; assert_rc $? 0
+
+t_case 'cost wording: business licence or paid key, never a personal paid plan'
+all="$(provider_call gemini about; provider_call gemini sign_in_methods)"
+assert_contains "$all" 'business licence or paid key'
+t_case 'and no personal Pro or Ultra plan is offered'
+assert_not_contains "$all" 'Pro'
 
 t_finish

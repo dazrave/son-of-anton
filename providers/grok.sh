@@ -23,6 +23,9 @@
 #    `-- $(x);&y`. A bad `--permission-mode bogus` and an unknown `--bogus` are
 #    rejected, so the probes are meaningful.
 #  - `-s notauuid` -> "Invalid session ID. Must be a valid UUID."
+#  - Captures of every help screen and probe above are in
+#    tests/fixtures/vendor-help/grok-*.txt, and a test checks that every flag
+#    this file emits appears in them.
 #
 # Not declared, because it could not be verified:
 #  - second_opinion: the docs say --tools keeps "MCP meta-tools" and give no
@@ -31,7 +34,7 @@
 #    could not be checked against a real signed-in session.
 
 prov_grok_label() { printf 'Grok\n'; }
-prov_grok_about() { printf 'Grok by xAI (early test version; needs a paid plan)\n'; }
+prov_grok_about() { printf 'Grok by xAI (early test version; plan or key)\n'; }
 prov_grok_caps() { printf 'new carry_on careful\n'; }
 prov_grok_process_names() { printf 'grok grok-native agent-host\n'; }
 
@@ -67,44 +70,76 @@ prov_grok_install() {
     _grok_find
 }
 
-# Grok has no sign-in status command (the docs list none), so "signed in" is
-# only claimed for real credentials:
-#  - auth.json in the tool's home folder with a non-empty "key" inside an
-#    entry (the tool's own text shows it read as ."<sign-in address>".key;
+# Grok has no sign-in status command (the docs list none), so this says only
+# that credentials for the CHOSEN route are configured, never that they work.
+# Route from routes_get (none = "existing"):
+#  - account: auth.json in the tool's home folder with a non-empty "key" inside
+#    an entry (the tool's own text shows it read as ."<sign-in address>".key;
 #    never seen from a real sign-in, so an unfamiliar layout counts as "could
-#    not confirm"), or
-#  - an API key in XAI_API_KEY that starts "xai-" as the docs show.
+#    not confirm").
+#  - key: an "xai-" key in XAI_API_KEY or saved by the launcher.
+#  - existing: anything Grok itself would find: either of the above, or a
+#    per-model api_key in ~/.grok/config.toml, or an [auth]
+#    auth_provider_command (both named on https://docs.grok.com/build/enterprise.md).
+# Grok's own order is "model.api_key > model.env_key > active session token >
+# XAI_API_KEY" (same page), so a saved login beats a key in the environment:
+# the key route refuses to start while a login session exists (see sign_in).
 # Signed-out was checked in a throwaway home: no auth.json is created.
-# A key saved by the launcher (lib/keys.sh), if that file is loaded.
-_grok_saved_key() { declare -F keys_get >/dev/null 2>&1 && keys_get XAI_API_KEY 2>/dev/null; }
+_grok_route() { declare -F routes_get >/dev/null 2>&1 && routes_get grok; }
 _grok_key_ok() { [[ "$1" == xai-* ]] && [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
+_grok_saved_key_ok() { declare -F keys_check >/dev/null 2>&1 && keys_check XAI_API_KEY '^xai-[^[:space:]]{16,}$'; }
+_grok_home() { printf '%s\n' "${GROK_HOME:-$HOME/.grok}"; }
 
-prov_grok_signed_in() {
-    local file="${GROK_HOME:-$HOME/.grok}/auth.json"
-    _grok_key_ok "${XAI_API_KEY:-}" && return 0
-    _grok_key_ok "$(_grok_saved_key)" && return 0
+_grok_session_ok() {
+    local file
+    file="$(_grok_home)/auth.json"
     [ -s "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 1
     jq -e 'type == "object" and ([.[] | objects | .key? | strings | select(length > 0)] | length > 0)' "$file" >/dev/null 2>&1 && return 0
     return 1
 }
 
+# A per-model key or an external auth command in Grok's own settings file.
+_grok_config_ok() {
+    local file
+    file="$(_grok_home)/config.toml"
+    [ -s "$file" ] || return 1
+    grep -Eq '^[[:space:]]*(api_key|auth_provider_command)[[:space:]]*=[[:space:]]*"[^"]+"' "$file"
+}
+
+prov_grok_signed_in() {
+    case "$(_grok_route)" in
+        key)
+            _grok_key_ok "${XAI_API_KEY:-}" && return 0
+            _grok_saved_key_ok ;;
+        account) _grok_session_ok ;;
+        *)
+            _grok_key_ok "${XAI_API_KEY:-}" && return 0
+            _grok_session_ok && return 0
+            _grok_config_ok ;;
+    esac
+}
+
 # Routes (https://docs.grok.com/build/overview.md and the tool's own
 # authentication guide):
-#  - account: `grok login --device-auth` (SuperGrok or X Premium Plus plan).
-#    It prints a web address and a short code and works on every setup,
-#    including the Windows Linux layer where no browser can open by itself.
+#  - account: `grok login --device-auth` (a Grok plan that includes the
+#    terminal tool). It prints a web address and a short code and works on every
+#    setup, including the Windows Linux layer where no browser can open by itself.
 #  - key: an xAI API key from console.x.ai, read from XAI_API_KEY. `grok
-#    login --help` shows no way to give it a key, so the launcher saves it.
+#    login --help` shows no way to give it a key, and the per-model api_key
+#    setting needs the tool's settings file edited, so the launcher saves it.
+#  - existing: a per-model key, external sign-in command or earlier login
+#    already on this computer.
 prov_grok_sign_in_methods() {
     printf '%s\n' \
-        'account|Sign in with my account|for a SuperGrok or X Premium Plus plan (paid)' \
-        'key|Use a key|pay as you go; you get the key at console.x.ai'
+        'account|Sign in with my account|uses your Grok plan, if it includes the terminal tool' \
+        'key|Use a key|pay as you go, billed by xAI; you get the key at console.x.ai' \
+        'existing|Use what is already set up on this computer|for a key or sign-in you have already added'
 }
 
 prov_grok_key_env() { printf 'XAI_API_KEY\n'; }
 
-# prov_grok_sign_in [METHOD]: account (default) | key.
+# prov_grok_sign_in [METHOD]: account (default) | key | existing.
 prov_grok_sign_in() {
     case "${1:-account}" in
         account)
@@ -114,8 +149,15 @@ prov_grok_sign_in() {
             grok login --device-auth ;;
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
+            if _grok_session_ok; then
+                printf 'You are already signed in to a Grok account here, and Grok uses that account before any key.\n' >&2
+                printf 'To use a key instead, sign out of the account first (type: grok logout), then try again.\n' >&2
+                return 1
+            fi
             printf 'Get a key at console.x.ai (it is billed by use), then paste it here.\n'
             keys_set XAI_API_KEY ;;
+        existing)
+            printf 'Grok will use what is already set up on this computer.\n' ;;
         *) return 1 ;;
     esac
 }

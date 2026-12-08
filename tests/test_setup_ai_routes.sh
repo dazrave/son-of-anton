@@ -133,4 +133,77 @@ printf 'zz\n' | keys_set OLD_KEY >/dev/null 2>&1
 run_rm '1y'
 assert_contains "$out" 'Key for another AI'
 
+# ---- the chosen route is remembered and used
+reset; run_add '1y\n'
+t_case 'the route chosen is remembered for that AI'
+assert_eq "$(routes_get echo)" 'account'
+reset; run_add '1y2'
+t_case 'choosing the key route remembers key'
+assert_eq "$(routes_get echo)" 'key'
+t_case 'a single-route AI remembers its route too'
+reset; run_add '2'
+assert_eq "$(routes_get solo)" 'account'
+
+# ---- honest wording
+reset; run_add '1y2'"$SECRET"'\n'
+t_case 'after a key route it says the key is saved'
+assert_contains "$out" 'Your key is saved.'
+t_case 'and that it cannot be checked until a chat starts'
+assert_contains "$out" 'I cannot check a key until you start a chat.'
+t_case 'and never says verified or working'
+case "$out" in *erified*|*orking*|*"is ready"*) t_bad 'overclaims' ;; *) t_ok ;; esac
+t_case 'an account route without a status check also says it cannot check'
+reset; run_add '1y\n'
+assert_contains "$out" 'I cannot check it until you start a chat.'
+
+# ---- switching from the account to a key is an explicit choice
+reset; routes_set echo account; touch "$S/echo.inst"
+run_add '12n0'
+t_case 'switching an account AI to a key says it is billed and asks first'
+assert_contains "$out" 'billed to you by use'
+t_case 'saying no changes nothing'
+assert_eq "$(routes_get echo)" 'account'
+t_case 'and no sign-in ran'
+assert_eq "$(grep -c sign_in "$S/calls")" '0'
+reset; routes_set echo account; touch "$S/echo.inst"
+run_add '12y'"$SECRET"'\n'
+t_case 'saying yes switches to the key route'
+assert_eq "$(routes_get echo)" 'key'
+t_case 'with no earlier account route there is no switch question'
+reset; touch "$S/echo.inst"; run_add '1\n2'"$SECRET"'\n'
+assert_not_contains "$out" 'Switch to a key anyway?'
+
+# ---- a checkable AI is refreshed when Add an AI opens and after sign-in
+cat >"$T_TMP/providers/chk.sh" <<'PROV'
+prov_chk_label() { echo Chk; }
+prov_chk_about() { echo 'Chk made up'; }
+prov_chk_caps() { echo new; }
+prov_chk_process_names() { echo chk; }
+prov_chk_installed() { return 0; }
+prov_chk_install() { :; }
+prov_chk_signed_in() { [ -e "$S/chk.in" ]; }
+prov_chk_refresh_signin() { echo "REFRESH" >>"$S/calls"; }
+prov_chk_sign_in_methods() { echo 'account|Sign in|free'; }
+prov_chk_sign_in() { echo "RAN sign_in chk" >>"$S/calls"; touch "$S/chk.in"; }
+prov_chk_update() { :; }
+prov_chk_models() { printf '|Usual|\n'; }
+prov_chk_opinion_model() { echo; }
+prov_chk_careful_args() { SOA_ARGS=(); }
+prov_chk_careful_note() { echo note; }
+prov_chk_command() { SOA_CMD=(chk); }
+prov_chk_new_chat_id() { echo; }
+prov_chk_list_chats() { :; }
+prov_chk_chat_since() { :; }
+PROV
+rm -f "$T_TMP/providers/echo.sh" "$T_TMP/providers/solo.sh"
+t_load
+reset; run_add '0'
+t_case 'opening Add an AI refreshes the account check once'
+assert_eq "$(grep -c REFRESH "$S/calls")" '1'
+reset; run_add '1'
+t_case 'signing in refreshes again, so a fresh answer is used'
+[ "$(grep -c REFRESH "$S/calls")" -ge 3 ] && t_ok || t_bad "$(cat "$S/calls")"
+t_case 'a checkable account AI needs no "cannot check" note'
+assert_not_contains "$out" 'I cannot check it'
+
 t_finish

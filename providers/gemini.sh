@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Gemini CLI (Google). Checked against `gemini --help` 0.29.5 (installed
-# copy), parser probes run through the tool's own argument parser, and the
-# official docs:
+# Gemini CLI (Google). Checked against `gemini --help` 0.72.1 (latest from npm,
+# installed into a throwaway prefix; captures in tests/fixtures/vendor-help/),
+# parser probes run through the tool's own argument parser, and the official docs:
 #   https://github.com/google-gemini/gemini-cli                     (install)
 #   https://geminicli.com/docs/get-started/authentication/          (sign-in)
 #   https://geminicli.com/docs/cli/cli-reference/                   (flags)
@@ -20,7 +20,7 @@
 # can never be read as a flag (checked with the tool's own parser).
 
 prov_gemini_label() { printf 'Gemini\n'; }
-prov_gemini_about() { printf 'Gemini by Google (needs a paid Google plan or key)\n'; }
+prov_gemini_about() { printf 'Gemini by Google (business licence or paid key)\n'; }
 prov_gemini_caps() { printf 'new carry_on careful\n'; }
 # The tool runs inside node, so its process shows as "node".
 prov_gemini_process_names() { printf 'gemini node\n'; }
@@ -44,64 +44,82 @@ prov_gemini_update() { _gemini_npm; }
 _gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
 
 # Gemini has no sign-in status command (the authentication page lists none),
-# so "signed in" is only claimed when real credentials are there:
-#  - a saved Google sign-in: oauth_creds.json holding a refresh_token (the
-#    layout was read from a real signed-in file: access_token, expiry_date,
-#    id_token, refresh_token, scope, token_type; only the key names were
-#    looked at), or
-#  - an API key in GEMINI_API_KEY (or GOOGLE_API_KEY for Vertex express mode),
-#    or one saved by the launcher, that has the plain shape of a key. Its validity cannot be checked
-#    without a real request, so a made-up key would pass.
-# A chosen sign-in method in settings.json is NOT enough (it can be set
-# without ever signing in). Signed-out was checked with a throwaway home.
-# A key saved by the launcher (lib/keys.sh), if that file is loaded.
-_gemini_saved_key() { declare -F keys_get >/dev/null 2>&1 && keys_get GEMINI_API_KEY 2>/dev/null; }
+# so this says only that credentials for the CHOSEN route are configured, never
+# that they work: a made-up key passes, and only a real request can tell. The
+# route comes from the launcher's own memory (routes_get; none = "existing"):
+#  - key: GEMINI_API_KEY in the environment, or a key saved by the launcher
+#    (lib/keys.sh), with the plain shape of a key.
+#  - account: oauth_creds.json holding a refresh_token (layout read from a real
+#    signed-in file; only key names were looked at).
+#  - existing: anything Gemini itself would find already on this computer: an
+#    environment key, Vertex express mode (GOOGLE_API_KEY with
+#    GOOGLE_GENAI_USE_VERTEXAI=true), or a saved Google sign-in. The launcher
+#    hands nothing over on this route.
+# A key typed into Gemini's own screen lives in the system keychain, which is
+# not readable from here, so it is not recognised by any route; Gemini says so
+# itself at start-up.
+_gemini_route() { declare -F routes_get >/dev/null 2>&1 && routes_get gemini; }
 _gemini_key_ok() { [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
+_gemini_saved_key_ok() { declare -F keys_check >/dev/null 2>&1 && keys_check GEMINI_API_KEY '^[^[:space:]]{20,}$'; }
 
-prov_gemini_signed_in() {
+_gemini_account_ok() {
     local file
     file="$(_gemini_home)/oauth_creds.json"
-    _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
-    _gemini_key_ok "$(_gemini_saved_key)" && return 0
-    [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && _gemini_key_ok "${GOOGLE_API_KEY:-}" && return 0
     [ -s "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 1
     jq -e 'type == "object" and ((.refresh_token // "") | type == "string" and length > 0)' "$file" >/dev/null 2>&1 && return 0
     return 1
 }
 
+prov_gemini_signed_in() {
+    case "$(_gemini_route)" in
+        key)
+            _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
+            _gemini_saved_key_ok ;;
+        account) _gemini_account_ok ;;
+        *)
+            _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
+            [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && _gemini_key_ok "${GOOGLE_API_KEY:-}" && return 0
+            _gemini_account_ok ;;
+    esac
+}
+
 # Routes (authentication page https://geminicli.com/docs/get-started/authentication/):
-#  - Google account: run `gemini`, choose "Sign in with Google". Since 18 June
-#    2026 that only serves business Gemini Code Assist licences.
-#  - Gemini API key from Google AI Studio, read only from GEMINI_API_KEY (the
-#    signed-out start-up message names it), so the launcher saves it.
-#  - Vertex AI / Google Cloud routes are not offered: they need a Cloud
-#    project and gcloud, which this launcher does not set up.
+#  - key: a Gemini API key from Google AI Studio (pay as you go).
+#  - account: "Sign in with Google". Since 18 June 2026 that only serves
+#    business Gemini Code Assist licences.
+#  - existing: use what is already set up (Vertex AI / Google Cloud login,
+#    a key in the environment, an earlier sign-in). The launcher does not set
+#    up Google Cloud; it only recognises and starts with what is there.
 # Suggested first: the key, the route that works for most people now.
 prov_gemini_sign_in_methods() {
     printf '%s\n' \
-        'key|Use a Gemini key|pay as you go; you get the key from Google AI Studio' \
-        'account|Sign in with a Google business account|only for a paid work licence'
+        'key|Use a Gemini key|pay as you go, billed by Google; you get the key from Google AI Studio' \
+        'account|Sign in with a Google business account|only for a business licence or paid key from work' \
+        'existing|Use what is already set up on this computer|for a Google Cloud setup or a key you have already added'
 }
 
-# The variable Gemini reads a key from.
+# The variable Gemini reads a key from. (GOOGLE_API_KEY, used only with Vertex
+# express mode, is recognised on the "existing" route and never handed over.)
 prov_gemini_key_env() { printf 'GEMINI_API_KEY\n'; }
 
-# prov_gemini_sign_in [METHOD]: key | account (default).
+# prov_gemini_sign_in [METHOD]: key | account (default) | existing.
+# A failed account sign-in keeps its status: only a clean exit (0) counts.
 prov_gemini_sign_in() {
     case "${1:-account}" in
         key)
             declare -F keys_set >/dev/null 2>&1 || return 1
             printf 'Get a key from Google AI Studio (it is billed by use), then paste it here.\n'
-            keys_set GEMINI_API_KEY ;;
+            keys_set GEMINI_API_KEY || return $?
+            printf 'If Gemini shows a sign-in menu when it first starts, pick the choice about a key.\n' ;;
         account)
             printf 'Gemini will open and ask how you want to sign in.\n'
             printf 'Choose a way, finish it, then type /quit to come back here.\n'
             printf 'Note: a free personal Google account no longer works with Gemini.\n'
-            # Its exit status is not used: leaving with /quit may end any way,
-            # and the caller checks signed_in afterwards.
             gemini
-            return 0 ;;
+            return $? ;;
+        existing)
+            printf 'Gemini will use what is already set up on this computer.\n' ;;
         *) return 1 ;;
     esac
 }

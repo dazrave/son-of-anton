@@ -20,7 +20,7 @@ _setup_ai_state() {
 
 _setup_ai_state_text() {
     case "$1" in
-        ready) printf 'ready\n' ;;
+        ready) printf 'set up\n' ;;
         signed_out) printf 'installed - needs sign-in\n' ;;
         missing) printf 'not installed yet\n' ;;
         later) printf 'not available yet\n' ;;
@@ -81,10 +81,48 @@ _setup_ai_run_sign_in() {
     else provider_call "$1" sign_in; fi
 }
 
-# Sign-in step. Needs a good ending AND the AI confirming it is signed in.
+# Moving an AI from its account to a key changes who pays: ask first, plainly.
+# 0 = go ahead (or no change of that kind), 1 = the person said no.
+_setup_ai_switch_ok() {
+    local id="$1" route="$2" label="$3"
+    [ "$route" = key ] && [ "$(routes_get "$id")" = account ] || return 0
+    ui_warn "$label is set to use your account. A key is billed to you by use, on top of any plan you have."
+    ui_confirm 'Switch to a key anyway?' n || { ui_note 'Okay, nothing was changed.'; return 1; }
+}
+
+# After the route is chosen, remember it, so checking and starting use the same
+# credentials. A route that is not chosen is never used.
+_setup_ai_remember_route() {
+    [ -n "$SETUP_AI_ROUTE" ] || return 0
+    routes_set "$1" "$SETUP_AI_ROUTE" || ui_warn 'I could not remember that choice just now.'
+}
+
+# The checkable AIs refresh their (cached) account check; the others have none.
+_setup_ai_refresh() {
+    provider_has "$1" refresh_signin || return 0
+    provider_call "$1" refresh_signin >/dev/null 2>&1
+    return 0
+}
+
+# What was finished, without claiming more than was checked. Nothing here can
+# prove a key or an account works: only a chat can.
+_setup_ai_finished() {
+    local id="$1" label="$2"
+    ui_tick "Sign-in to $label finished."
+    case "$SETUP_AI_ROUTE" in
+        key) ui_tick 'Your key is saved.'; ui_note 'I cannot check a key until you start a chat.' ;;
+        existing) ui_note 'I cannot check this until you start a chat.' ;;
+        *) provider_has "$id" refresh_signin || ui_note 'I cannot check it until you start a chat.' ;;
+    esac
+}
+
+# Sign-in step. Needs a good ending (its own status, never a leftover login)
+# AND the AI's credentials for the chosen route being there.
 _setup_ai_sign_in() {
     local id="$1" label="$2"
     _setup_ai_route "$id" || { ui_note 'No problem. You can sign in later from this list.'; return 1; }
+    _setup_ai_switch_ok "$id" "$SETUP_AI_ROUTE" "$label" || return 1
+    _setup_ai_remember_route "$id"
     ui_say "Next, sign in to $label."
     ui_note 'Follow the steps on screen. Come back here when you are done.'
     if ! _setup_ai_run_sign_in "$id"; then
@@ -94,12 +132,13 @@ _setup_ai_sign_in() {
         return 1
     fi
     hash -r 2>/dev/null
+    _setup_ai_refresh "$id"
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then
-        ui_warn "I could not confirm you are signed in to $label."
+        ui_warn "I could not find a sign-in for $label."
         ui_note 'If you did finish signing in, try again from this list, or pick another AI.'
         return 1
     fi
-    ui_tick "You are signed in to $label."
+    _setup_ai_finished "$id" "$label"
 }
 
 # Make one AI ready: install if missing, sign in if needed. 0 = ready.
@@ -109,11 +148,12 @@ _setup_ai_connect() {
     if ! provider_call "$id" installed; then
         _setup_ai_install "$id" "$label" || return 1
     fi
+    _setup_ai_refresh "$id"
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then
         _setup_ai_sign_in "$id" "$label" || return 1
     fi
     ui_flourish "$label"
-    ui_tick "$label is ready."
+    ui_tick "$label is set up."
     if [ -z "$(config_get DEFAULT_AI)" ] && config_set DEFAULT_AI "$id"; then
         ui_tick "$label is now your usual AI."
     fi
@@ -123,6 +163,7 @@ _setup_ai_connect() {
 # Settings -> Add an AI. 0 = an AI became ready, 1 = nothing new.
 setup_ai_add() {
     local id items ids i def state
+    for id in "${PROVIDER_IDS[@]}"; do _setup_ai_refresh "$id"; done
     while :; do
         items=(); ids=(); def=1
         for id in "${PROVIDER_IDS[@]}"; do

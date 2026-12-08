@@ -38,14 +38,14 @@ assert_eq "$(provider_call antigravity process_names)" 'agy'
 
 # ---- sign-in routes
 t_case 'two routes, account suggested first'
-assert_eq "$(provider_call antigravity sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'account key '
+assert_eq "$(provider_call antigravity sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'account key existing '
 t_case 'every route line has id, label and a note'
 bad=0; while IFS='|' read -r a b c d; do [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -z "$d" ] || bad=1; done < <(provider_call antigravity sign_in_methods)
 assert_eq "$bad" '0'
 t_case 'the account route says free'
 assert_contains "$(provider_call antigravity sign_in_methods | head -n1)" 'free'
 t_case 'the key route says pay as you go'
-assert_contains "$(provider_call antigravity sign_in_methods | tail -n1)" 'pay as you go'
+assert_contains "$(provider_call antigravity sign_in_methods | grep '^key|')" 'pay as you go'
 t_case 'the key variable'
 assert_eq "$(provider_call antigravity key_env)" 'GEMINI_API_KEY'
 t_case 'an unknown route is refused'
@@ -58,33 +58,80 @@ out="$(printf '%s\n' "$KEY" | provider_call antigravity sign_in key 2>&1)"
 assert_not_contains "$out" "$KEY"
 t_case 'and it is saved'
 assert_eq "$(keys_get GEMINI_API_KEY)" "$KEY"
-t_case 'a saved key counts as signed in'
-STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 0
-keys_remove GEMINI_API_KEY
-
-t_case 'signed in when agy usage works'
+routes_set antigravity key
+t_case 'a saved key counts as signed in on the key route'
 provider_call antigravity signed_in; assert_rc $? 0
+routes_set antigravity account
+t_case 'but not on the account route'
+STUB_AGY_SIGNED_IN=0 provider_call antigravity refresh_signin
+provider_call antigravity signed_in; assert_rc $? 1
+keys_remove GEMINI_API_KEY
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+
+# One refresh, then signed_in only reads the cached answer.
+refresh() { STUB_AGY_SIGNED_IN="$1" provider_call antigravity refresh_signin; }
+t_case 'signed in when agy usage works'
+refresh 1; provider_call antigravity signed_in; assert_rc $? 0
 t_case 'signed out when agy usage says to sign in'
-STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 1
+refresh 0; provider_call antigravity signed_in; assert_rc $? 1
 t_case 'a key in the environment alone is not enough'
-GEMINI_API_KEY="$KEY" STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 1
+GEMINI_API_KEY="$KEY" provider_call antigravity signed_in; assert_rc $? 1
 t_case 'a key in the environment plus the gemini provider setting is enough'
 mkdir -p "$HOME/.gemini/antigravity-cli"
 printf '{"modelProvider":"gemini"}\n' >"$HOME/.gemini/antigravity-cli/settings.json"
-GEMINI_API_KEY="$KEY" STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 0
+GEMINI_API_KEY="$KEY" provider_call antigravity signed_in; assert_rc $? 0
 t_case 'the setting alone is not enough'
-STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 1
+provider_call antigravity signed_in; assert_rc $? 1
 t_case 'a short key is not enough'
-GEMINI_API_KEY=abc STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 1
+GEMINI_API_KEY=abc provider_call antigravity signed_in; assert_rc $? 1
 t_case 'malformed settings are not enough'
 printf '{"modelProvider":' >"$HOME/.gemini/antigravity-cli/settings.json"
-GEMINI_API_KEY="$KEY" STUB_AGY_SIGNED_IN=0 provider_call antigravity signed_in; assert_rc $? 1
+GEMINI_API_KEY="$KEY" provider_call antigravity signed_in; assert_rc $? 1
 rm -f "$HOME/.gemini/antigravity-cli/settings.json"
+
+# ---- the cached account check
+cache="$XDG_STATE_HOME/son-of-anton/antigravity-signin"
+t_case 'signed_in never runs agy usage itself (a stub that would say in does not rescue a cached out)'
+refresh 0; : >"$STUB_LOG"
+STUB_AGY_SIGNED_IN=1 provider_call antigravity signed_in; assert_rc $? 1
+t_case 'the cache holds a time and in/out'
+refresh 1; [[ "$(cat "$cache")" =~ ^[0-9]+\ in$ ]] && t_ok || t_bad "$(cat "$cache")"
+t_case 'a stale answer is unknown, not signed out'
+printf '%s out\n' "$(( $(date +%s) - 700 ))" >"$cache"
+provider_call antigravity signed_in; assert_rc $? 0
+t_case 'no cache yet is unknown, not signed out'
+rm -f "$cache"; provider_call antigravity signed_in; assert_rc $? 0
+cat >"$T_TMP/bin/agy" <<'AGY'
+#!/usr/bin/env bash
+[ "${1:-}" = usage ] && { echo 'could not reach the service'; exit 1; }
+exit 0
+AGY
+chmod +x "$T_TMP/bin/agy"
+t_case 'a failure that is not "please sign in" (no network) is unknown, not signed out'
+PATH="$T_TMP/bin:$PATH" provider_call antigravity refresh_signin
+assert_eq "$(cut -d' ' -f2 "$cache")" 'unknown'
+t_case 'and so it does not read as signed out'
+PATH="$T_TMP/bin:$PATH" provider_call antigravity signed_in; assert_rc $? 0
+rm -f "$T_TMP/bin/agy"
+t_case 'the cache file does not hold a key'
+assert_not_contains "$(cat "$cache")" "$KEY"
+
+# ---- a failed account sign-in keeps its status
+cat >"$T_TMP/bin/agy" <<'AGY'
+#!/usr/bin/env bash
+exit "${STUB_ACCOUNT_RC:-0}"
+AGY
+chmod +x "$T_TMP/bin/agy"
+t_case 'a failed account sign-in keeps its own status'
+STUB_ACCOUNT_RC=42 PATH="$T_TMP/bin:$PATH" provider_call antigravity sign_in account >/dev/null 2>&1; assert_rc $? 42
+t_case 'a clean exit is success'
+STUB_ACCOUNT_RC=0 PATH="$T_TMP/bin:$PATH" provider_call antigravity sign_in account >/dev/null 2>&1; assert_rc $? 0
+rm -f "$T_TMP/bin/agy"
 
 # ---- careful mode
 check_args() { provider_call antigravity careful_args "$1" "$2"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$3"; }
 for use in new resume carry_on; do
-    t_case "ask $use uses the default mode (it asks), so no flag"
+    t_case "ask $use has no flag of its own (ask is forced through --settings)"
     check_args ask "$use" ''
     t_case "go $use"; check_args go "$use" '--dangerously-skip-permissions'
 done
@@ -109,7 +156,7 @@ assert_contains "$(provider_call antigravity careful_note go new)" 'without aski
 # ---- commands
 t_case 'new chat'
 provider_call antigravity command new ask '' "$weird" '' 'hello there' "$T_TMP/extra"
-assert_eq "$(joined "${SOA_CMD[@]}")" "agy|--add-dir=$T_TMP/extra|--prompt-interactive=hello there"
+assert_eq "$(joined "${SOA_CMD[@]}")" "agy|--settings={\"agentMode\":\"\"}|--add-dir=$T_TMP/extra|--prompt-interactive=hello there"
 t_case 'command records the folder to run in'
 assert_eq "$SOA_CMD_CWD" "$weird"
 t_case 'new chat in go mode, no prompt'
@@ -117,7 +164,7 @@ provider_call antigravity command new go '' "$T_TMP" '' ''
 assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--dangerously-skip-permissions'
 t_case 'carry on continues the latest chat'
 provider_call antigravity command carry_on ask '' "$T_TMP" '' 'again'
-assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--continue|--prompt-interactive=again'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--continue|--settings={"agentMode":""}|--prompt-interactive=again'
 t_case 'carry on with an extra folder is refused, not dropped'
 out="$(provider_call antigravity command carry_on ask '' "$T_TMP" '' '' "$T_TMP/extra" 2>&1)"; rc=$?
 assert_rc "$rc" 1
@@ -137,14 +184,30 @@ t_case 'extra options sit before the prompt'
 SOA_EXTRA_OPTS=(--sandbox)
 provider_call antigravity command new ask '' "$T_TMP" '' 'hi'
 SOA_EXTRA_OPTS=()
-assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--sandbox|--prompt-interactive=hi'
-t_case 'with a saved key, key mode is asked for this run only'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--settings={"agentMode":""}|--sandbox|--prompt-interactive=hi'
 printf '%s\n' "$KEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
+t_case 'a key saved for Gemini does not switch Antigravity to key billing (no route chosen)'
 provider_call antigravity command new ask '' "$T_TMP" '' 'hi'
-assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--settings={"modelProvider":"gemini"}|--prompt-interactive=hi'
+assert_not_contains "$(joined "${SOA_CMD[@]}")" 'modelProvider'
+routes_set antigravity account
+t_case 'nor on the account route'
+provider_call antigravity command new ask '' "$T_TMP" '' 'hi'
+assert_not_contains "$(joined "${SOA_CMD[@]}")" 'modelProvider'
+routes_set antigravity key
+t_case 'on the key route, key mode and ask mode are asked for this run only'
+provider_call antigravity command new ask '' "$T_TMP" '' 'hi'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--settings={"agentMode":"","modelProvider":"gemini"}|--prompt-interactive=hi'
+t_case 'go mode on the key route sets only the provider'
+provider_call antigravity command new go '' "$T_TMP" '' 'hi'
+assert_eq "$(joined "${SOA_CMD[@]}")" 'agy|--dangerously-skip-permissions|--settings={"modelProvider":"gemini"}|--prompt-interactive=hi'
 t_case 'and the key itself is not in the command'
 case "$(joined "${SOA_CMD[@]}")" in *"$KEY"*) t_bad 'key in command' ;; *) t_ok ;; esac
+t_case 'keys_run_with hands the key over (ENVSET marker required) on the key route'
+: >"$STUB_LOG"
+provider_call antigravity command new ask '' "$T_TMP" '' 'hi' && keys_run_with antigravity "${SOA_CMD[@]}"
+assert_contains "$(t_stub_log)" 'ENVSET=GEMINI_API_KEY'
 keys_remove GEMINI_API_KEY
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
 
 danger=(--dangerously-skip-permissions --mode=auto -p --add-dir=/ -- --settings=x)
 for action in new carry_on; do
