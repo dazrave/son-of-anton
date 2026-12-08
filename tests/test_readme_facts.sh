@@ -458,7 +458,7 @@ t_only_stubs none-wanted
 drive setup_wizard_ai_step '0'; assert_rc "$DRIVE_RC" 1
 
 t_case 'setup controls: A shortcut: Enter says yes and makes it'
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+printf '#!/bin/sh\nexit 0\n' | t_stub xterm
 # shellcheck disable=SC2031
 export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
 drive_here setup_shortcut_step '\n'
@@ -660,7 +660,7 @@ t_case 'README drift: "checked for completeness" anywhere is caught'
 shortcut_label_check() {   # prints the Name= line of the shortcut the real step makes
     local desk="$XDG_DATA_HOME/applications/son-of-anton.desktop"
     rm -f "$desk"
-    printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+    printf '#!/bin/sh\nexit 0\n' | t_stub xterm
     # shellcheck disable=SC2030
     ( export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
       if [ -n "${1:-}" ]; then

@@ -11,15 +11,13 @@ export SOA_PROVIDERS_DIR="$SOA_ROOT/providers"
 t_break_tools() {
     local mode="$1" name
     for name in claude codex gemini grok agy antigravity; do
-        rm -f "$T_TMP/bin/$name"
         if [ "$mode" = hang ]; then
-            printf '#!/usr/bin/env bash\nsleep 40\nexit 1\n' >"$T_TMP/bin/$name"
+            printf '#!/usr/bin/env bash\nsleep 40\nexit 1\n' | t_stub "$name"
         else
-            printf '#!/usr/bin/env bash\necho broken >&2\nexit 1\n' >"$T_TMP/bin/$name"
+            printf '#!/usr/bin/env bash\necho broken >&2\nexit 1\n' | t_stub "$name"
         fi
-        chmod +x "$T_TMP/bin/$name"
     done
-    ln -sf "$T_JQ" "$T_TMP/bin/jq"
+    t_wrap_tool "$T_JQ" "$T_TMP/bin" jq
     # The command log: any call of a stub would leave a line here.
     : >"$T_TMP/calls"
 }
@@ -44,7 +42,7 @@ t_case 'D2: and it did not wait for the hang'
 
 t_case 'D2: the self-check never starts any AI tool (no tool is run at all)'
 for name in claude codex gemini grok agy antigravity; do
-    printf '#!/usr/bin/env bash\necho "%s" >>"%s/calls"\nexit 1\n' "$name" "$T_TMP" >"$T_TMP/bin/$name"
+    printf '#!/usr/bin/env bash\necho "%s" >>"%s/calls"\nexit 1\n' "$name" "$T_TMP" | t_stub "$name"
 done
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"
 assert_eq "$(cat "$T_TMP/calls")" ''

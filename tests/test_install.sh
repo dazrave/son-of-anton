@@ -15,32 +15,25 @@ mk_world() {
     local dir f name hide t
     t_sandbox
     mkdir -p "$T_TMP/sys" "$T_TMP/real"
-    for dir in /usr/bin /bin; do
-        for f in "$dir"/*; do
-            name="${f##*/}"
-            case " $HIDE " in *" $name "*) continue ;; esac
-            [ -e "$T_TMP/sys/$name" ] || [ -L "$T_TMP/sys/$name" ] || ln -s "$f" "$T_TMP/sys/$name"
-        done
-    done
+    # shellcheck disable=SC2086
+    t_mirror_tools "$T_TMP/sys" $HIDE
     # curl never touches the network here: it logs and writes a dummy file.
-    printf '#!/usr/bin/env bash\necho "curl $*" >>"$PM_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && printf KEY >"$2"; shift; done\nexit 0\n' >"$T_TMP/real/curl"
-    chmod +x "$T_TMP/real/curl"
+    printf '#!/usr/bin/env bash\necho "curl $*" >>"$PM_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && printf KEY >"$2"; shift; done\nexit 0\n' | t_stub_in "$T_TMP/real" curl
     # gh is always a stub: the real one writes its own state under HOME when run.
-    printf '#!/bin/sh\necho "gh version 2.0.0"\n' >"$T_TMP/real/gh"; chmod +x "$T_TMP/real/gh"
+    printf '#!/bin/sh\necho "gh version 2.0.0"\n' | t_stub_in "$T_TMP/real" gh
     for hide in git jq; do
         f="$(command -v "$hide" 2>/dev/null)"
         [ "$hide" = jq ] && f="$T_JQ"
-        if [ -n "$f" ]; then ln -s "$f" "$T_TMP/real/$hide"
-        else printf '#!/bin/sh\nexit 0\n' >"$T_TMP/real/$hide"; chmod +x "$T_TMP/real/$hide"; fi
+        if [ -n "$f" ]; then t_wrap_tool "$f" "$T_TMP/real" "$hide"
+        else printf '#!/bin/sh\nexit 0\n' | t_stub_in "$T_TMP/real" "$hide"; fi
     done
     # wget stub: logs, and writes a dummy key to the file named by -O.
-    printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nexit 0\n' >"$T_TMP/real/wget"
-    chmod +x "$T_TMP/real/wget"
-    for hide in node npm; do printf '#!/bin/sh\necho v20.0.0\n' >"$T_TMP/real/$hide"; chmod +x "$T_TMP/real/$hide"; done
+    printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nexit 0\n' | t_stub_in "$T_TMP/real" wget
+    for hide in node npm; do printf '#!/bin/sh\necho v20.0.0\n' | t_stub_in "$T_TMP/real" "$hide"; done
     rm -f "$T_TMP/bin/jq"
     export PM_LOG="$T_TMP/pm.log"
     # rpm is never needed; if anything probes it, the log shows it.
-    printf '#!/bin/sh\necho "rpm $*" >>"$PM_LOG"\nexit 0\n' >"$T_TMP/bin/rpm"; chmod +x "$T_TMP/bin/rpm"
+    printf '#!/bin/sh\necho "rpm $*" >>"$PM_LOG"\nexit 0\n' | t_stub rpm
     : >"$PM_LOG"
     # Like a stock Ubuntu: the login profile reads .bashrc.
     printf '[ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$HOME/.profile"
@@ -49,10 +42,10 @@ mk_world() {
     : >"$T_ANS"
 }
 
-# A package-manager stub: logs its words; "installing" links the real tool.
+# A package-manager stub: logs its words; "installing" copies in the real tool's wrapper.
 mk_pm() {
     local name="$1"
-    cat >"$T_TMP/bin/$name" <<EOF
+    t_stub "$name" <<EOF
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$PM_LOG"
 [ -n "\${STDIN_DUMP:-}" ] && cat >>"\$STDIN_DUMP"
@@ -65,29 +58,26 @@ case " \$* " in *" install "*|*" -S "*)
             nodejs|node) t=node ;; npm) t=npm ;; github-cli) t=gh ;; -*|install|bash) continue ;;
             *) t="\$p" ;;
         esac
-        [ -e "$T_TMP/real/\$t" ] && ln -sf "$T_TMP/real/\$t" "$T_TMP/bin/\$t"
+        [ -e "$T_TMP/real/\$t" ] && { rm -f "$T_TMP/bin/\$t"; cp "$T_TMP/real/\$t" "$T_TMP/bin/\$t"; }
     done ;;
 esac
 exit 0
 EOF
-    chmod +x "$T_TMP/bin/$name"
 }
 
 mk_sudo() {
     # Only the package-manager stubs run; anything else (mkdir, cp ...) is just logged.
     # "sudo tee FILE" keeps what it was given in captured/ (nothing real is written).
-    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\nif [ "$1" = tee ]; then mkdir -p "%s/captured"; cat >"%s/captured/${2##*/}"; exit 0; fi\n[ -x "%s/bin/$1" ] && exec "$@"\nexit 0\n' "$T_TMP" "$T_TMP" "$T_TMP" >"$T_TMP/bin/sudo"
-    chmod +x "$T_TMP/bin/sudo"
+    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\nif [ "$1" = tee ]; then mkdir -p "%s/captured"; cat >"%s/captured/${2##*/}"; exit 0; fi\n[ -x "%s/bin/$1" ] && exec "$@"\nexit 0\n' "$T_TMP" "$T_TMP" "$T_TMP" | t_stub sudo
 }
 
 mk_apt() {
     mk_pm apt-get
     mk_pm apt
-    ln -sf "$T_TMP/real/wget" "$T_TMP/bin/wget"
-    printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\necho amd64\n' >"$T_TMP/bin/dpkg"; chmod +x "$T_TMP/bin/dpkg"
+    rm -f "$T_TMP/bin/wget"; cp "$T_TMP/real/wget" "$T_TMP/bin/wget"
+    printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\necho amd64\n' | t_stub dpkg
     # What "apt-cache policy gh" says; APT_POLICY_URL says where the candidate comes from.
-    printf '#!/usr/bin/env bash\nprintf "gh:\\n  Installed: (none)\\n  Candidate: 2.40\\n  Version table:\\n     2.40 500\\n        500 %%s stable/main amd64 Packages\\n" "${APT_POLICY_URL:-https://cli.github.com/packages}"\n' >"$T_TMP/bin/apt-cache"
-    chmod +x "$T_TMP/bin/apt-cache"
+    printf '#!/usr/bin/env bash\nprintf "gh:\\n  Installed: (none)\\n  Candidate: 2.40\\n  Version table:\\n     2.40 500\\n        500 %%s stable/main amd64 Packages\\n" "${APT_POLICY_URL:-https://cli.github.com/packages}"\n' | t_stub apt-cache
     mk_sudo
 }
 
@@ -95,7 +85,7 @@ answers() { printf '%s\n' "$@" >"$T_ANS"; }
 
 # Run install.sh with a clean, stubbed world. Output in IO, status in IRC.
 run_install() {
-    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" \
+    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" \
         SOA_REPO_URL="$T_TMP/origin.git" SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm \
         SOA_FAST=1 SHELL=/bin/bash "${EXTRA_ENV[@]}" bash "$INSTALL" "$@" </dev/null 2>&1)"
     IRC=$?
@@ -204,7 +194,7 @@ t_cleanup
 # ---------------------------------------------------------------- piped from curl
 mk_world; mk_apt
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" NO_COLOR=1 LC_ALL=C.UTF-8 SHELL=/bin/bash bash -s -- --no-start <"$INSTALL" 2>&1)"
 IRC=$?
 t_case 'works when the script itself arrives on standard input'
@@ -215,14 +205,14 @@ t_cleanup
 
 # ---------------------------------------------------------------- no terminal to ask on
 mk_world; mk_apt
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --no-start </dev/null 2>&1)"
 IRC=$?
 t_case 'no terminal and no --yes: explains instead of guessing'
 assert_contains "$IO" '--yes'
 t_case 'no terminal: nothing installed'
 assert_eq "$(cat "$PM_LOG")" ''
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --yes --no-start </dev/null 2>&1)"
 t_case '--yes works with no terminal'
 assert_file "$HOME/.local/bin/soa"
@@ -306,7 +296,7 @@ t_cleanup
 
 # ---------------------------------------------------------------- bash version
 mk_world; mk_apt
-printf '#!/bin/sh\nexit 1\n' >"$T_TMP/bin/old-bash"; chmod +x "$T_TMP/bin/old-bash"
+printf '#!/bin/sh\nexit 1\n' | t_stub old-bash
 EXTRA_ENV=(SOA_BASH=old-bash)
 answers y
 run_install --no-start
@@ -316,8 +306,8 @@ t_cleanup
 
 mk_world; mk_pm brew
 mkdir -p "$T_TMP/brewprefix/bin"
-printf '#!/bin/sh\nexit 1\n' >"$T_TMP/bin/old-bash"; chmod +x "$T_TMP/bin/old-bash"
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/brewprefix/bin/bash"; chmod +x "$T_TMP/brewprefix/bin/bash"
+printf '#!/bin/sh\nexit 1\n' | t_stub old-bash
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$T_TMP/brewprefix/bin" bash
 EXTRA_ENV=(SOA_BASH=old-bash SOA_UNAME=Darwin BREW_PREFIX="$T_TMP/brewprefix")
 answers y
 run_install --no-start
@@ -364,7 +354,7 @@ cut_ok=1
 for ((n = 0; n < ${#last_line}; n++)); do
     : >"$PM_LOG"
     body="$(head -n -1 "$INSTALL"; printf '%s' "${last_line:0:n}")"
-    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
         bash -s -- --yes <<<"$body" 2>&1)"
     if [ -s "$PM_LOG" ] || [ -e "$HOME/.local" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; printf 'ran when cut at %s: %s\n' "$n" "$out" | head -3; fi
 done
@@ -373,7 +363,7 @@ assert_eq "$cut_ok" 1
 cut_ok=1
 for lines in 12 40 120 200; do
     : >"$PM_LOG"
-    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
     if [ -s "$PM_LOG" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; fi
 done
 t_case 'a download cut off at a line boundary runs nothing'
@@ -409,15 +399,17 @@ t_case 'the paused marker is gone'
 [ ! -e "$SD/updates-paused" ] && [ ! -e "$SD/bad-update" ] && t_ok || t_bad 'still there'
 
 # D2: the person's own AI tools being broken never makes a healthy copy look damaged.
+mkdir -p "$T_TMP/brokenai"
 for ai in claude codex gemini grok agy antigravity; do
-    printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/$ai"; chmod +x "$T_TMP/bin/$ai"
+    printf '#!/usr/bin/env bash\nexit 1\n' | t_stub_in "$T_TMP/brokenai" "$ai"
 done
+EXTRA_PATH="$T_TMP/brokenai"
 run_install --no-start
 t_case 'every AI tool broken: a healthy copy is still called healthy'
 assert_contains "$IO" 'already downloaded and healthy'
 t_case 'every AI tool broken: nothing is moved aside'
 assert_eq "$(find "$HOME/.local/share" -maxdepth 1 -name 'son-of-anton.backup-*' | wc -l | tr -d ' ')" 0
-for ai in claude codex gemini grok agy antigravity; do rm -f "$T_TMP/bin/$ai"; done
+EXTRA_PATH=''
 
 rm -f "$INST/bin/soa"
 : >"$SD/updates-paused"
@@ -541,7 +533,7 @@ assert_contains "$(cat "$PM_LOG")" 'sudo apt install gh -y'
 t_cleanup
 
 mk_world; mk_apt
-printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 1\n' >"$T_TMP/bin/dpkg"
+printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 1\n' | t_stub dpkg
 answers y
 run_install --no-start
 t_case 'apt: if the architecture cannot be found it STOPS (no amd64 fallback, no source written)'
@@ -553,7 +545,7 @@ assert_contains "$IO" 'could not be installed'
 assert_rc "$IRC" 0
 t_cleanup
 mk_world; mk_apt
-printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 0\n' >"$T_TMP/bin/dpkg"
+printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 0\n' | t_stub dpkg
 answers y
 run_install --no-start
 t_case 'apt: an empty architecture also stops'
@@ -658,19 +650,19 @@ t_cleanup
 
 # D8: --min N: an older Node does not count, and what gets installed is checked.
 mk_world; mk_apt
-printf '#!/bin/sh\necho v18.19.0\n' >"$T_TMP/bin/node"; cp "$T_TMP/bin/node" "$T_TMP/real/node"; printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/npm"; chmod +x "$T_TMP/bin/node" "$T_TMP/bin/npm"
+printf '#!/bin/sh\necho v18.19.0\n' | t_stub node; printf '#!/bin/sh\necho v18.19.0\n' | t_stub_in "$T_TMP/real" node; printf '#!/bin/sh\nexit 0\n' | t_stub npm
 answers y
 run_install --only node --min 20
 t_case 'only node --min 20 with Node 18 that stays old: the package manager is tried'
 assert_contains "$(cat "$PM_LOG")" 'install -y nodejs npm'
 t_case 'only node --min 20 with Node 18 that stays old: plain words, fails, no "Node is installed"'
 [ "$IRC" -ne 0 ] && [[ "$IO" == *'older Node than this AI needs'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"
-printf '#!/bin/sh\necho v20.0.0\n' >"$T_TMP/bin/node"
+printf '#!/bin/sh\necho v20.0.0\n' | t_stub node
 : >"$PM_LOG"
 run_install --only node --min 20
 t_case 'only node --min 20 with exactly Node 20: nothing installed, succeeds'
 [ "$IRC" -eq 0 ] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC"
-printf '#!/bin/sh\necho nonsense\n' >"$T_TMP/bin/node"
+printf '#!/bin/sh\necho nonsense\n' | t_stub node
 run_install --only node --min 20
 t_case 'only node --min 20 with a garbage Node answer: counts as too old'
 [ -s "$PM_LOG" ] && t_ok || t_bad 'nothing tried'
@@ -710,7 +702,7 @@ mk_world; mk_apt
 printf '# mine\n' >"$HOME/.zshrc"
 printf '\nexport PATH="$HOME/.local/bin:$PATH"  # added by Son of Anton\n' >"$HOME/.bashrc"
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/usr/bin/zsh bash "$INSTALL" --no-start </dev/null 2>&1)"
 t_case 'a bash mark does not stop zsh being set up (checked per file)'
 assert_contains "$(cat "$HOME/.zshrc")" 'added by Son of Anton'
@@ -907,12 +899,12 @@ foreign_case 'scan: a very large repo file mentioning gh-cli near the top'
 
 mk_world; mk_apt
 mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
-printf '#!/bin/sh\nexit 2\n' >"$T_TMP/bin/ls"; chmod +x "$T_TMP/bin/ls"
+printf '#!/bin/sh\nexit 2\n' | t_stub ls
 foreign_case 'scan: a listing command that errors counts as a trace'
 
 mk_world; mk_apt
 mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"; printf 'harmless\n' >"$T_TMP/etc/etc/apt/sources.list.d/x.list"
-printf '#!/bin/sh\ncase "$*" in *-aqiE*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n' >"$T_TMP/bin/grep"; chmod +x "$T_TMP/bin/grep"
+printf '#!/bin/sh\ncase "$*" in *-aqiE*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n' | t_stub grep
 foreign_case 'scan: a reading command that errors counts as a trace'
 
 # A large folder, with the system's temporary folder unusable (no temp files can
@@ -955,7 +947,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 mk_world; mk_pm dnf; mk_sudo
 mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf 'harmless\n' >"$T_TMP/etc/etc/yum.repos.d/a.repo"
-printf '#!/bin/sh\ncase "$*" in *yum.repos.d*) echo a.repo; exit 1 ;; esac\nexec /usr/bin/ls "$@"\n' >"$T_TMP/bin/ls"; chmod +x "$T_TMP/bin/ls"
+printf '#!/bin/sh\ncase "$*" in *yum.repos.d*) echo a.repo; exit 1 ;; esac\nexec /usr/bin/ls "$@"\n' | t_stub ls
 foreign_case 'scan: a listing that fails part-way counts as a trace'
 
 # A folder that can be listed but not entered (0400): its entries cannot be seen, so it is a trace.
@@ -971,7 +963,7 @@ fi
 
 # The temporary key file does not outlive an interrupted install (round 6).
 mk_world; mk_apt
-printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nkill -TERM "$PPID"\nsleep 1\nexit 0\n' >"$T_TMP/bin/wget"; chmod +x "$T_TMP/bin/wget"
+printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nkill -TERM "$PPID"\nsleep 1\nexit 0\n' | t_stub wget
 answers y
 run_install --no-start
 t_case 'interrupted during the key download (TERM): the temporary key file is gone'
@@ -1082,7 +1074,7 @@ rm -f "$T_TMP/bin/jq"
 run_install --check
 t_case '--check: a missing helper is not healthy'
 [ "$IRC" -ne 0 ] && [[ "$IO" == *'jq is missing'* ]] && t_ok || t_bad "rc=$IRC"
-ln -s "$T_TMP/real/jq" "$T_TMP/bin/jq"
+rm -f "$T_TMP/bin/jq"; cp "$T_TMP/real/jq" "$T_TMP/bin/jq"
 rm -f "$HOME/.local/share/son-of-anton/bin/soa"
 run_install --check
 t_case '--check: a damaged launcher is not healthy and says how to repair'

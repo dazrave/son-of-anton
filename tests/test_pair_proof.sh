@@ -15,7 +15,7 @@ brain="$HOME/Work/brain"
 project="$HOME/Work/my site's \"code\" & more"
 mkdir -p "$brain" "$project"
 config_set BRAIN_DIR "$brain"
-ln -s "$SOA_ROOT/bin/soa" "$T_TMP/bin/soa"
+t_wrap_tool "$SOA_ROOT/bin/soa" "$T_TMP/bin" soa
 export SOA_TEST_PROJECT="$project"
 
 # One stub for both AIs. "claude" without -p is the main AI; "claude -p" and
@@ -135,11 +135,10 @@ mkdir "$brain/handoff/OPINION-brain.md"
 soa second-opinion --ai claude --ask ask.md >/dev/null 2>&1; assert_rc $? 2
 rmdir "$brain/handoff/OPINION-brain.md"
 t_case 'a failed save is an error, not a success, and the answer is still shown'
-cat >"$T_TMP/bin/mv" <<'MV'
+t_stub mv <<'MV'
 #!/usr/bin/env bash
 exit 1
 MV
-chmod +x "$T_TMP/bin/mv"
 out="$(soa second-opinion --ai claude --ask ask.md 2>&1)"; rc=$?
 rm -f "$T_TMP/bin/mv"
 [ "$rc" -eq 1 ] && [[ "$out" == *'I could not save the answer'* ]] && [[ "$out" == *'on: Check this.'* ]] && [ ! -e "$brain/handoff/OPINION-brain.md" ] && t_ok || t_bad "rc=$rc $out"

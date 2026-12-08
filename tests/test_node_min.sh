@@ -10,21 +10,14 @@ providers_load
 
 # A PATH with every system tool except node and npm.
 mkdir -p "$T_TMP/nonode"
-for _d in /usr/local/bin /usr/bin /bin; do
-    for _f in "$_d"/*; do
-        case "${_f##*/}" in node|npm|nodejs) continue ;; esac
-        [ -L "$T_TMP/nonode/${_f##*/}" ] || ln -s "$_f" "$T_TMP/nonode/${_f##*/}"
-    done
-done
-SAVE_PATH="$PATH"
+t_mirror_tools "$T_TMP/nonode" node npm nodejs
+SAVE_PATH="$HOME/.local/bin:$PATH"
 
 set_node() { # set_node OUTPUT-OR-"missing"
-    rm -f "$T_TMP/bin/node" "$T_TMP/bin/npm"
     export PATH="$SAVE_PATH"
-    [ "$1" = missing ] && { export PATH="$T_TMP/bin:$HOME/.local/bin:$T_TMP/nonode"; return 0; }
-    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$1" >"$T_TMP/bin/node"
-    chmod +x "$T_TMP/bin/node"
-    printf '#!/usr/bin/env bash\nexit 0\n' >"$T_TMP/bin/npm"; chmod +x "$T_TMP/bin/npm"
+    [ "$1" = missing ] && { export PATH="$HOME/.local/bin:$T_TMP/nonode"; return 0; }
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$1" | t_stub node
+    printf '#!/usr/bin/env bash\nexit 0\n' | t_stub npm
 }
 
 t_case 'declared minimums: Codex 16, Gemini 20 (npm engines field)'
@@ -52,7 +45,6 @@ lib="$HOME/.local/lib/node_modules/@google/gemini-cli/bin"
 mkdir -p "$lib" "$HOME/.local/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$lib/gemini"; chmod +x "$lib/gemini"
 ln -sf "$lib/gemini" "$HOME/.local/bin/gemini"
-export PATH="$HOME/.local/bin:$PATH"; SAVE_PATH="$PATH"
 
 set_node v18.19.0
 t_case 'our Gemini with Node 18: not counted as installed'
@@ -70,9 +62,10 @@ t_case 'our Gemini with no node: not installed'
 prov_gemini_installed && t_bad 'installed' || t_ok
 set_node v18.19.0
 t_case 'a Gemini installed another way is not judged by launcher Node'
-rm -f "$HOME/.local/bin/gemini"; printf '#!/usr/bin/env bash\nexit 0\n' >"$T_TMP/bin/gemini"; chmod +x "$T_TMP/bin/gemini"
+mkdir -p "$T_TMP/foreign"; printf '#!/usr/bin/env bash\nexit 0\n' | t_stub_in "$T_TMP/foreign" gemini
+ln -sf "$T_TMP/foreign/gemini" "$HOME/.local/bin/gemini"
 prov_gemini_installed && t_ok || t_bad 'refused'
-rm -f "$T_TMP/bin/gemini"; ln -sf "$lib/gemini" "$HOME/.local/bin/gemini"
+ln -sf "$lib/gemini" "$HOME/.local/bin/gemini"
 
 # ---- the offer: says so plainly, uses the existing route with the minimum
 mkdir -p "$T_TMP/root"
@@ -94,7 +87,7 @@ set_node v22.0.0
 (SOA_ROOT="$T_TMP/root"; soa_need_node 20 </dev/null >/dev/null 2>&1) && assert_eq "$(cat "$T_TMP/install.log")" '' || t_bad 'refused'
 t_case 'an update of our Gemini with Node 18 is refused in plain words, no npm run'
 set_node v18.19.0
-printf '#!/usr/bin/env bash\necho npm-ran >>"%s/npm.log"\n' "$T_TMP" >"$T_TMP/bin/npm"; chmod +x "$T_TMP/bin/npm"
+printf '#!/usr/bin/env bash\necho npm-ran >>"%s/npm.log"\n' "$T_TMP" | t_stub npm
 out="$(prov_gemini_update 2>&1)"; rc=$?
 assert_eq "$rc:$([ -e "$T_TMP/npm.log" ] && echo ran || echo clean)" '1:clean'
 t_case 'the refusal says Node'

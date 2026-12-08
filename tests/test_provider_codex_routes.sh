@@ -25,7 +25,7 @@ build() { provider_call codex command new ask '' "$T_TMP/proj" '' 'hi' 2>&1; }
 # A Codex that records what login --with-api-key was given on standard input
 # (in a file only this test reads), and the key variables it can see on a run.
 mkcodex() {
-    cat >"$T_TMP/bin/codex" <<'EOS'
+    t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
     --version) echo 'codex-cli 9.9.9'; exit 0 ;;
@@ -44,7 +44,7 @@ esac
 } >>"$STUB_LOG"
 exit "${STUB_CHAT_RC:-0}"
 EOS
-    chmod +x "$T_TMP/bin/codex"; hash -r
+    hash -r
     export STUB_STDIN="$T_TMP/stdin.seen"
 }
 
@@ -202,8 +202,7 @@ REALPATH_="${PATH#"$T_TMP/bin:"}"
 for tool in jq cat grep sed awk head python3; do
     real="$(PATH="$REALPATH_" command -v "$tool" 2>/dev/null)" || continue
     rm -f "$T_TMP/bin/$tool"
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" >"$T_TMP/bin/$tool"
-    chmod +x "$T_TMP/bin/$tool"
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" | t_stub "$tool"
 done
 hash -r
 CFGSECRET='sk-CONFIGSECRETbbbbbbbbbbbbbbbbbbbb'
@@ -244,7 +243,7 @@ assert_eq "$rc1$rc2" '00'
 t_case 'and no config file was opened by either'
 assert_not_contains "$(cat "$SHIMLOG")" 'config.toml'
 for tool in jq cat grep sed awk head python3; do rm -f "$T_TMP/bin/$tool"; done
-[ -n "$T_JQ" ] && ln -s "$T_JQ" "$T_TMP/bin/jq"; hash -r
+[ -n "$T_JQ" ] && t_wrap_tool "$T_JQ" "$T_TMP/bin" jq; hash -r
 rm -f "$CODEX_DIR/config.toml"
 
 # ---- the limit is said once, in plain words, when account or key is chosen
@@ -288,7 +287,7 @@ for u in CODEX_HOME_NOTE OPENAI_WORKLOAD_IDENTITY_CONTEXT; do
 done
 
 # ---- the sign-in command and the status checks run with the SAME environment as a chat
-cat >"$T_TMP/bin/codex" <<'EOS'
+t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
 seen=''
@@ -298,7 +297,7 @@ echo "CMD=$* SEEN=$seen" >>"$STUB_LOG"
 [ "${1:-} ${2:-}" = 'login status' ] && exit "${STUB_STATUS_RC:-0}"
 exit 0
 EOS
-chmod +x "$T_TMP/bin/codex"; hash -r
+hash -r
 export T_LISTED="${STRIP[*]} OPENAI_WORKLOAD_IDENTITY_CONTEXT"
 all_set() { local v; for v in $T_LISTED; do export "$v=x"; done; }
 run_all_set() ( all_set; "$@" )

@@ -174,18 +174,17 @@ t_case 'without jq a saved sign-in cannot be confirmed'
 printf '{"refresh_token":"r"}\n' >"$creds"
 OLD_PATH="$PATH"; _t_hide_jq
 provider_call gemini signed_in; assert_rc $? 1
-export PATH="$OLD_PATH"; ln -sf "$T_JQ" "$T_TMP/bin/jq"
+export PATH="$OLD_PATH"; t_wrap_tool "$T_JQ" "$T_TMP/bin" jq
 rm -f "$creds"
 t_case 'GEMINI_CLI_HOME moves the folder that is checked'
 mkdir -p "$T_TMP/other/.gemini"; printf '{"refresh_token":"r"}\n' >"$T_TMP/other/.gemini/oauth_creds.json"
 GEMINI_CLI_HOME="$T_TMP/other" provider_call gemini signed_in; assert_rc $? 0
 
-cat >"$T_TMP/bin/npm" <<'NPM'
+t_stub npm <<'NPM'
 #!/usr/bin/env bash
 printf 'NPM'; printf ' %s' "$@"; printf '\n'
 NPM
-printf '#!/bin/sh\necho v22.0.0\n' >"$T_TMP/bin/node"
-chmod +x "$T_TMP/bin/npm" "$T_TMP/bin/node"
+printf '#!/bin/sh\necho v22.0.0\n' | t_stub node
 # Core's Node helpers: installs and updates go under ~/.local (no admin rights)
 # and only for the copy that runs (see test_gemini_copy.sh for the full set).
 t_case 'install uses the official npm package, under the launcher prefix'
@@ -202,7 +201,7 @@ rm -f "$HOME/.local/bin/gemini" "$T_TMP/bin/node"
 rm -f "$T_TMP/bin/npm"
 # Hide every real npm so nothing is ever installed for real.
 mkdir -p "$T_TMP/nonpm"
-for f in /usr/bin/* /bin/*; do [ "${f##*/}" = npm ] || ln -sf "$f" "$T_TMP/nonpm/${f##*/}" 2>/dev/null; done
+t_mirror_tools "$T_TMP/nonpm" npm
 OLD_PATH="$PATH"; export PATH="$T_TMP/bin:$T_TMP/nonpm"
 t_case 'install without Node says so plainly and fails'
 out="$(provider_call gemini install 2>&1)"; rc=$?
@@ -306,11 +305,10 @@ t_case 'the existing route recognises every cloud variable it relies on, declare
 assert_eq "$(provider_call gemini key_env)" 'GEMINI_API_KEY'
 
 # ---- a failed account sign-in keeps its status
-cat >"$T_TMP/bin/gemini" <<'G'
+t_stub gemini <<'G'
 #!/usr/bin/env bash
 exit "${STUB_ACCOUNT_RC:-0}"
 G
-chmod +x "$T_TMP/bin/gemini"
 t_case 'a failed account sign-in keeps its own status'
 STUB_ACCOUNT_RC=42 provider_call gemini sign_in account >/dev/null 2>&1; assert_rc $? 42
 t_case 'a clean exit is success'
@@ -350,11 +348,10 @@ t_case 'key route: another key variable (GOOGLE_API_KEY) is removed, the saved k
 routes_set gemini key
 out="$(GOOGLE_API_KEY=other-stray-key-value-123456 GOOGLE_GENAI_USE_VERTEXAI=true envseen)"
 assert_contains "$out" 'ENVSET=GEMINI_API_KEY'
-cat >"$T_TMP/bin/gemini" <<'G'
+t_stub gemini <<'G'
 #!/usr/bin/env bash
 printf 'G=%s V=%s K=%s\n' "${GOOGLE_API_KEY:-}" "${GOOGLE_GENAI_USE_VERTEXAI:-}" "${GEMINI_API_KEY:+set}"
 G
-chmod +x "$T_TMP/bin/gemini"
 t_case 'key route: the child really sees no GOOGLE_API_KEY or Vertex flag'
 assert_contains "$(GOOGLE_API_KEY=x-stray GOOGLE_GENAI_USE_VERTEXAI=true keys_run_with gemini gemini)" 'G= V= K=set'
 routes_set gemini existing
@@ -395,7 +392,8 @@ for r in key account existing; do
     assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
 done
 t_case 'tracing is restored for the caller'
-set -x; provider_call gemini signed_in 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'lost' ;; esac
+exec 8>/dev/null; BASH_XTRACEFD=8; set -x; provider_call gemini signed_in 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'lost' ;; esac
+unset BASH_XTRACEFD; exec 8>&-
 rm -f "$HOME/.gemini/oauth_creds.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove GEMINI_API_KEY
 
 # ---- the effective sign-in type across Gemini's four layers

@@ -9,11 +9,33 @@ permissions:
 
 jobs:
   test:
+    name: test (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Install shellcheck
         run: sudo apt-get update -q && sudo apt-get install -y -q shellcheck jq
-      - name: Run checks and tests
-        run: bash tests/run.sh
+      - name: Run checks and tests (one share of the test files; share 1 also runs syntax and shellcheck)
+        run: bash tests/run.sh --shard ${{ matrix.shard }}/4
+
+  windows:
+    name: windows (real PowerShell checks)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep the files byte for byte (the checks look at line endings).
+      - name: Do not convert line endings on checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Run the Windows installer checks
+        env:
+          SOA_TEST_WINDOWS: "1"
+        run: bash tests/test_install_windows.sh

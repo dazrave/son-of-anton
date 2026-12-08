@@ -173,7 +173,7 @@ t_case 'update runs: grok update'
 assert_contains "$(provider_call grok update)" 'grok updated'
 
 # Install: the official installer is downloaded to a file, then run.
-cat >"$T_TMP/bin/curl" <<'CURL'
+t_stub curl <<'CURL'
 #!/usr/bin/env bash
 out=''; url=''
 while [ $# -gt 0 ]; do
@@ -189,7 +189,6 @@ printf 'CURL %s\n' "$url" >>"$STUB_LOG"
 } >"$out"
 exit 0
 CURL
-chmod +x "$T_TMP/bin/curl"
 t_case 'install downloads the official installer then runs it'
 out="$(provider_call grok install)"
 assert_eq "$out" 'INSTALLER RAN'
@@ -209,7 +208,7 @@ t_case 'an installer that is cancelled (terminated) leaves no file'
 ( STUB_INSTALLER_KILL=1 TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1 ); rc=$?
 [ "$rc" -eq 143 ] && [ "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" -eq 0 ] && t_ok || t_bad "rc $rc"
 t_case 'an installer that is interrupted (Ctrl-C) leaves no file'
-( STUB_INSTALLER_KILL=INT TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1 ); rc=$?
+( STUB_INSTALLER_KILL=INT TMPDIR="$T_TMP/tmpd" t_sigint_default bash -c 'source "$SOA_ROOT/lib/load.sh"; soa_load_libs; provider_call grok install' >/dev/null 2>&1 ); rc=$?
 [ "$rc" -eq 130 ] && [ "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" -eq 0 ] && t_ok || t_bad "rc $rc"
 t_case 'the caller own traps are not changed by an install'
 trap 'echo mine' USR1
@@ -221,7 +220,7 @@ STUB_CURL_FAIL=1 provider_call grok install >/dev/null 2>&1; assert_rc $? 1
 
 t_case 'a fresh install that is only in the Grok folder is found'
 t_only_stubs
-mkdir -p "$HOME/.grok/bin"; ln -s "$TESTS_DIR/stubs/grok" "$HOME/.grok/bin/grok"
+mkdir -p "$HOME/.grok/bin"; t_wrap_tool "$TESTS_DIR/stubs/grok" "$HOME/.grok/bin" grok
 provider_call grok installed; assert_rc $? 0
 t_case 'and it is then on PATH for the commands'
 command -v grok >/dev/null; assert_rc $? 0
@@ -331,11 +330,10 @@ t_case 'the cost wording does not claim a full plan list'
 assert_not_contains "$(provider_call grok sign_in_methods)" 'SuperGrok'
 
 # ---- a failed account sign-in keeps its status
-cat >"$T_TMP/bin/grok" <<'G'
+t_stub grok <<'G'
 #!/usr/bin/env bash
 exit "${STUB_ACCOUNT_RC:-0}"
 G
-chmod +x "$T_TMP/bin/grok"
 t_case 'a failed account sign-in keeps its own status'
 STUB_ACCOUNT_RC=42 provider_call grok sign_in account >/dev/null 2>&1; assert_rc $? 42
 rm -f "$T_TMP/bin/grok"
