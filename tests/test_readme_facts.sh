@@ -200,6 +200,10 @@ t_case 'README drift: a different note length is caught'
 
 # ---- giving it your own name ----------------------------------------------------------
 name_section="$(section "$text" 'Giving it your own name')"
+# The Settings key of "Save my notes now", read from the real Settings rows.
+save_key="$(grep -F '|Save my notes now|' <<<"$settings_code" | head -1 | cut -d'|' -f1)"
+# sync_ok TEXT: the paragraph names that key and says the send asks first.
+sync_ok() { has_all "$1" "(Settings, then \`$save_key\`), which asks before it sends" && [[ "$1" != *'sends without asking'* ]]; }
 # name_ok TEXT MAX: the section states the real limit, the real labels, and the places.
 name_ok() {
     local body="$1" max="$2"
@@ -215,7 +219,8 @@ name_ok() {
     # Where it deliberately does not show, under its own heading.
     has_all "$body" '**Where it does not show, on purpose.**' || return 1
     [[ "$body" != *'Where it also shows'* ]] || return 1
-    # How the name reaches another computer: two steps.
+    # How the name reaches another computer: two steps (and the key and the question are the code's).
+    sync_ok "$body" || return 1
     has_all "$body" 'on this computer only to start with' 'the next time you send your brain with **Save my notes now**' \
         'the next time it downloads your brain when you open Son of Anton there' 'needs the internet' 'waits if an AI is busy' || return 1
     [[ "$body" != *'as soon as you change it'* ]] || return 1
@@ -681,5 +686,39 @@ label="$(shortcut_label_check copy)"
 [ -n "$label" ] && ! label_ok "$label" && t_ok || t_bad "label=[$label]"
 t_case 'name (static check): the Windows shortcut takes its name from BRAIN_NAME in the settings file'
 grep -q 'function Get-BrainName' "$SOA_ROOT/install-windows.ps1" && grep -q '\^BRAIN_NAME=' "$SOA_ROOT/install-windows.ps1" && grep -q '"\$brain.lnk"' "$SOA_ROOT/install-windows.ps1" && t_ok || t_bad 'differs'
+
+
+# ---- the "Save my notes now" key and its question, tied to the code ---------------------
+tone_section="$(section "$text" 'How your AI talks')"
+t_case 'sync: the Settings key README names for "Save my notes now" is the one the code shows'
+[ -n "$save_key" ] && sync_ok "$name_section" && sync_ok "$tone_section" && t_ok || t_bad "key=[$save_key]"
+t_case 'README drift: naming Settings row 8 instead of the real key is caught (name section and tone section)'
+mut1="${name_section/(Settings, then \`$save_key\`)/(Settings, then \`8\`)}"
+mut2="${tone_section/(Settings, then \`$save_key\`)/(Settings, then \`8\`)}"
+[ "$mut1" != "$name_section" ] && [ "$mut2" != "$tone_section" ] && ! sync_ok "$mut1" && ! sync_ok "$mut2" && ! name_ok "$mut1" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+# The send path really asks: drive the real Save my notes now action to its question.
+ORIGIN="$T_TMP/origin.git"; OTHER="$T_TMP/other"; SB="$HOME/Work/send brain"
+rm -rf "$ORIGIN" "$OTHER" "$SB"
+git init -q --bare "$ORIGIN"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
+git clone -q "$ORIGIN" "$OTHER" 2>/dev/null; git -C "$OTHER" symbolic-ref HEAD refs/heads/main
+mkdir -p "$OTHER/notes/daily"; printf 'one\n' >"$OTHER/notes/daily/a.md"
+git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m first && git -C "$OTHER" push -q -u origin main
+git clone -q "$ORIGIN" "$SB" 2>/dev/null
+config_set BRAIN_DIR "$SB"
+printf 'two\n' >"$SB/notes/daily/a.md"
+sent_before="$(git -C "$ORIGIN" rev-parse main)"
+out="$(printf 'yn' | brain_save_notes 2>&1)"
+t_case 'sync (behaviour): Save my notes now asks "Send ... to that address now?" before sending'
+assert_contains "$out" 'save(s) to that address now?'
+t_case 'sync (behaviour): answering no sends nothing, and says so'
+[ "$(git -C "$ORIGIN" rev-parse main)" = "$sent_before" ] && [[ "$out" == *'Not sent.'* ]] && t_ok || t_bad "[$out]"
+t_case 'sync (behaviour): the save itself stayed on this computer'
+[ "$(git -C "$SB" rev-parse HEAD)" != "$sent_before" ] && t_ok || t_bad 'no local save'
+t_case 'README drift: "sends without asking" is caught'
+mut="${name_section/which asks before it sends/which sends without asking}"
+[ "$mut" != "$name_section" ] && ! sync_ok "$mut" && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'README drift: "sends without asking" in the tone section is caught'
+mut="${tone_section/which asks before it sends/which sends without asking}"
+[ "$mut" != "$tone_section" ] && ! sync_ok "$mut" && t_ok || t_bad 'not caught'
 
 t_finish
