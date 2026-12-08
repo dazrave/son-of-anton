@@ -10,6 +10,13 @@ $refused = Initialize-Harness $Dir
 if ($refused) { "harness-refused=$refused"; return }
 . $Script -NoRun -StateDir "$Dir\st-cap" -TestStubDir "$Dir\stubs"
 $stub = "$Dir\stubs\wsl.exe"
+# what test mode resolved to, so a failing run explains itself
+"diag-stub-folder=[" + $script:StubFolder.Replace($Dir, 'DIR') + "]"
+"diag-wsl-program=[" + $script:WslProgram.Replace($Dir, 'DIR') + "]"
+$probeOut = "$Dir\decoy-cwd\wsl.exe"
+$probeFull = try { [IO.Path]::GetFullPath($probeOut) } catch { 'unresolvable' }
+$probeRoot = if ($script:StubFolder) { $script:StubFolder.TrimEnd('\') + '\' } else { '' }
+"diag-outside-program=[" + $probeFull.Replace($Dir, 'DIR') + "] root=[" + $probeRoot.Replace($Dir, 'DIR') + "] inside=" + ($probeRoot -ne '' -and $probeFull.StartsWith($probeRoot, [StringComparison]::OrdinalIgnoreCase))
 $log = "$Dir\cap.log"
 $env:SOA_STUB_LOG = $log
 $u8 = New-Object Text.UTF8Encoding($false)
@@ -45,7 +52,7 @@ Remove-Item Env:SOA_WSL_EXE, Env:SOA_WT_EXE
 "planted-env-ignored=" + ($realChoice -eq (Get-WslPath))
 # the two checks above load the script into this same script scope, so load it again in test mode
 . $Script -NoRun -StateDir "$Dir\st-cap" -TestStubDir "$Dir\stubs"
-"test-mode-restored=" + ($script:TestStubDir -eq "$Dir\stubs" -and $script:WslProgram -eq "$Dir\stubs\wsl.exe")
+"test-mode-restored=" + ($script:StubFolder -eq "$Dir\stubs" -and $script:WslProgram -eq "$Dir\stubs\wsl.exe")
 $planted = "$Dir\decoy-cwd"
 New-Item -ItemType Directory -Force -Path $planted | Out-Null
 Copy-Item -LiteralPath $stub -Destination "$planted\wsl.exe" -Force

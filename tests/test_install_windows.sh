@@ -397,7 +397,9 @@ assert_contains "$hout" 'feature1=fail'
         # ---- round 3: reset order, state read failure, dry-run probe ----
         cat >"$work/harness2.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2" -TestStubDir "$Dir\stubs"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2" -TestStubDir $standIns
 $Stages = @()
 function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z' }
 function Dump { ((Get-Content -LiteralPath $StateFile) -join ',') }
@@ -444,7 +446,9 @@ Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue
 PSH
         cat >"$work/harness3.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3" -TestStubDir "$Dir\stubs"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3" -TestStubDir $standIns
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled
@@ -452,7 +456,9 @@ $null = Test-LauncherInstalled
 PSH
         cat >"$work/harness4.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4" -TestStubDir "$Dir\stubs"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4" -TestStubDir $standIns
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled

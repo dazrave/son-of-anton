@@ -152,6 +152,7 @@ assert_contains "$dc" 'refuse-no-marker=REFUSED: no soa-test-stubs.marker'; asse
 assert_contains "$dc" 'stand-in-accepted=[]'
 
 # ---- S1 S2 S3 M3 M7: what is read from wsl.exe, which wsl.exe, no UAC ----
+cp_fail0=$T_FAIL
 cp_="$(runps capture.ps1 -Script "$winwork\\new.ps1")"
 printf '%s\n' "$cp_" >"${SOA_HOUT_DUMP6:-/dev/null}"
 t_case 'S2: wsl.exe is one full path in the Windows folder'
@@ -190,6 +191,8 @@ assert_contains "$cp_" 'name[]=Son of Anton'; assert_contains "$cp_" 'name[Aux]=
 t_case 'M7: the name the batch file reads stays plain ASCII'
 assert_contains "$cp_" 'batch-name-accent=Zo Brain'; assert_contains "$cp_" 'batch-name-accent-only=Son of Anton'
 assert_contains "$cp_" 'brain-shortcut-keeps-accent=True'
+
+[ "$T_FAIL" -gt "$cp_fail0" ] && { echo '--- full output of the capture harness (a check above failed) ---'; printf '%s\n' "$cp_"; echo '--- end ---'; }
 
 # ---- D1: text and paths to and from wsl.exe ----
 io="$(runps wsl-io.ps1 -Script "$winwork\\new.ps1")"

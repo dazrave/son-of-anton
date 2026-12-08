@@ -216,22 +216,24 @@ $script:WslProgram = Get-WslPath
 # wsl.exe is the stand-in in that folder and any program outside the folder is
 # refused, so a test that forgets to point at a stand-in fails instead of
 # reaching a real program. The folder must hold soa-test-stubs.marker.
-$script:TestStubDir = ''
+# NOT named like the -TestStubDir parameter: a script parameter IS a script-scope variable, so
+# the same name would be reset here and test mode would silently switch itself off.
+$script:StubFolder = ''
 function Enable-TestStubs([string]$Folder) {
     $full = [IO.Path]::GetFullPath($Folder)
     if (-not (Test-Path -LiteralPath (Join-Path $full 'soa-test-stubs.marker') -PathType Leaf)) {
         throw "TEST MODE refused: $full has no soa-test-stubs.marker file."
     }
-    $script:TestStubDir = $full
+    $script:StubFolder = $full
     $script:WslProgram = Join-Path $full 'wsl.exe'
 }
 function Assert-ProgramAllowed([string]$Program) {
-    if (-not $script:TestStubDir) { return }
+    if (-not $script:StubFolder) { return }
     $full = ''
     try { $full = [IO.Path]::GetFullPath($Program) } catch { }
-    $root = $script:TestStubDir.TrimEnd('\') + '\'
+    $root = $script:StubFolder.TrimEnd('\') + '\'
     if (-not $full -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "TEST MODE: refusing to start '$Program', which is not inside $script:TestStubDir"
+        throw "TEST MODE: refusing to start '$Program', which is not inside $script:StubFolder"
     }
 }
 if ($TestStubDir) { Enable-TestStubs $TestStubDir }
