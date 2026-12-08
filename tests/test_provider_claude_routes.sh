@@ -119,7 +119,7 @@ t_case 'key route: a key of the wrong shape is refused and the earlier key survi
 printf 'short\n' | provider_call claude sign_in key >/dev/null 2>&1; assert_rc $? 1
 assert_eq "$(keys_get ANTHROPIC_API_KEY)" "$KEY"
 t_case 'key route: the stub receives the key on start, in the environment only'
-cat >"$T_TMP/bin/claude" <<'EOS'
+t_stub claude <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
 {
@@ -132,7 +132,7 @@ case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
 } >>"$STUB_LOG"
 exit 0
 EOS
-chmod +x "$T_TMP/bin/claude"; hash -r
+hash -r
 : >"$STUB_LOG"
 build >/dev/null && ANTHROPIC_AUTH_TOKEN=x CLAUDE_CODE_USE_BEDROCK=1 keys_run_with claude "${SOA_CMD[@]}"
 log="$(t_stub_log)"
@@ -177,8 +177,7 @@ REALPATH_="${PATH#"$T_TMP/bin:"}"
 for tool in jq cat grep sed awk head python3; do
     real="$(PATH="$REALPATH_" command -v "$tool" 2>/dev/null)" || continue
     rm -f "$T_TMP/bin/$tool"
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" >"$T_TMP/bin/$tool"
-    chmod +x "$T_TMP/bin/$tool"
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >>"$SHIMLOG"\nexec "%s" "$@"\n' "$tool" "$real" | t_stub "$tool"
 done
 hash -r; export SHIMLOG
 settings_case() { # ROUTE
@@ -221,7 +220,7 @@ for r in account key existing; do
     assert_eq "$rc:$opened" '0:0'
 done
 for tool in jq cat grep sed awk head python3; do rm -f "$T_TMP/bin/$tool"; done
-[ -n "$T_JQ" ] && ln -s "$T_JQ" "$T_TMP/bin/jq"; hash -r
+[ -n "$T_JQ" ] && t_wrap_tool "$T_JQ" "$T_TMP/bin" jq; hash -r
 rm -f "$CLAUDE_USER/settings.json" "$T_TMP/proj/.claude/"settings*.json
 
 # ---- the limit is said once, in plain words, when account or key is chosen
@@ -270,7 +269,7 @@ rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
 
 # ---- the sign-in command and the status check run with the SAME environment as a chat
 # A stand-in that logs which listed variables each of its runs can see.
-cat >"$T_TMP/bin/claude" <<'EOS'
+t_stub claude <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
 seen=''
@@ -279,7 +278,7 @@ echo "CMD=$* SEEN=$seen" >>"$STUB_LOG"
 [ "${1:-} ${2:-}" = 'auth status' ] && exit "${STUB_STATUS_RC:-0}"
 exit 0
 EOS
-chmod +x "$T_TMP/bin/claude"; hash -r
+hash -r
 export T_LISTED="${STRIP[*]} CLAUDE_CODE_USE_POWERSHELL_TOOL"
 all_set() { local v; for v in $T_LISTED; do export "$v=x"; done; }
 run_all_set() ( all_set; "$@" )

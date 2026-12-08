@@ -87,8 +87,7 @@ t_case 'update: a hanging network gives up after the limit, silently'
 new_world
 mkdir -p "$T_TMP/slowbin"
 real_git="$(command -v git)"
-printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) sleep 30 ;; esac\nexec %s "$@"\n' "$real_git" >"$T_TMP/slowbin/git"
-chmod +x "$T_TMP/slowbin/git"
+printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) sleep 30 ;; esac\nexec %s "$@"\n' "$real_git" | t_stub_in "$T_TMP/slowbin" git
 start=$SECONDS
 out="$(PATH="$T_TMP/slowbin:$PATH" brain_update_at_launch)"
 took=$((SECONDS - start))
@@ -138,7 +137,7 @@ rm -rf "$(state_dir)/running"
 t_case 'active: a process named claude in the brain blocks the pull'
 # A copy of bash named claude (a copy of sleep fails on systems whose
 # coreutils check their own name). Wait until it is visibly in place.
-cp "$(command -v bash)" "$T_TMP/bin/claude"
+rm -f "$T_TMP/bin/claude"; cp "$(command -v bash)" "$T_TMP/bin/claude"
 ( cd "$BR" && exec claude -c 'sleep 60; :' ) & proc=$!
 want="$(resolve_path "$BR")"
 ready=0

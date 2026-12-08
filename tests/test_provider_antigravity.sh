@@ -101,12 +101,11 @@ printf '%s out\n' "$(( $(date +%s) - 700 ))" >"$cache"
 provider_call antigravity signed_in; assert_rc $? 0
 t_case 'no cache yet is unknown, not signed out'
 rm -f "$cache"; provider_call antigravity signed_in; assert_rc $? 0
-cat >"$T_TMP/bin/agy" <<'AGY'
+t_stub agy <<'AGY'
 #!/usr/bin/env bash
 [ "${1:-}" = usage ] && { echo 'could not reach the service'; exit 1; }
 exit 0
 AGY
-chmod +x "$T_TMP/bin/agy"
 t_case 'a failure that is not "please sign in" (no network) is unknown, not signed out'
 PATH="$T_TMP/bin:$PATH" provider_call antigravity refresh_signin
 assert_eq "$(cut -d' ' -f2 "$cache")" 'unknown'
@@ -117,11 +116,10 @@ t_case 'the cache file does not hold a key'
 assert_not_contains "$(cat "$cache")" "$KEY"
 
 # ---- a failed account sign-in keeps its status
-cat >"$T_TMP/bin/agy" <<'AGY'
+t_stub agy <<'AGY'
 #!/usr/bin/env bash
 exit "${STUB_ACCOUNT_RC:-0}"
 AGY
-chmod +x "$T_TMP/bin/agy"
 t_case 'a failed account sign-in keeps its own status'
 STUB_ACCOUNT_RC=42 PATH="$T_TMP/bin:$PATH" provider_call antigravity sign_in account >/dev/null 2>&1; assert_rc $? 42
 t_case 'a clean exit is success'
@@ -248,7 +246,7 @@ provider_call antigravity installed; assert_rc $? 0
 t_case 'update runs: agy update'
 assert_contains "$(provider_call antigravity update)" 'agy updated'
 
-cat >"$T_TMP/bin/curl" <<'CURL'
+t_stub curl <<'CURL'
 #!/usr/bin/env bash
 out=''; url=''
 while [ $# -gt 0 ]; do
@@ -264,7 +262,6 @@ printf 'CURL %s\n' "$url" >>"$STUB_LOG"
 } >"$out"
 exit 0
 CURL
-chmod +x "$T_TMP/bin/curl"
 mkdir -p "$T_TMP/tmpd"
 left() { find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' '; }
 t_case 'install downloads the official installer then runs it'
@@ -283,7 +280,7 @@ t_case 'a terminated installer leaves no file'
 ( STUB_INSTALLER_KILL=1 TMPDIR="$T_TMP/tmpd" provider_call antigravity install >/dev/null 2>&1 ); rc=$?
 [ "$rc" -eq 143 ] && [ "$(left)" = 0 ] && t_ok || t_bad "rc $rc"
 t_case 'an interrupted installer leaves no file'
-( STUB_INSTALLER_KILL=INT TMPDIR="$T_TMP/tmpd" provider_call antigravity install >/dev/null 2>&1 ); rc=$?
+( STUB_INSTALLER_KILL=INT TMPDIR="$T_TMP/tmpd" t_sigint_default bash -c 'source "$SOA_ROOT/lib/load.sh"; soa_load_libs; provider_call antigravity install' >/dev/null 2>&1 ); rc=$?
 [ "$rc" -eq 130 ] && [ "$(left)" = 0 ] && t_ok || t_bad "rc $rc"
 t_case 'the caller own traps are untouched'
 trap 'echo mine' USR1
@@ -293,7 +290,7 @@ trap - USR1
 
 t_case 'a fresh install that is only in ~/.local/bin is found'
 t_only_stubs
-mkdir -p "$HOME/.local/bin"; ln -s "$TESTS_DIR/stubs/agy" "$HOME/.local/bin/agy"
+mkdir -p "$HOME/.local/bin"; t_wrap_tool "$TESTS_DIR/stubs/agy" "$HOME/.local/bin" agy
 provider_call antigravity installed; assert_rc $? 0
 t_case 'and it is then on PATH for the commands'
 command -v agy >/dev/null; assert_rc $? 0

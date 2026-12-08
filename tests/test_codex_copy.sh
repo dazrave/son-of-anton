@@ -8,9 +8,9 @@ ui_init
 
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
-for tool in bash mkdir chmod ln cp dirname readlink basename; do ln -s "$(command -v "$tool")" "$fake/$tool"; done
-printf '#!/bin/sh\nexit 0\n' >"$fake/node"
-cat >"$fake/npm" <<EOS
+for tool in bash mkdir chmod ln cp dirname readlink basename; do t_wrap_tool "$(command -v "$tool")" "$fake" "$tool"; done
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$fake" node
+t_stub_in "$fake" npm <<EOS
 #!/bin/bash
 printf '%s\n' "\$*" >>"$T_TMP/npm.log"
 # install -g --prefix P PKG: make the package, like npm does.
@@ -23,8 +23,7 @@ fi
 [ -z "\${NPM_FRONT:-}" ] || cp "$sys/codex" "\$NPM_FRONT/codex"
 exit "\${NPM_RC:-0}"
 EOS
-printf '#!/bin/sh\necho "native $*" >>"%s/codex.log"\nexit "${CODEX_UPDATE_RC:-0}"\n' "$T_TMP" >"$sys/codex"
-chmod +x "$fake/node" "$fake/npm" "$sys/codex"
+printf '#!/bin/sh\necho "native $*" >>"%s/codex.log"\nexit "${CODEX_UPDATE_RC:-0}"\n' "$T_TMP" | t_stub_in "$sys" codex
 printf '#!/bin/sh\nexit 0\n' >"$T_TMP/install.sh"
 npm_log() { cat "$T_TMP/npm.log" 2>/dev/null; }
 codex_log() { cat "$T_TMP/codex.log" 2>/dev/null; }

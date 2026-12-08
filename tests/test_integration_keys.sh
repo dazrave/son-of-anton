@@ -16,8 +16,8 @@ XKEY='xai-TESTKEYONLYFORTHISTEST0123456789'
 # Stub AIs that report which key variables they can see (the names, never a
 # value). They live in this test's own folder, ahead of the shared stubs.
 mkstub() {
-    local name="$1" path="$T_TMP/bin/$1"
-    cat >"$path" <<EOS
+    local name="$1"
+    t_stub "$name" <<EOS
 #!/usr/bin/env bash
 case "\${1:-}" in --version|-v) echo 9.9.9; exit 0 ;; esac
 {
@@ -30,7 +30,6 @@ case "\${1:-}" in --version|-v) echo 9.9.9; exit 0 ;; esac
 } >>"\$STUB_LOG"
 exit 0
 EOS
-    chmod +x "$path"
 }
 
 # Only the named stub AIs are on PATH.
@@ -161,7 +160,7 @@ config_set CAREFUL ask
 only gemini
 # A realistic Codex: answers login status and the add-on list, and only an
 # `exec` run is logged (with the key variables it can see) and prints an answer.
-cat >"$T_TMP/bin/codex" <<'EOS'
+t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
     --version) echo 'codex-cli 9.9.9'; exit 0 ;;
@@ -179,7 +178,6 @@ cat >/dev/null
 echo 'SECOND AI ANSWER'
 exit 0
 EOS
-chmod +x "$T_TMP/bin/codex"
 reset
 routes_set gemini key
 save_key GEMINI_API_KEY "$KEY"
@@ -211,7 +209,7 @@ t_case 'second opinion: an AI that cannot give one is refused and never started'
 CKEY='sk-ant-TESTKEYONLYFORTHISTEST0123456789'
 SHELLKEY='sk-ant-SHELLKEYONLYFORTHISTEST0123456789'
 printf '%s' "$CKEY" >"$T_TMP/expected.key"
-cat >"$T_TMP/bin/claude" <<'EOS'
+t_stub claude <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
     --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
@@ -235,7 +233,7 @@ cat >/dev/null
 echo 'CLAUDE SECOND ANSWER'
 exit 0
 EOS
-cat >"$T_TMP/bin/codex" <<'EOS'
+t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
     --version) echo 'codex-cli 9.9.9'; exit 0 ;;
@@ -255,7 +253,7 @@ cat >/dev/null
 echo 'CODEX SECOND ANSWER'
 exit 0
 EOS
-chmod +x "$T_TMP/bin/claude" "$T_TMP/bin/codex"; hash -r
+hash -r
 export T_TMP_KEYFILE="$T_TMP/expected.key"
 printf 'a question\n' >"$T_TMP/q.md"
 CLAUDE_VARS=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_AWS_API_KEY AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN)
