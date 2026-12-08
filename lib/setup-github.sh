@@ -513,14 +513,13 @@ brain_link_step() {
 
 # Settings, Brain.
 brain_settings() {
-    local dir remote
+    local dir
     while :; do
         dir="$(brain_dir)"
         printf '\n'
         ui_note "Brain: $(config_get BRAIN_NAME)"
         ui_note "Folder: $dir"
-        remote="$(git -C "$dir" remote get-url --push origin 2>/dev/null)"
-        if [ -n "$remote" ]; then ui_note "Set to send to: $(_brain_plain_url "$remote")"; else ui_note 'Set to send to: nowhere (kept on this computer only)'; fi
+        ui_note "Set to send to: $(_brain_dest_line "$dir")"
         ui_menu 'Brain' \
             '1|Link or make a different brain|' \
             '2|Check my folders|adds any that are missing' \

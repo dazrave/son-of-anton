@@ -23,3 +23,11 @@ Folders:
 
 Folder names can be changed in `brain.conf`. Only the folders listed there are
 saved and shared.
+
+Saving and sending do not run any programs kept inside this folder (git
+"hooks"), because one of them could send your notes somewhere you did not
+approve. What you see on screen before you say yes is the only check.
+
+Large files kept in a separate store (Git LFS) are not supported: Save my notes
+stops, saves and sends nothing, and tells you so. Use your usual git tool for
+a brain like that.

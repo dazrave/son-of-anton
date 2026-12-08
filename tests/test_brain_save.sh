@@ -713,4 +713,100 @@ assert_eq "$([ -e "$T_TMP/prepush" ] && echo ran)" ''
 t_case 'hooks: and the send still happened'
 assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
 
+# ---- the address must be a full address, never another link's name ----
+new_world
+git init -q --bare "$T_TMP/backup.git"; git init -q --bare "$T_TMP/backup2.git"
+git -C "$BR" remote add backup "$T_TMP/backup.git"
+git -C "$BR" config --add remote.backup.pushurl "$T_TMP/backup.git"
+git -C "$BR" config --add remote.backup.pushurl "$T_TMP/backup2.git"
+git -C "$BR" config remote.origin.url backup
+printf 'x\n' >"$BR/notes/daily/name.md"
+out="$(save 'yy')"
+t_case 'name: an address that is another link name is refused with a plain message'
+assert_contains "$out" 'not a full address'
+t_case 'name: nothing went to either of that link send addresses'
+assert_eq "$(git -C "$T_TMP/backup.git" rev-parse --verify -q main >/dev/null && echo got)$(git -C "$T_TMP/backup2.git" rev-parse --verify -q main >/dev/null && echo got)" ''
+t_case 'name: nor to the original place'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$OTHER" rev-parse HEAD)"
+t_case 'name: a bare word and a relative folder are refused too'
+git -C "$BR" config remote.origin.url somewhere
+assert_eq "$(_brain_addr_concrete "$BR" somewhere && echo ok || echo no)" no
+assert_eq "$(_brain_addr_concrete "$BR" ./rel/path && echo ok || echo no)" no
+t_case 'name: full addresses pass'
+assert_eq "$(_brain_addr_concrete "$BR" https://github.com/o/n.git && echo ok)$(_brain_addr_concrete "$BR" git@github.com:o/n.git && echo ok)$(_brain_addr_concrete "$BR" ssh://git@h/o/n.git && echo ok)$(_brain_addr_concrete "$BR" /abs/path && echo ok)" okokokok
+
+new_world
+git init -q --bare "$T_TMP/swap.git"
+printf 'x\n' >"$BR/notes/daily/late.md"
+swap_calls=0
+swap_addr() {
+    swap_calls=$((swap_calls + 1))
+    [ "$swap_calls" -eq 2 ] || return 0
+    git -C "$BR" remote add swap "$T_TMP/swap.git"
+    git -C "$BR" config remote.origin.url swap
+}
+t_case 'name: swapping the address for a link name while deciding sends nothing'
+out="$(save_hooked swap_addr 'yy')"
+assert_contains "$out" 'changed while you were deciding'
+assert_eq "$(git -C "$T_TMP/swap.git" rev-parse --verify -q main >/dev/null && echo got)" ''
+
+# ---- Git LFS is not supported ----
+LFS_PTR='version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n'
+new_world
+printf "%b" "$LFS_PTR" >"$BR/notes/daily/big.md"
+before="$(count)"
+out="$(save 'yy')"
+t_case 'lfs: a pointer file in todays notes is stopped with the plain message'
+assert_contains "$out" 'keeps some large files in a separate store'
+t_case 'lfs: nothing was committed'
+assert_eq "$(count)" "$before"
+t_case 'lfs: nothing was sent'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$OTHER" rev-parse HEAD)"
+
+new_world
+printf 'filter rule\n' >"$BR/notes/daily/pic.md"
+printf 'notes/** filter=lfs diff=lfs merge=lfs -text\n' >"$BR/.gitattributes"
+before="$(count)"
+out="$(save 'yy')"
+t_case 'lfs: a filter=lfs rule covering a saved file is stopped'
+assert_contains "$out" 'keeps some large files in a separate store'
+assert_eq "$(count)" "$before"
+
+new_world
+printf "%b" "$LFS_PTR" >"$BR/notes/daily/big.md"
+git -C "$BR" add notes/daily/big.md && git -C "$BR" -c core.hooksPath=/dev/null commit -q --no-verify -m earlier
+printf 'plain\n' >"$BR/notes/daily/ok.md"
+out="$(save 'yy')"
+t_case 'lfs: a pointer in an earlier unsent save stops the send'
+assert_contains "$out" 'keeps some large files in a separate store'
+t_case 'lfs: and nothing reached the other place'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$OTHER" rev-parse HEAD)"
+
+new_world
+printf 'plain note\n' >"$BR/notes/daily/plain.md"
+out="$(save 'yy')"
+t_case 'lfs: an ordinary brain is not affected'
+assert_not_contains "$out" 'separate store'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+
+# ---- Brain settings shows the same destination the send would use ----
+new_world
+git -C "$BR" remote rename origin backup >/dev/null 2>&1
+git -C "$BR" branch --unset-upstream 2>/dev/null
+t_case 'status: a brain whose only link is another name shows that address'
+assert_contains "$(_brain_dest_line "$BR")" "$ORIGIN"
+new_world
+git -C "$BR" remote add second "$T_TMP/second.git"
+git -C "$BR" branch --unset-upstream 2>/dev/null
+t_case 'status: with several links and no default it says it will ask'
+assert_contains "$(_brain_dest_line "$BR")" 'ask you which one'
+new_world
+git -C "$BR" config remote.origin.url somewhere
+t_case 'status: a link that is not a full address is not shown as fine'
+assert_contains "$(_brain_dest_line "$BR")" 'not sure'
+new_world
+git -C "$BR" remote remove origin
+t_case 'status: no link at all says nowhere'
+assert_contains "$(_brain_dest_line "$BR")" 'nowhere'
+
 t_finish

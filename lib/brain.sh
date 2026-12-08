@@ -476,11 +476,44 @@ _brain_save_ready() {
     return 0
 }
 
+# Large files kept in a separate store (Git LFS) cannot be saved or sent here:
+# hooks are off, so the store would never be filled and the send would break
+# the brain for everyone else.
+_brain_lfs_stop() {
+    ui_warn 'This brain keeps some large files in a separate store, which Save my notes cannot send. Nothing was saved or sent. Use your usual git tool for this brain.'
+}
+
+# 0 = this blob is an LFS pointer (a tiny file starting with the LFS line).
+_brain_blob_is_lfs() {
+    local dir="$1" id="$2" first=''
+    [ "$(git -C "$dir" cat-file -s "$id" 2>/dev/null || echo 99999)" -le 1024 ] || return 1
+    IFS= read -r first < <(git -C "$dir" cat-file -p "$id" 2>/dev/null)
+    [ "$first" = 'version https://git-lfs.github.com/spec/v1' ]
+}
+
+# 0 = one of the files about to be saved is an LFS pointer or has an LFS rule.
+_brain_save_has_lfs() {
+    local dir="$1" i p first attr val
+    for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
+        p="${BRAIN_SAVE_FILES[i]}"
+        if [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ]; then
+            first=''
+            IFS= read -r first <"$dir/$p" 2>/dev/null
+            [ "$first" = 'version https://git-lfs.github.com/spec/v1' ] && return 0
+        fi
+        val="$(git -C "$dir" check-attr filter -- "$p" 2>/dev/null)"
+        attr="${val##*: }"
+        [ "$attr" = lfs ] && return 0
+    done
+    return 1
+}
+
 # 0 = ready to ask, 1 = refused (said why), 2 = nothing to save.
 _brain_save_plan() {
     _brain_save_ready "$1" || return 1
     _brain_plan_files "$1"
     _brain_plan_sig "$1"
+    if _brain_save_has_lfs "$1"; then _brain_lfs_stop; return 1; fi
     [ "${#BRAIN_SAVE_FILES[@]}" -gt 0 ] || return 2
     return 0
 }
@@ -520,6 +553,7 @@ _brain_save_commit() {
     _brain_plan_files "$dir"
     _brain_plan_sig "$dir"
     [ "$BRAIN_PLAN_SIG" = "$approved" ] || return 3
+    if _brain_save_has_lfs "$dir"; then _brain_lfs_stop; return 4; fi
     msg="Save notes $(date +%Y-%m-%d) (${#BRAIN_SAVE_FILES[@]} files)"
     _brain_stage_existing "$dir" || return 1
     git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1

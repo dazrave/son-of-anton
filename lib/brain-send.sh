@@ -42,6 +42,21 @@ _brain_url_redirected() {
     return 1
 }
 
+# A full address only: https://, ssh://, git@host:path or an absolute folder.
+# Never the name of another saved link (git would swap in that link's
+# addresses), a bare word or a relative path.
+_brain_addr_concrete() {
+    local dir="$1" u="$2" r
+    case "$u" in
+        https://?* | ssh://?* | git@?*:?* | /?*) ;;
+        *) return 1 ;;
+    esac
+    while IFS= read -r r; do
+        [ "$u" = "$r" ] && return 1
+    done < <(git -C "$dir" remote 2>/dev/null)
+    return 0
+}
+
 # The single address a send to REMOTE would use. Refuses (BRAIN_DEST_WHY)
 # when there is more than one, because git would send to all of them.
 _brain_single_push_url() {
@@ -56,38 +71,70 @@ _brain_single_push_url() {
     fi
     u="${urls[0]}"
     case "$u" in -*) BRAIN_DEST_WHY=multi; return 1 ;; esac
+    if ! _brain_addr_concrete "$dir" "$u"; then BRAIN_DEST_WHY=concrete; return 1; fi
     if _brain_url_has_login "$u"; then BRAIN_DEST_WHY=login; return 1; fi
     if _brain_url_redirected "$dir" "$u"; then BRAIN_DEST_WHY=redirect; return 1; fi
     BRAIN_DEST_RAW="$u"
     BRAIN_DEST_URL="$(_brain_plain_url "$u")"
 }
 
-# Sets BRAIN_DEST_LOCAL, _REMOTE, _BRANCH, _RAW (the address used), _URL (the
-# address shown). Status 1 = nowhere to send; BRAIN_DEST_WHY says why.
-_brain_dest_resolve() {
-    local dir="$1" merge i
-    local -a remotes=()
+# Work out the branch and remote a send would use, without asking anything.
+# 0 = chosen, 1 = nowhere (BRAIN_DEST_WHY says why), 2 = several saved links
+# and none is set up to follow, so the person would be asked (BRAIN_DEST_REMOTES).
+_brain_dest_choose() {
+    local dir="$1" merge
     BRAIN_DEST_WHY='link'
+    BRAIN_DEST_REMOTES=()
     BRAIN_DEST_LOCAL="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)" || { BRAIN_DEST_WHY=branch; return 1; }
     BRAIN_DEST_REMOTE="$(git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.remote" 2>/dev/null)"
     merge="$(git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.merge" 2>/dev/null)"
     if [ -n "$BRAIN_DEST_REMOTE" ] && [ "$BRAIN_DEST_REMOTE" != . ] && [ -n "$merge" ]; then
         BRAIN_DEST_BRANCH="${merge#refs/heads/}"
-    else
-        mapfile -t remotes < <(git -C "$dir" remote 2>/dev/null)
-        [ "${#remotes[@]}" -gt 0 ] || return 1
-        BRAIN_DEST_REMOTE="${remotes[0]}"
-        if [ "${#remotes[@]}" -gt 1 ]; then
-            ui_pick 'Which GitHub copy should the notes go to?' 1 "${remotes[@]}" || return 1
-            [ "$UI_CHOICE" -ge 1 ] 2>/dev/null || return 1
-            i=$((UI_CHOICE - 1))
-            BRAIN_DEST_REMOTE="${remotes[i]}"
-        fi
-        BRAIN_DEST_BRANCH="$BRAIN_DEST_LOCAL"
+        return 0
+    fi
+    mapfile -t BRAIN_DEST_REMOTES < <(git -C "$dir" remote 2>/dev/null)
+    [ "${#BRAIN_DEST_REMOTES[@]}" -gt 0 ] || return 1
+    BRAIN_DEST_REMOTE="${BRAIN_DEST_REMOTES[0]}"
+    BRAIN_DEST_BRANCH="$BRAIN_DEST_LOCAL"
+    [ "${#BRAIN_DEST_REMOTES[@]}" -gt 1 ] && return 2
+    return 0
+}
+
+# Sets BRAIN_DEST_LOCAL, _REMOTE, _BRANCH, _RAW (the address used), _URL (the
+# address shown). Status 1 = nowhere to send; BRAIN_DEST_WHY says why.
+_brain_dest_resolve() {
+    local dir="$1" rc i
+    _brain_dest_choose "$dir"
+    rc=$?
+    [ "$rc" -ne 1 ] || return 1
+    if [ "$rc" -eq 2 ]; then
+        ui_pick 'Which GitHub copy should the notes go to?' 1 "${BRAIN_DEST_REMOTES[@]}" || return 1
+        [ "$UI_CHOICE" -ge 1 ] 2>/dev/null || return 1
+        i=$((UI_CHOICE - 1))
+        BRAIN_DEST_REMOTE="${BRAIN_DEST_REMOTES[i]}"
     fi
     case "$BRAIN_DEST_REMOTE" in -*) return 1 ;; esac
     git check-ref-format "refs/heads/$BRAIN_DEST_BRANCH" 2>/dev/null || return 1
     _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE"
+}
+
+# One plain line for Brain settings, from the same rules the send uses.
+_brain_dest_line() {
+    local dir="$1" rc
+    _brain_dest_choose "$dir"
+    rc=$?
+    if [ "$rc" -eq 2 ]; then printf 'more than one place is saved, so I will ask you which one when you send'; return 0; fi
+    if [ "$rc" -eq 1 ]; then
+        if [ "$BRAIN_DEST_WHY" = branch ]; then printf 'nowhere (your brain is not on a normal branch)'; else printf 'nowhere (kept on this computer only)'; fi
+        return 0
+    fi
+    if _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE"; then printf '%s' "$BRAIN_DEST_URL"; return 0; fi
+    case "$BRAIN_DEST_WHY" in
+        multi) printf 'not sure (it has more than one place to send to)' ;;
+        redirect) printf 'not sure (this computer redirects that address)' ;;
+        login) printf 'not sure (the address has a password inside it)' ;;
+        *) printf 'not sure (the link is not a full GitHub address)' ;;
+    esac
 }
 
 _brain_explain_no_dest() {
@@ -95,6 +142,7 @@ _brain_explain_no_dest() {
         branch) ui_note 'Your brain is not on a normal branch, so nothing can be sent.' ;;
         multi) ui_warn 'This GitHub link has more than one place to send to, and I will not choose for you. Nothing was sent. Ask your AI to leave just one.' ;;
         redirect) ui_warn 'This computer is set to redirect that GitHub address to somewhere else, so nothing was sent. Ask your AI to look at the "url" settings in your git setup.' ;;
+        concrete) ui_warn 'The GitHub link is not a full address (it is a short name, or another link, or a relative folder), so I will not use it. Nothing was sent. Ask your AI to put the full address in.' ;;
         login) ui_warn 'The GitHub address has a password or sign-in inside it, so I will not use it. Nothing was sent. Ask your AI to change it.' ;;
         *) ui_note 'Your brain is not linked to GitHub, so these notes are kept on this computer only.' ;;
     esac
@@ -173,6 +221,7 @@ _brain_review_commit() {
     while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
         read -r _ _ _ new _ <<<"$meta"
         _brain_in_notes "$path" || BRAIN_OUT_OUTSIDE=1
+        if [ "${new//0/}" != "" ] && _brain_blob_is_lfs "$dir" "$new"; then BRAIN_OUT_LFS=1; fi
         if _brain_secret_name "$path"; then BRAIN_OUT_PRIVATE+=("$path"); continue; fi
         [ "${new//0/}" = "" ] && continue
         if [ "$(git -C "$dir" cat-file -s "$new" 2>/dev/null || echo 0)" -gt "$_BRAIN_MAX_CHECK" ] \
@@ -230,10 +279,12 @@ _brain_review_all() {
     BRAIN_OUT_OUTSIDE=0
     BRAIN_OUT_EARLIER=0
     BRAIN_OUT_PRIVATE=()
+    BRAIN_OUT_LFS=0
     _brain_note_rels "$dir" || return 1
     for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
         _brain_review_commit "$dir" "${BRAIN_OUT_COMMITS[i]}"
     done
+    if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop; return 1; fi
     _brain_show_outgoing "$dir" "$saved"
     if [ "${#BRAIN_OUT_PRIVATE[@]}" -gt 0 ]; then
         ui_warn 'Something waiting to be sent looks private (a password or key), so nothing was sent:'
