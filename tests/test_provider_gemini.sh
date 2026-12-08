@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Gemini provider: exact verified argument sets, nothing a person supplies
+# becomes a flag, honest notes, and only verified capabilities.
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2119
+source "$(dirname "$0")/helpers.sh"
+t_sandbox
+cp "$SOA_ROOT/providers/gemini.sh" "$T_TMP/providers/"
+unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI GEMINI_CLI_HOME
+t_load
+
+joined() { local IFS='|'; printf '%s' "$*"; }
+U1=11111111-2222-4333-8444-555555555555
+weird="$T_TMP/it's a \"dir\" \$(x) & ; * \\ back"
+mkdir -p "$weird"
+
+for fn in "${SOA_PROVIDER_FUNCS[@]}"; do
+    t_case "gemini provides $fn"
+    provider_has gemini "$fn"; assert_rc $? 0
+done
+t_case 'gemini is available'
+provider_available gemini; assert_rc $? 0
+t_case 'label and about'
+assert_eq "$(provider_call gemini label)" 'Gemini'
+t_case 'only verified capabilities are declared'
+assert_eq "$(provider_call gemini caps)" 'new carry_on careful'
+t_case 'no second opinion: it cannot be the second AI'
+provider_can gemini second_opinion; assert_rc $? 1
+t_case 'no older chats: listing could not be verified'
+provider_can gemini older_chats; assert_rc $? 1
+t_case 'models: first is the usual one and means no model flag'
+assert_eq "$(provider_call gemini models | head -n1 | cut -d'|' -f1)" ''
+t_case 'models offer the documented aliases'
+assert_eq "$(provider_call gemini models | cut -d'|' -f1 | tr '\n' ' ')" ' pro flash flash-lite '
+t_case 'second opinion model is the usual one'
+assert_eq "$(provider_call gemini opinion_model)" ''
+t_case 'process names'
+assert_eq "$(provider_call gemini process_names)" 'gemini node'
+
+# ---- careful mode
+check_args() { provider_call gemini careful_args "$1" "$2"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$3"; }
+for use in new resume carry_on; do
+    t_case "ask $use"; check_args ask "$use" '--approval-mode=default'
+    t_case "go $use"; check_args go "$use" '--approval-mode=yolo'
+done
+for mode in ask go; do
+    t_case "second opinion is refused in $mode mode (no verified read-only set)"
+    provider_call gemini careful_args "$mode" second_opinion; assert_rc $? 1
+    t_case "second opinion note is refused in $mode mode"
+    provider_call gemini careful_note "$mode" second_opinion >/dev/null; assert_rc $? 1
+done
+t_case 'unknown careful values are refused'
+provider_call gemini careful_args wild new; assert_rc $? 1
+for mode in ask go; do
+    for use in new resume carry_on; do
+        t_case "careful note for $mode $use is one sentence"
+        note="$(provider_call gemini careful_note "$mode" "$use")"
+        [ -n "$note" ] && [ "$(printf '%s\n' "$note" | wc -l)" -eq 1 ] && t_ok || t_bad "[$note]"
+    done
+done
+t_case 'ask note admits what was already allowed'
+assert_contains "$(provider_call gemini careful_note ask new)" 'always allow'
+t_case 'ask note does not promise more than it checked'
+assert_not_contains "$(provider_call gemini careful_note ask new)" 'never'
+t_case 'go note says it acts without asking'
+assert_contains "$(provider_call gemini careful_note go new)" 'without asking'
+
+# ---- commands: every value is glued to its option, so none can be a flag
+t_case 'new chat'
+provider_call gemini command new ask pro "$weird" '' 'hello there' "$T_TMP/extra"
+assert_eq "$(joined "${SOA_CMD[@]}")" "gemini|--model=pro|--approval-mode=default|--include-directories=$T_TMP/extra|--prompt-interactive=hello there"
+t_case 'command records the folder to run in'
+assert_eq "$SOA_CMD_CWD" "$weird"
+t_case 'new chat, usual model, no prompt'
+provider_call gemini command new go '' "$T_TMP" '' ''
+assert_eq "$(joined "${SOA_CMD[@]}")" 'gemini|--approval-mode=yolo'
+t_case 'carry on continues the latest chat in this folder'
+provider_call gemini command carry_on ask flash "$T_TMP" '' ''
+assert_eq "$(joined "${SOA_CMD[@]}")" 'gemini|--model=flash|--approval-mode=default|--resume=latest'
+t_case 'prompt keeps spaces, quotes, dollar, ampersand, semicolon and star'
+p='say "hi" $(x) & y; * '"'"'z'"'"
+provider_call gemini command new ask '' "$T_TMP" '' "$p"
+assert_eq "${SOA_CMD[${#SOA_CMD[@]}-1]}" "--prompt-interactive=$p"
+t_case 'a folder with odd characters stays one element'
+provider_call gemini command new ask '' "$T_TMP" '' '' "$weird"
+assert_eq "${SOA_CMD[${#SOA_CMD[@]}-1]}" "--include-directories=$weird"
+t_case 'extra options sit before the prompt'
+SOA_EXTRA_OPTS=(--screen-reader)
+provider_call gemini command new ask '' "$T_TMP" '' 'hi'
+SOA_EXTRA_OPTS=()
+assert_eq "$(joined "${SOA_CMD[@]}")" 'gemini|--approval-mode=default|--screen-reader|--prompt-interactive=hi'
+t_case 'a folder with a comma is refused (Gemini would split it)'
+provider_call gemini command new ask '' "$T_TMP" '' 'x' "$T_TMP/a,b" 2>/dev/null; assert_rc $? 1
+
+danger=(--yolo --approval-mode=yolo -p -- --include-directories=/)
+for action in new carry_on; do
+    for bad in "${danger[@]}"; do
+        t_case "$action: prompt $bad stays inside its option"
+        provider_call gemini command "$action" ask '' "$T_TMP" '' "$bad" || { t_bad refused; continue; }
+        hit=0
+        for el in "${SOA_CMD[@]}"; do [ "$el" = "$bad" ] && hit=1; done
+        [ "$hit" -eq 0 ] && [ "${SOA_CMD[${#SOA_CMD[@]}-1]}" = "--prompt-interactive=$bad" ] && t_ok || t_bad "$(joined "${SOA_CMD[@]}")"
+    done
+    t_case "$action: a saved chat name that is a flag is refused"
+    provider_call gemini command "$action" ask '' "$T_TMP" '--yolo' 'x' 2>/dev/null; assert_rc $? 1
+    t_case "$action: a folder that is a flag is refused"
+    provider_call gemini command "$action" ask '' '-C/' '' 'x' 2>/dev/null; assert_rc $? 1
+    t_case "$action: a relative folder is refused"
+    provider_call gemini command "$action" ask '' 'brain' '' 'x' 2>/dev/null; assert_rc $? 1
+    t_case "$action: an extra folder that is a flag is refused"
+    provider_call gemini command "$action" ask '' "$T_TMP" '' 'x' '--yolo' 2>/dev/null; assert_rc $? 1
+    t_case "$action: a model that is not offered is refused"
+    provider_call gemini command "$action" ask '--yolo' "$T_TMP" '' 'x' 2>/dev/null; assert_rc $? 1
+done
+t_case 'resume is refused in plain words (not declared)'
+assert_contains "$(provider_call gemini command resume ask '' "$T_TMP" "$U1" '' 2>&1)" 'This AI cannot do that.'
+t_case 'second opinion is refused in plain words (not declared)'
+assert_contains "$(provider_call gemini command second_opinion ask '' "$T_TMP" '' 'q' 2>&1)" 'This AI cannot do that.'
+t_case 'new chat id: Gemini picks its own'
+assert_eq "$(provider_call gemini new_chat_id)" ''
+t_case 'list_chats and chat_since say nothing'
+assert_eq "$(provider_call gemini list_chats "$T_TMP")$(provider_call gemini chat_since "$T_TMP" 0)" ''
+
+# ---- installed / signed in / install / update
+t_case 'installed with the stub on PATH'
+provider_call gemini installed; assert_rc $? 0
+t_case 'signed out in a fresh home'
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'signed in with an API key'
+GEMINI_API_KEY=abc provider_call gemini signed_in; assert_rc $? 0
+t_case 'an empty API key is not signed in'
+GEMINI_API_KEY='' provider_call gemini signed_in; assert_rc $? 1
+t_case 'signed in with a saved Google sign-in'
+mkdir -p "$HOME/.gemini"; printf '{"a":1}\n' >"$HOME/.gemini/oauth_creds.json"
+provider_call gemini signed_in; assert_rc $? 0
+rm -f "$HOME/.gemini/oauth_creds.json"
+t_case 'signed in when a sign-in method is chosen in settings'
+printf '{"security":{"auth":{"selectedType":"gemini-api-key"}}}\n' >"$HOME/.gemini/settings.json"
+provider_call gemini signed_in; assert_rc $? 0
+printf '{}\n' >"$HOME/.gemini/settings.json"
+t_case 'settings with no method chosen is signed out'
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'GEMINI_CLI_HOME moves the folder that is checked'
+mkdir -p "$T_TMP/other/.gemini"; printf '{"a":1}\n' >"$T_TMP/other/.gemini/oauth_creds.json"
+GEMINI_CLI_HOME="$T_TMP/other" provider_call gemini signed_in; assert_rc $? 0
+
+cat >"$T_TMP/bin/npm" <<'NPM'
+#!/usr/bin/env bash
+printf 'NPM'; printf ' %s' "$@"; printf '\n'
+NPM
+chmod +x "$T_TMP/bin/npm"
+t_case 'install uses the official npm package'
+assert_eq "$(provider_call gemini install)" 'NPM install -g @google/gemini-cli@latest'
+t_case 'update uses the official npm package'
+assert_eq "$(provider_call gemini update)" 'NPM install -g @google/gemini-cli@latest'
+rm -f "$T_TMP/bin/npm"
+# Hide every real npm so nothing is ever installed for real.
+mkdir -p "$T_TMP/nonpm"
+for f in /usr/bin/* /bin/*; do [ "${f##*/}" = npm ] || ln -sf "$f" "$T_TMP/nonpm/${f##*/}" 2>/dev/null; done
+OLD_PATH="$PATH"; export PATH="$T_TMP/bin:$T_TMP/nonpm"
+t_case 'install without Node says so plainly and fails'
+out="$(provider_call gemini install 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && t_ok || t_bad "rc $rc"
+t_case 'install message has no jargon command lines'
+assert_contains "$out" 'installer again'
+export PATH="$OLD_PATH"
+t_case 'sign in tells the person how to get back'
+assert_contains "$(provider_call gemini sign_in 2>&1 </dev/null)" '/quit'
+
+t_case 'missing AI is not installed'
+t_only_stubs
+provider_call gemini installed; assert_rc $? 1
+
+t_finish
