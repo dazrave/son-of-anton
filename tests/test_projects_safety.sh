@@ -216,16 +216,30 @@ _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
 FAIL_FMT=''
 [ "$REACHED" -eq 1 ] && [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "reached $REACHED rc $rc left $(leftovers)"
 unset -f printf
-t_case '6 a read error on the old file is a failure, never a replacement'
-read() { return 2; }
+t_case '6 a file that errors at once (I/O error) is a failure with no output'
+mkdir -p "$T_TMP/cfgio"; ln -sf /proc/self/mem "$T_TMP/cfgio/projects.tsv"
+out="$(SOA_CONFIG_DIR="$T_TMP/cfgio" _proj_tsv_build newone /example 2>/dev/null)"; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$out" ] && t_ok || t_bad "rc $rc out [$out]"
+t_case '6 a read that fails after one good row is a failure, never a one-row replacement'
+cat() { printf 'fa\t/x\n'; return 1; }
 _project_record newone "$HOME" >/dev/null 2>&1; rc=$?
-unset -f read
+unset -f cat
 [ "$rc" -ne 0 ] && cmp -s "$tsv" "$T_TMP/tsv.before" && [ "$(leftovers)" -eq 0 ] && t_ok || t_bad "rc $rc left $(leftovers)"
-t_case '6 and project_path says unknown rather than guess'
-read() { return 2; }
+t_case '6 the build itself prints nothing when the read fails part-way'
+cat() { printf 'fa\t/x\n'; return 1; }
+out="$(_proj_tsv_build newone /example 2>/dev/null)"; rc=$?
+unset -f cat
+[ "$rc" -ne 0 ] && [ -z "$out" ] && t_ok || t_bad "rc $rc out [$out]"
+t_case '6 project_path says unknown on a partial read rather than guess'
+cat() { printf 'fa\t/x\n'; return 1; }
 project_path fa >/dev/null; rc=$?
-unset -f read
+unset -f cat
 assert_rc "$rc" 1
+t_case '6 project_path says unknown on an I/O error'
+SOA_CONFIG_DIR="$T_TMP/cfgio" project_path fa >/dev/null 2>&1; rc=$?
+assert_rc "$rc" 1
+t_case '6 a good read still works afterwards'
+assert_eq "$(project_path other-name)" "$HOME/Work/fa"
 t_case '6 an old file that cannot be opened is never replaced'
 if [ "$(id -u)" -eq 0 ]; then t_ok; else
     chmod 000 "$tsv"

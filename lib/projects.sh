@@ -105,25 +105,19 @@ _proj_header() {
 
 # ---- where each project lives on this computer (projects.tsv) -----------
 
-# PROJ_TSV_LINES = every line of projects.tsv. Status 0 when read completely
-# (a missing file is just empty); status 1 when the file cannot be opened,
-# is not a plain file, or a read fails part-way. Never a partial answer.
+# PROJ_TSV_LINES = every line of projects.tsv. Status 0 only when the whole
+# file was read by an external `cat` that exited 0 (bash `read` cannot tell an
+# I/O error from the end of the file). A missing file is just empty. Status 1
+# when the file cannot be opened, is not a plain file, or any read fails; the
+# caller must then change nothing.
 _proj_tsv_read() {
-    local file fd line rc
+    local file content
     PROJ_TSV_LINES=()
     file="$(projects_tsv)"
     if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
     [ -f "$file" ] && [ -r "$file" ] || return 1
-    exec {fd}<"$file" || return 1
-    while :; do
-        IFS= read -r -u "$fd" line
-        rc=$?
-        if [ "$rc" -eq 0 ]; then PROJ_TSV_LINES+=("$line"); continue; fi
-        [ "$rc" -ne 1 ] || [ -z "$line" ] || PROJ_TSV_LINES+=("$line")
-        break
-    done
-    exec {fd}<&-
-    [ "$rc" -eq 1 ]
+    content="$(cat -- "$file")" || return 1
+    [ -z "$content" ] || mapfile -t PROJ_TSV_LINES <<<"$content"
 }
 
 # project_path SLUG -> the absolute folder from projects.tsv; status 1 if unknown.
