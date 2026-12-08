@@ -397,6 +397,28 @@ WRITE_KB=2 run_chat
 out="$(SOA_SCRATCH_BIG_KB=64 scratch_chat_ended 2>&1)"
 assert_not_contains "$out" 'Clear them now'
 
+t_case 'chat end: with TIDY=off a big folder asks nothing and is kept'
+clear_ws
+config_set TIDY off
+WRITE_KB=100 run_chat
+out="$(SOA_SCRATCH_BIG_KB=64 scratch_chat_ended <<<y 2>&1)"
+if [ -f "$(first_ws)/big.bin" ]; then assert_not_contains "$out" 'Clear them now'; else t_bad 'files were cleared'; fi
+clear_ws
+t_case 'chat end: with TIDY=ask a big folder still asks'
+config_set TIDY ask
+WRITE_KB=100 run_chat
+out="$(SOA_SCRATCH_BIG_KB=64 scratch_chat_ended <<<n 2>&1)"
+assert_contains "$out" 'Clear them now?'
+clear_ws
+for mode in ask auto off; do
+    t_case "chat end: an empty test folder is removed in every mode ($mode)"
+    config_set TIDY "$mode"
+    run_chat
+    scratch_chat_ended
+    assert_eq "$(count_ws)" '0'
+done
+config_set TIDY ask
+
 t_case 'chat end: a chat that is still running is left alone (no stamp)'
 clear_ws
 rm -f "$T_TMP/go" "$SEEN"

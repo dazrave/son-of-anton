@@ -126,7 +126,13 @@ Son of Anton sometimes says "Please run the Son of Anton installer again." This 
 
 ## The first time you open it
 
-Six short steps, shown as `Step 1 of 6` and so on. Each one can be skipped and done later in Settings.
+Six short steps, shown as `Step 1 of 6` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
+
+- **Your name:** Enter takes the name shown. Esc skips it.
+- **GitHub and Your brain:** choose `Not now` to skip, or `0` to go back to the previous step.
+- **How your AI talks:** Enter saves what is shown and carries on. `0` goes back to the previous step. It has no skip choice, but it waits by itself if you have no brain yet.
+- **Your first AI:** pick one, or press `0` to say not now.
+- **A shortcut:** Enter says yes, `n` says no.
 
 1. **Your name.** Used to label the notes you save.
 2. **GitHub.** A website that keeps a safe copy of your notes. A browser window opens for you to sign in. Skip it if you do not want that yet.
@@ -285,31 +291,31 @@ When you switch one on, its opposite goes off and the screen says so. So the one
 AIs like to try things out. They download code, make test copies and build trial files. Left alone, that can fill your disk. So Son of Anton looks after it.
 
 **Test folders.**
-- Every chat gets its own test folder. It is private to you and lives in `~/.cache/son-of-anton/scratch`.
+- A chat normally gets its own test folder. It is private to you and usually lives in `~/.cache/son-of-anton/scratch`. A second opinion in Pair up shares the folder of the chat that asked for it. If a folder cannot be made, the chat still runs without one.
 - The AI is told to put trial work, test copies and downloads there, and to keep nothing it needs there. Anything worth keeping goes in the project or the brain. This is an instruction. Son of Anton cannot make an AI obey it.
-- When a chat ends, an empty test folder is deleted at once. Otherwise it is marked as ended and kept for now. If it holds more than 1 GB, you are asked "This chat left (size) of test files. Clear them now?" and the answer starts as No.
+- When a chat ends, an empty test folder is deleted, in every mode. A folder that holds files is marked as ended and kept for now. If it holds more than 1 GB, you are asked "This chat left (size) of test files. Clear them now?" and the answer starts as No. With Off you are not asked.
 
 **Low space.** Each time you open Son of Anton it checks the free space where your home folder is. If less than 5 GB is free, or less than 5 percent, it says "Your computer is running low on space" and points you to Tidy up.
 
-**The question once a day.** When you open Son of Anton it may ask "Clear the old ones?". It asks at most once a day, and only if the test folders from earlier chats come to more than 5 GB, or more than 1 GB of them ended over 7 days ago. You choose:
-- **Clear them now.** Clears chats that ended over 7 days ago. If the test folders are still over 5 GB, it also clears the next oldest ended ones until they fit. Nothing in use is touched.
+**The question once a day.** When you open Son of Anton it may ask "Clear the old ones?". It asks at most once a day, when the test folders from earlier chats come to more than 5 GB, or more than 1 GB of them ended over 7 days ago. These sizes come from a measurement made earlier in the background, at most once a day, so they can be out of date. You choose:
+- **Clear them now.** Clears test folders from chats that ended over 7 days ago. If the total is still over 5 GB, it also clears the next oldest ended ones, while it is still over 5 GB. A folder is left alone while a chat that used it is still open, or while a program of yours is running from inside it. It cannot tell when a program merely has a file open there, which is why only folders whose chat has ended are ever candidates. Folders that are left alone can keep the total above 5 GB.
 - **Always do this for me.** The same, now and from then on, without asking.
 - **Not now.** Asks again tomorrow.
 
-**Ask, automatic and off.** The setting starts on ask. Automatic clears the same things for you when you open Son of Anton, and tells you what it cleared. Off clears nothing and never asks (the low space warning still shows). You choose between them on the Tidy up screen (Clear automatically): Ask me first is ask, Do it for me is automatic, and Off (nothing is cleared) is off.
+**Ask, automatic and off.** The setting starts on ask. Automatic clears the same things for you when you open Son of Anton, and tells you what it cleared. It goes for folders that ended over a week ago first, and only goes further if the total is over the limit. With Off it never asks and never clears a test folder that has anything in it. An empty one is still removed when its chat ends, and you can still clear folders yourself in Tidy up. The low space warning still shows. You choose between them on the Tidy up screen (Clear automatically): Ask me first is ask, Do it for me is automatic, and Off (nothing is cleared) is off.
 
 **The Tidy up screen.** Press `S`, then `T`. It shows the free space and how many test folders there are. Its rows:
 - **Clear old test folders.** Clears chats that ended over 7 days ago, and the next oldest if the total is still over the limit. The screen says "a week old, or over the limit". It shows what it would clear and asks first.
 - **Clear everything not in use.** Includes recent ones. It asks first and the answer starts as No.
 - **Clear automatically.** Opens a choice of three: Ask me first, Do it for me and Off (nothing is cleared). The current one is marked, Enter keeps it and `0` goes back.
-- **What else is using space.** Only shows, never clears. It lists extra git work folders of your projects, your own items in `/tmp` over 7 days old, and Docker's own summary if Docker is installed. Son of Anton never deletes any of these.
+- **What else is using space.** Only shows, never clears. It lists extra work folders that git keeps for your projects, your own items over 7 days old in `/tmp` (the computer's temporary folder), and the summary from Docker (a tool some projects use to run software in its own box) if Docker is installed. Son of Anton never deletes any of these.
 
-**The promise.** The only thing Son of Anton ever deletes to free space is a test folder it made itself. Before it removes one it checks that the folder is inside its own test folder area, is named the way it names them, holds the marker file it wrote that you own, is not in use by a chat or a program, and has no other drive attached inside it. If any check fails, it leaves the folder alone and says why. It never deletes your brain, your projects or anything else of yours.
+**The promise.** The only thing Son of Anton ever deletes to free space is a test folder it made itself. Before it removes one it checks that the folder is inside its own test folder area, is named the way it names them, holds the marker file it wrote that you own, is not in use (no chat that used it is still open, and no program of yours is running from inside it), and has no other drive attached inside it. A folder that fails any check is left alone. The Tidy up screen lists it as left alone with the reason. The clean-up when you open Son of Anton skips it without comment. The launcher does not delete your brain, your projects or anything else of yours to free space.
 
 **Honest limits.**
-- On a Mac no test folders are made or cleared. The safety checks need things a Mac does not have. The Tidy up screen only shows free space there.
+- On a Mac no test folders are made, because the safety checks need things a Mac does not have. So there is nothing to clear. The Tidy up screen still shows its rows, the setting and the report, but the list of test folders is not shown, only the free space.
 - An AI that ignores the instruction and builds something elsewhere is not cleared up. It can only show in the "What else is using space" report, and only if it is one of the things that report looks for.
-- On Windows, space freed inside Ubuntu is not handed back to Windows automatically. Windows only gets it back when the Ubuntu disk is compacted, which Son of Anton does not do.
+- On Windows, space freed inside Ubuntu is not handed back to Windows automatically. Windows keeps the space it set aside for Linux until that file is shrunk, which the installer does not do.
 
 ## Helpers and messages
 
@@ -317,26 +323,28 @@ A helper is an AI that waits for messages from another app, does the work, and w
 
 **A story.** Sam has a helper called `network-engineer`, whose job is looking after the home network. Sam starts it on the computer in the study: press `6`, then `1` (Start a helper), then choose it. It opens a chat and waits.
 
-Later, out in the garage, Sam talks to a voice chat app on the phone: "The wifi in the study keeps dropping. Ask the network engineer to look into it." The app leaves a tidy written message in Sam's brain. The helper looks for new messages once a minute, so within a minute or so it picks the message up and marks it "being worked on". It does the work and writes back. The reply is a new message in the brain, and a marker on the first one says "done". The voice app reads the reply and the marker, and tells Sam. Sam did nothing in the meantime.
+Later, out in the garage, Sam talks to a voice chat app on the phone: "The wifi in the study keeps dropping. Ask the network engineer to look into it." The app leaves a tidy written message in Sam's brain. The helper looks for new messages about once a minute while it waits, so within a minute or so it normally picks the message up and marks it "being worked on". It does the work and writes back. The reply is a new message in the brain, and a marker on the first one says "done". The voice app reads the reply and the marker, and tells Sam. Sam did not have to touch the computer for that.
+
+A few things can change that. If the helper is busy with an earlier message, it gets to this one afterwards. The computer needs the internet. The helper is an AI following an instruction to keep waiting, which usually works but is not guaranteed. And if Careful mode is on, it may stop and ask Sam at the computer before it does something.
 
 (This only works because Sam connected the voice app earlier. See Connect another app below.)
 
 **How it works.**
-- **Where messages live.** In the `messages` folder of your brain. Each message is one small file. Nothing is ever edited or deleted. A marker is another small file beside the message. A message shows as sent, read, being worked on, or done.
-- **How the launcher handles them.** It reads and writes messages in your brain's online copy, so it never disturbs what an AI is doing in your brain.
-- **How often.** A helper looks once a minute. It waits up to 9 minutes at a time and then looks again, until you close it.
+- **Where messages live.** In the `messages` folder of your brain. Each message is one small file. The launcher and the helpers only add files. They never edit or delete a message. A marker is another small file beside the message. A message shows as sent, read, being worked on, or done.
+- **How the launcher handles them.** It reads and writes messages in your brain's online copy, so it does not touch the files your AI is working on in your brain.
+- **How often.** A helper looks about once a minute. It waits up to 9 minutes at a time and then looks again, until you close it.
 
 **The Helpers menu.**
 
 | Key | Name | What happens |
 |---|---|---|
-| `1` | Start a helper | Opens a chat that waits for messages. You choose the helper, then the AI and model. [Careful mode](#careful-mode-honestly) applies, as in any chat. |
+| `1` | Start a helper | Opens a chat that waits for messages. You choose the helper. It uses the AI saved for that helper without asking, if that AI is set up on this computer. If not, it says so and asks you to pick another. It then asks which model, as in a new chat. [Careful mode](#careful-mode-honestly) applies, as in any chat. |
 | `2` | Messages | Newest first, each shown as "from to to" with its state (sent, read, being worked on, or done, reply below). Choose one to read it. The last row, Tidy old messages, is the archive step below. |
 | `3` | Add a helper | Asks for a job title, such as "network engineer" (the name becomes `network-engineer`), then what the helper does, then which AI. |
 | `4` | Connect another app | Shows text to paste into the other app. It says which folder to use, how to name a message file, how to read replies and what the markers mean. It holds nothing private. |
 | `0` | Back | Back to the main menu. |
 
-**The archive step.** A message that is done, and whose "done" marker is over 30 days old, is moved into `archive/YYYY-MM/` inside the messages folder. It is moved, never deleted. It happens only when you choose Tidy old messages on the Messages screen. It never happens by itself.
+**The archive step.** A message that is done, and whose "done" markers are all over 30 days old, can be moved into `archive/YYYY-MM/` inside the messages folder. It is moved, not deleted. It handles up to 100 messages each time. It runs when you choose Tidy old messages on the Messages screen, and an AI can also run it with `soa msg tidy`. A message whose text looks private is left where it is. If anything looks wrong, or the save cannot be sent, nothing is moved.
 
 **The `soa msg ...` commands are for AIs.** You never need to type them.
 
@@ -386,7 +394,7 @@ All of these are explained in the sections above. Here they are in one place.
 - **A key or sign-in cannot be proved to work** until you start a chat.
 - **Some things are only instructions to the AI:** saving notes as it goes, using its test folder, how it talks to you, and how a helper treats a message. An AI can ignore them.
 - **Not every AI can do everything.** Only some can reopen older chats, and only Claude and Codex can be the second AI in Pair up. The Phone remote setting works with Claude only.
-- **Tidying up.** An AI that builds something outside its test folder is not cleared up, and on Windows space freed inside Ubuntu is not handed back automatically.
+- **Tidying up.** An AI that builds something outside its test folder is not cleared up. A program that merely has a file open in a test folder is not detected. Sizes can be a day out of date. On Windows space freed inside Ubuntu is not handed back automatically.
 - **Messages.** Another app must be able to add files to your brain's GitHub page by its own means. Messages need your brain saved online, are not instant, and whether an AI keeps waiting for hours is not proved on every tool.
 
 ## Setting this up with an AI helper

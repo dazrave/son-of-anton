@@ -101,6 +101,19 @@ t_case 'README drift: a missing or renamed step is caught'
 ! steps_ok "${first_time//\*\*Your name.\*\*/**Your nickname.**}" "$step_count" "$step_labels" && t_ok || t_bad 'not caught'
 t_case 'README drift: a step added in the code is caught'
 ! steps_ok "$first_time" "$step_count" "$step_labels"$'\n''A new step' && t_ok || t_bad 'not caught'
+t_case 'README: does not claim that every setup step can be skipped'
+assert_not_contains "$first_time" 'Each one can be skipped'
+t_case 'README: states the real controls of each step (read from the step code)'
+ok=1
+grep -q 'return "\$SOA_BACK"' "$SOA_ROOT/lib/talk-ui.sh" || ok=0   # 0 on the tone step goes back
+grep -q "'2|Not now|" "$SOA_ROOT/lib/setup-github.sh" || ok=0          # GitHub and brain: Not now
+grep -q "'3|Not now|" "$SOA_ROOT/lib/setup-github.sh" || ok=0
+grep -q 'Esc = back' "$SOA_ROOT/lib/ui-input.sh" || ok=0
+has_all "$first_time" 'Esc skips it' '`Not now`' 'Enter saves what is shown and carries on' 'It has no skip choice' 'press `0` to say not now' 'Enter says yes' || ok=0
+[ "$ok" = 1 ] && t_ok || t_bad 'README controls and code differ'
+claims_all_skippable() { [[ "$1" == *'Each one can be skipped'* || "$1" == *'Every step can be skipped'* ]]; }
+t_case 'README drift: a README that says every step can be skipped is caught'
+claims_all_skippable "${first_time/Most can be skipped/Each one can be skipped}" && ! claims_all_skippable "$first_time" && t_ok || t_bad 'not caught'
 t_case 'README says "five" nowhere about the setup'
 assert_not_contains "$first_time" 'Five short'
 
@@ -170,15 +183,24 @@ while IFS='|' read -r id label note; do
     grep -qF "| $label | $note |" <<<"$talk_section" || bad+=" $label"
 done < <(printf '%s\n' "${SOA_TALK_SWITCHES[@]}")
 [ -z "$bad" ] && t_ok || t_bad "notes differ:$bad"
-t_case 'README: every pair of opposites in the code is named, and no other pair'
+# opposites_in SECTION_TEXT: every pair listed under "Some switches are opposites".
+opposites_in() {
+    awk '/^Some switches are opposites/ { f = 1; next } f && /^- / { sub(/^- /, ""); print; next } f && NF { f = 0 }' <<<"$1"
+}
 opp_code=''
 for pair in "${SOA_TALK_OPPOSITES[@]}"; do
-    opp_code+="- $(talk_label "${pair%%|*}") and $(talk_label "${pair##*|}")"$'\n'
+    opp_code+="$(talk_label "${pair%%|*}") and $(talk_label "${pair##*|}")"$'\n'
 done
-opp_readme="$(grep -E '^- .* and .*' <<<"$talk_section" | grep -F -e "$(talk_label detail)" || true)"
-same_lines "$opp_readme" "${opp_code%$'\n'}" && t_ok || t_bad "README: [$opp_readme] code: [$opp_code]"
-t_case 'README drift: an opposite pair that is not in the code is caught'
-! same_lines "$opp_readme"$'\n''- Keep it short and Teach me as I go' "${opp_code%$'\n'}" && t_ok || t_bad 'not caught'
+opp_code="${opp_code%$'\n'}"
+t_case 'README: the opposite pairs it lists are exactly the code pairs'
+[ -n "$(opposites_in "$talk_section")" ] && same_lines "$(opposites_in "$talk_section")" "$opp_code" && t_ok || t_bad "README: [$(opposites_in "$talk_section")] code: [$opp_code]"
+t_case 'README drift: a false pair added to the section is caught'
+mut="${talk_section/- Extra detail and Keep it short/- Extra detail and Keep it short
+- Keep it short and Teach me as I go}"
+! same_lines "$(opposites_in "$mut")" "$opp_code" && t_ok || t_bad 'not caught'
+t_case 'README drift: a missing pair in the section is caught'
+mut="${talk_section/- Extra detail and Keep it short/}"
+! same_lines "$(opposites_in "$mut")" "$opp_code" && t_ok || t_bad 'not caught'
 t_case 'README: says "In my own words", the length limit, and the next new chat rule'
 has_all "$talk_section" 'In my own words' "up to $SOA_TALK_NOTE_MAX characters" 'A change shows from your next new chat' && t_ok || t_bad 'missing'
 t_case 'README drift: a different note length is caught'
@@ -224,8 +246,16 @@ choices_ok="$(for c in 'Ask me first' 'Do it for me' 'Off (nothing is cleared)';
 [ -n "$row_note" ] && [ "$choices_ok" = yyy ] && has_all "$tidy_section" "\"$row_note\"" 'Ask me first' 'Do it for me' 'Off (nothing is cleared)' && t_ok || t_bad "note=[$row_note] choices=[$choices_ok]"
 t_case 'README drift: a changed Tidy up row note is caught'
 ! has_all "$tidy_section" '"a week old, or never"' && t_ok || t_bad 'not caught'
-t_case 'tidy: the question is asked at most once a day, as the README says'
-grep -qE -- '-ge 86400' "$SOA_ROOT/lib/space.sh" && assert_contains "$tidy_section" 'at most once a day' || t_bad 'code or README differs'
+# The once-a-day behaviour itself is tested in test_space.sh ("launch: asks at most
+# once a day" and "asks again the next day", using SOA_NOW as the clock).
+t_case 'README: says the question is asked at most once a day'
+assert_contains "$tidy_section" 'at most once a day'
+t_case 'README: says Off never asks, never clears a folder with files, and still removes an empty one'
+has_all "$tidy_section" 'With Off it never asks and never clears a test folder that has anything in it' 'An empty one is still removed when its chat ends' && t_ok || t_bad 'missing'
+t_case 'README: says what "in use" really means and does not claim more'
+has_all "$tidy_section" 'no program of yours is running from inside it' 'merely has a file open' && t_ok || t_bad 'missing'
+t_case 'README drift: the old claim "nothing in use is touched" is not there'
+assert_not_contains "$tidy_section" 'Nothing in use is touched'
 
 # ---- 5. helpers and messages: the timings -----------------------------------------
 
@@ -252,9 +282,20 @@ t_case 'README drift: a different wait length is caught'
 ! msg_ok "$msg_section" "$interval_phrase" $((total_min + 1)) "$MSG_TIDY_DAYS" && t_ok || t_bad 'not caught'
 t_case 'README drift: a different archive age is caught'
 ! msg_ok "$msg_section" "$interval_phrase" "$total_min" $((MSG_TIDY_DAYS + 1)) && t_ok || t_bad 'not caught'
-t_case 'messages: the archive only runs when asked (the only callers are the Messages screen and soa msg tidy)'
+# A static check of the source only: it does not run the launcher, so it cannot show that
+# opening it or the other soa msg commands leave the messages alone (test_msg_cmd.sh covers the commands).
+t_case 'messages (static source check): the only code outside msg-cmd.sh that calls the archive step is the Messages screen row'
 callers="$(grep -rn '_msg_cmd_tidy' "$SOA_ROOT/lib" "$SOA_ROOT/bin" | grep -vc 'lib/msg-cmd.sh')"
 assert_eq "$((callers))" 1
+t_case 'README says the archive is run from the Messages screen or by soa msg tidy'
+has_all "$msg_section" 'Tidy old messages' 'soa msg tidy' && t_ok || t_bad 'missing'
+
+# The batch size the README states is the one in the code.
+batch="$(grep -oE '\[ "\$n" -lt [0-9]+ \] \|\| break' "$SOA_ROOT/lib/msg-cmd.sh" | grep -oE '[0-9]+' | head -1)"
+t_case 'README: the archive batch size equals the code'
+[ -n "$batch" ] && has_all "$msg_section" "up to $batch messages each time" && t_ok || t_bad "batch=[$batch]"
+t_case 'README drift: a different batch size is caught'
+! has_all "$msg_section" "up to $((batch + 1)) messages each time" && t_ok || t_bad 'not caught'
 
 # ---- 6. plain words and no em dash ----------------------------------------------
 

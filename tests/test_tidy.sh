@@ -84,35 +84,47 @@ assert_contains "$out" 'Left alone: 20250101-000009-9 (is a link or not a folder
 rm -f "$root/20250101-000009-9"
 
 # The three-way choice: Ask me first / Do it for me / Off (nothing is cleared).
-mode_after() {   # START KEYS -> the mode once those keys were typed
+raw_tidy() { grep -E '^TIDY=' "$(config_file)" | tail -n 1; }
+ws_names() { find "$root" -mindepth 1 -maxdepth 1 -name '2*' -printf '%f\n' | sort; }
+# run_choice START KEYS: set TIDY=START, type KEYS into the choice screen.
+run_choice() {
     config_set TIDY "$1"
     tidy_choose_mode >/dev/null 2>&1 <<<"$2"
-    tidy_mode
 }
+mkws $A 30; mkws $B 1
+folders_before="$(ws_names)"
 for start in ask auto off; do
-    for pick in '1 ask' '2 auto' '3 off'; do
-        t_case "Tidy up choice: from $start, key ${pick% *} gives ${pick#* }"
-        assert_eq "$(mode_after "$start" "${pick% *}")" "${pick#* }"
+    for pick in '1 TIDY=ask' '2 TIDY=auto' '3 TIDY=off'; do
+        t_case "Tidy up choice: from $start, key ${pick% *} stores the line ${pick#* }"
+        run_choice "$start" "${pick% *}"
+        assert_eq "$(raw_tidy)" "${pick#* }"
     done
-    t_case "Tidy up choice: from $start, Enter keeps it"
-    assert_eq "$(mode_after "$start" $'\n')" "$start"
-    t_case "Tidy up choice: from $start, 0 changes nothing"
-    assert_eq "$(mode_after "$start" 0)" "$start"
+    for keys in $'\n' 0; do
+        t_case "Tidy up choice: from $start, $([ "$keys" = 0 ] && echo 0 || echo Enter) leaves the whole config file as it was"
+        config_set TIDY "$start"
+        before="$(cat "$(config_file)")"
+        tidy_choose_mode >/dev/null 2>&1 <<<"$keys"
+        assert_eq "$(cat "$(config_file)")" "$before"
+    done
+    t_case "Tidy up choice: from $start, no path through the screen removes a test folder"
+    assert_eq "$(ws_names)" "$folders_before"
 done
 t_case 'Tidy up choice: shows the three choices and marks the current one'
 config_set TIDY off
 out="$(tidy_choose_mode 2>&1 <<<0)"
 case "$out" in *'Ask me first'*'Do it for me'*'Off (nothing is cleared)'*current*) t_ok ;; *) t_bad "$out" ;; esac
 t_case 'Tidy up choice: what is written is exactly TIDY=off'
-mode_after ask 3 >/dev/null
+run_choice ask 3
 assert_eq "$(grep -c '^TIDY=off$' "$(config_file)")" 1
-t_case 'Tidy up choice: a wrong value for Off would be caught'
+t_case 'Tidy up choice: a wrong value written for Off would be caught by the raw-line check'
 real_config_set="$(declare -f config_set)"
-config_set() { [ "$2" = off ] && set -- "$1" ask; command true; eval "${real_config_set/config_set/_real_config_set}"; _real_config_set "$@"; }
-broken="$(mode_after auto 3)"
+config_set() { if [ "$1" = TIDY ] && [ "$2" = off ]; then _real_config_set TIDY ask; else _real_config_set "$@"; fi; }
+eval "${real_config_set/config_set/_real_config_set}"
+run_choice auto 3
+broken="$(raw_tidy)"
 unset -f config_set _real_config_set
 eval "$real_config_set"
-[ "$broken" != off ] && t_ok || t_bad 'a wrong write was not noticed'
+[ "$broken" != 'TIDY=off' ] && t_ok || t_bad 'a wrong write was not noticed'
 t_case 'Tidy up choice: the menu row shows the current choice'
 config_set TIDY auto
 out="$(tidy_menu 2>&1 <<<0)"
