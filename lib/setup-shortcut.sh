@@ -62,7 +62,7 @@ shortcut_write() {
         return 0
     fi
     if [ -e "$file" ] && ! grep -q '^X-SonOfAnton=true' "$file" 2>/dev/null; then
-        ui_warn "A file called $file is already there, and Son of Anton did not make it."
+        ui_warn "A file called $file is already there, and $(soa_name) did not make it."
         ui_confirm 'Replace it?' n || { ui_note 'OK, I left it as it is.'; return 1; }
     fi
     mkdir -p "$(dirname "$file")" && printf '%s\n' "$content" >"$file" && chmod +x "$file" || return 1
@@ -86,7 +86,7 @@ setup_shortcut_step() {
             return 1 ;;
     esac
     if ! term="$(shortcut_find_terminal)"; then
-        ui_warn 'I could not find a terminal program to start Son of Anton from a shortcut.'
+        ui_warn "I could not find a terminal program to start $(soa_name) from a shortcut."
         ui_note 'You can still open any terminal window and type soa.'
         return 1
     fi

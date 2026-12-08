@@ -10,9 +10,10 @@
 # every brief uses. The job text goes in exactly as saved (one cleaned
 # paragraph); brief_render never reads it again for more {{ }} words.
 _helper_brief() {
-    local TALK_BLOCK=''
+    local TALK_BLOCK='' NAME_BLOCK=''
     declare -F talk_block_load >/dev/null && talk_block_load
-    brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" "TALK=$TALK_BLOCK" \
+    declare -F name_block_load >/dev/null && name_block_load
+    brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" \
         "AI_NAME=$(provider_call "$2" label)" "TODAY=$(date +%Y-%m-%d)"
 }
@@ -179,7 +180,7 @@ The furthest one tells you where it is. $1/README.md says it all again.
 --- end of the text to paste ---
 
 The other app must be allowed to add files to that GitHub repository.
-Son of Anton cannot give it that access: you set it up in the other app, for
+$(soa_name) cannot give it that access: you set it up in the other app, for
 example with a GitHub connection that may write to this one repository only.
 EOF
 }

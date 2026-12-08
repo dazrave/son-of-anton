@@ -62,6 +62,13 @@ _intro_rain() {
 _intro_reveal() {
     local word='son of anton' noise='01#%&*+=/<>?' pass i out row col
     row=$(( INTRO_H / 2 ))
+    if name_is_custom; then
+        # A name of the person's own: plain, on its own line at a fixed indent,
+        # nothing after it (never measured or centred, never scrambled).
+        printf '\033[2J\033[%s;5H%s%s%s' "$row" "$UI_HOT" "$SOA_NAME_CUSTOM" "$UI_RESET"
+        IFS= read -rsn1 -t 0.5 _ && return 1
+        return 0
+    fi
     col=$(( (INTRO_W - ${#word}) / 2 ))
     for pass in 3 2 1 0; do
         out=''

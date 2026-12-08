@@ -319,7 +319,7 @@ _brain_push_exact() {
         fi
         ui_tick "Sent to $(_brain_plain_url "$raw")"
     elif grep -qaiE 'rejected|non-fast-forward|fetch first' "$out"; then
-        ui_warn 'The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open Son of Anton again to download them, then save again.'
+        ui_warn "The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open $(soa_name) again to download them, then save again."
     else
         ui_warn 'I could not reach that address just now (no internet, or you are not signed in). Your notes are safe on this computer.'
     fi
@@ -352,7 +352,7 @@ _brain_explain_state() {
     case "$BRAIN_DEST_STATE" in
         absent) ui_note "The branch $BRAIN_DEST_BRANCH is not there yet, so everything saved so far will go." ;;
         unknown) ui_warn 'I could not reach GitHub to see what is already there (or the answer did not make sense), so nothing was sent. Your notes are safe on this computer.' ;;
-        ahead) ui_warn 'The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open Son of Anton again to download them, then save again.' ;;
+        ahead) ui_warn "The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open $(soa_name) again to download them, then save again." ;;
         same) ui_tick "Everything is already at $BRAIN_DEST_URL" ;;
     esac
 }

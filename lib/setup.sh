@@ -9,6 +9,7 @@ SOA_WIZARD_STEPS=(
     'setup_git_name_step|Your name'
     'setup_github_step|GitHub'
     'brain_link_step|Your brain'
+    'name_setup_step|What to call it'
     'talk_setup_step|How your AI talks'
     'setup_wizard_ai_step|Your first AI'
     'setup_shortcut_step|A shortcut'
@@ -67,6 +68,8 @@ settings_menu() {
         # Only shown when the keys lane is installed.
         declare -F setup_ai_remove_key >/dev/null && rows=('9|Remove a saved key|forget a key you pasted')
         declare -F talk_settings >/dev/null && rows+=("V|How your AI talks|$(talk_summary)")
+        # The name itself is never drawn in a row (see CONTRACTS 21); it is shown on the Name screen.
+        declare -F name_settings >/dev/null && rows+=('N|Name|what you call it')
         declare -F tidy_menu >/dev/null && rows+=('T|Tidy up|free some space')
         ui_menu 'Settings' \
             '1|Add an AI|install and sign in' \
@@ -90,6 +93,7 @@ settings_menu() {
             8) settings_update_now ;;
             9) setup_ai_remove_key ;;
             V) talk_settings ;;
+            N) name_settings ;;
             T) tidy_menu ;;
             0) return 0 ;;
         esac

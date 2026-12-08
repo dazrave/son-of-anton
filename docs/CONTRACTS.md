@@ -815,7 +815,10 @@ Functions other code may call:
   and `TALK_NOTE=` lines through a temporary file and one `mv`, then commit
   only `brain.conf` with hooks off (message `Change how my AI talks to me`).
   Never pushes. 0 saved, 1 refused or failed (a plain message was shown and
-  nothing changed; a failed commit puts the file back), 75 brain busy.
+  nothing changed; a failed commit puts the file back), 75 brain busy. Since
+  A18 the writing is the shared `brain_conf_put` (section 21); `talk_save`
+  only cleans the note, resolves the ids and passes `TALK=` and an optional
+  `?TALK_NOTE=`.
 - `talk_block_load`: sets `TALK_BLOCK` to the text for `{{TALK}}`: the heading
   `How to talk to this person:`, one bullet per switch that is on, the
   person's own line, and the closing line, followed by one blank line; empty
@@ -960,3 +963,116 @@ Helpers: `msg_helper_save NAME AI JOB`, `msg_helpers_read`, `helpers_menu`,
 only). A helper starts through `_chat_go` like any new chat (saved keys,
 sign-in routes and Careful mode apply) with `SOA_DESK` set for that chat only;
 its brief is `briefs/helper.md` through `brief_render`.
+
+## 21. Your own name for it (lane 2h, A18: `lib/name.sh`, `lib/brain-values.sh`)
+
+The project, the repo, the command (`soa`) and the installer stay "Son of
+Anton". What the assistant is called on screen can be changed by the person.
+
+Files: `lib/brain-values.sh` (shared writer), `lib/name.sh`,
+`tests/test_name*.sh`. Core touches, each small: both files in
+`SOA_LANE_LIBS` (`lib/load.sh`, after `brain`, before `talk`), one wizard step
+`name_setup_step` (`lib/setup.sh`, between the brain step and
+`talk_setup_step`, so the wizard now has 7 steps) and one Settings row `N`,
+`{{NAME_LINE}}` in front of `{{TALK}}` in `briefs/solo.md`, `project.md`,
+`pair.md` and `helper.md` (never in the second AI's path: it has no brief),
+a guarded `name_block_load` call in the four callers that render them,
+`name_load` at the top of `menu_header`, and `soa_name` in the lines
+listed below. `brief_render` is not changed.
+
+`brain.conf` key (parsed, never sourced; a commented line is not a setting):
+`NAME=text`. One line, control characters removed (including the two-byte
+C1 ones), the bidirectional formatting characters removed (U+061C, U+200E,
+U+200F, U+202A to U+202E, U+2066 to U+2069; the zero-width joiner and the
+variation selectors stay), spaces trimmed, runs of spaces made one, then 1 to
+30 characters with at least one letter or digit. All of this is done on the
+UTF-8 bytes with `LC_ALL=C`, so every locale gives the same answer: a
+character is a byte that is not 0x80 to 0xBF, and any non-ASCII character
+counts as a letter. A name of just `0` is a name like any other; only Esc and
+the end of the input mean "go back". Text that is not well-formed UTF-8 (one
+ASCII byte; 0xC2 to 0xDF plus 1 continuation byte; 0xE0 to 0xEF plus 2; 0xF0
+to 0xF4 plus 3; continuation bytes 0x80 to 0xBF; checked as bytes under
+`LC_ALL=C`, nothing may be left over) is refused on write and ignored on read,
+and U+2028 and U+2029 are removed with the other separators. The same cleaning
+and the same check are applied on read; a value that fails
+falls back to the original name without a word. An empty `NAME=` means "asked,
+kept the original name"; no `NAME` line means never asked. A `NAME=` holding
+the original name counts as the original name. The brain's own display name
+(`BRAIN_NAME` in the settings file) is a separate thing and is not touched.
+
+The name is display text only: never a path, a file name, a command, a flag or
+a format string (always printed with `%s`), never split on `|`, never
+expanded or globbed, and it reaches briefs through `brief_render` without
+re-expansion, exactly as typed. Layout never depends on the name's width
+(terminals disagree about how wide many characters are): the name is never
+inside a box, a table or a fixed-width row, never padded, centred, measured or
+shortened. It is shown whole, in plain sentences (which may wrap) or on a line
+of its own, at a fixed indent, with nothing after it. A test lists every call
+site and fails if the name is passed to a padding, centring or box helper.
+
+Shared writer (`lib/brain-values.sh`):
+- `brain_value_get KEY`: the plain value of the first `KEY=` line, status 1
+  when there is none, no `brain.conf`, or `brain.conf` is a link (never read).
+- `brain_conf_put MESSAGE KEY=VALUE [?KEY=VALUE...]`: under the `brain` lock,
+  on the brain folder resolved once, rewrite only the first line of each key
+  (new keys are added at the end, in the order given; a `?` key with an empty
+  value is only written where its line already exists) through a temporary
+  file beside `brain.conf` and one `mv`, commit only `brain.conf` with hooks
+  off, put the file back if the commit fails. Refuses a linked, not ordinary or
+  unwritable `brain.conf`, a bad key (`[A-Z][A-Z0-9_]*`), a repeated key and a
+  value holding a byte 0x00 to 0x1F or 0x7F (checked as bytes under `LC_ALL=C`, so
+  every computer agrees; nothing else is refused). 0 saved or already so, 1 refused (a plain
+  line was shown, nothing changed), 75 brain busy. Never pushes. The tone
+  writer (`talk_save`) and `name_save` both use it.
+
+Functions (`lib/name.sh`):
+- `soa_name`: prints the name (the original when unset, empty, unreadable or
+  invalid). Reads only the loaded result; `name_load` (re)reads the brain and
+  is called at the top of every main menu, after every save, by the setup step
+  and Settings, and whenever a brief is built. `name_is_custom`,
+  `name_has_choice`.
+- `name_clean TEXT`, `_name_clean_into` (sets `NAME_CLEAN`), `_name_why`
+  (sets `NAME_WHY`: the plain refusal, or empty).
+- `name_save TEXT`: clean, check, save through `brain_conf_put` (message
+  `Change what I call my assistant`) and refresh. The original name is saved
+  as an empty `NAME=`. 0, 1 or 75 as the writer.
+- `name_block_load`: sets `NAME_BLOCK`: for a custom name the one line `The
+  person calls this assistant "NAME". Answer to that name.` and a blank line,
+  empty for the original name (every brief is then byte for byte what it was).
+- Screens: `name_settings` (Settings row `N|Name|what you call it`, fixed text; the screen shows
+  `It is called: <name>` on a line of its own: Change it, and
+  Back to Son of Anton when a name is set), `name_setup_step` (nothing is
+  written until the person answers; Enter on a new brain writes `NAME=`; a
+  brain that already holds a `NAME=` line, even an empty one, is not asked and
+  gets one line; 0 or Esc go back with status `SOA_BACK`; the end of the input
+  skips with status 1 and never loops).
+
+The title and the opening screen draw the original name exactly as before
+(byte for byte). For a custom name the title shows it on a plain line under the
+box, indented 4, and the opening screen shows it on its own line at column 5,
+with nothing after it and no scramble.
+
+Where the name shows (every line below calls `soa_name`, or `$SOA_NAME_CUSTOM` for the title;
+`tests/test_name_places.sh` lists them): the title under the brain name and
+the opening reveal; "X never deletes any of these" (`lib/tidy.sh`); "Close X
+and open it again", "that X did not install" and "the one X manages"
+(`lib/node.sh`); "open X again to download them" (twice, `lib/brain-send.sh`);
+"X cannot give it that access" (`lib/helpers-menu.sh`); "X did not make it"
+and "start X from a shortcut" (`lib/setup-shortcut.sh`); "X is ready. Open it
+in a terminal window" (`bin/soa`).
+
+Where the original name stays on purpose (a static test fails when a literal
+"Son of Anton" appears anywhere else, so a new one needs a decision): every
+"run the Son of Anton installer again" line (`bin/soa`, `lib/load.sh`,
+`lib/providers.sh`, `lib/setup-github.sh`, `lib/self-update.sh`), messages
+printed before the libraries are loaded (`bin/soa`, `lib/load.sh`), `--help`
+and `--version` (`bin/soa`), the definition of the original name
+(`lib/name.sh`), the title and opening screen of the original name
+(`lib/ui.sh`, `lib/ui-intro.sh`), and the brain template's documents
+(`template/brain/messages/README.md`, `template/brain/AGENTS.md`). Also kept,
+not code: file and folder names, the command, the README and the desktop
+shortcut's label (the Windows shortcut is made by the installer before setup
+runs; a known limit, to be stated in the README).
+
+Greetings: "Good morning, Sam." names the person, not the assistant, and
+"See you soon." names nobody, so neither uses the name.
