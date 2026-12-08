@@ -105,7 +105,7 @@ badbin=''
 for name in load selftest; do
     mv "$T_TMP/copy/lib/$name.sh" "$T_TMP/copy/$name.away"
     got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --selftest 2>&1)"; rc=$?
-    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badbin+=" $name[$got]"
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badbin+=" ${name}:${got}"
     mv "$T_TMP/copy/$name.away" "$T_TMP/copy/lib/$name.sh"
 done
 t_case 'load.sh and selftest.sh missing: exactly the one plain line, no "No such file", non-zero'
