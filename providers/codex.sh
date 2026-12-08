@@ -47,6 +47,9 @@ prov_codex_node_min() { printf '16\n'; }
 # Installed = found, and when it is the launcher's own npm copy, Node is new
 # enough for it: an AI whose Node is too old is never counted as set up.
 prov_codex_installed() { command -v codex >/dev/null 2>&1 && soa_npm_ai_node_ok codex @openai/codex; }
+# Status 0 = the launcher's own copy is there but its Node is too old or missing:
+# its own state ("installed, needs a newer Node"), not "not installed".
+prov_codex_node_problem() { command -v codex >/dev/null 2>&1 && ! soa_npm_ai_node_ok codex @openai/codex; }
 
 # ---- Install and update: only ever touch the copy that actually runs --------
 # (shared with the other npm-installed AIs: soa_npm_ai_install/_update in lib/node.sh)

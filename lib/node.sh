@@ -4,59 +4,112 @@
 
 # soa_node_major: the main version number of the Node that runs, such as 20.
 # Status 1 and no output when there is no node or its answer is not a version.
-soa_node_major() {
+# The answer is kept for 3 seconds per process (one screen asks many times), by
+# the path of the node that answered; soa_node_forget drops it at once.
+_SOA_NODE_CACHE=''
+soa_node_forget() { _SOA_NODE_CACHE=''; }
+
+_soa_node_probe() {
     local out
-    command -v node >/dev/null 2>&1 || return 1
-    # Bounded when `timeout` exists (a Mac may not have it); node itself answers at once.
-    if command -v timeout >/dev/null 2>&1; then out="$(timeout 10 node --version 2>/dev/null </dev/null)" || return 1
-    else out="$(node --version 2>/dev/null </dev/null)" || return 1; fi
+    # Bounded when the tools for it exist (run_limited needs mktemp, sleep and
+    # kill; a hanging node must never hang a menu).
+    if declare -F run_limited >/dev/null 2>&1 && command -v mktemp >/dev/null 2>&1 &&
+        command -v sleep >/dev/null 2>&1 && command -v kill >/dev/null 2>&1; then
+        out="$(run_limited 10 node --version 2>/dev/null)" || return 1
+    else
+        out="$(node --version 2>/dev/null </dev/null)" || return 1
+    fi
     [[ "$out" =~ ^v?([0-9]+)\.[0-9]+ ]] || return 1
     printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# _soa_node_get: sets SOA_NODE_MAJOR (empty when unknown) in THIS shell, so the
+# kept answer is not lost in a command substitution. Status 1 = no version.
+SOA_NODE_MAJOR=''
+_soa_node_get() {
+    local where cached_where cached_at cached_major
+    SOA_NODE_MAJOR=''
+    where="$(command -v node 2>/dev/null)" || return 1
+    if [ -n "$_SOA_NODE_CACHE" ]; then
+        IFS='|' read -r cached_where cached_at cached_major <<<"$_SOA_NODE_CACHE"
+        if [ "$cached_where" = "$where" ] && [[ "$cached_at" =~ ^[0-9]+$ ]] && [ $((SECONDS - cached_at)) -lt 3 ]; then
+            SOA_NODE_MAJOR="$cached_major"
+            [ -n "$SOA_NODE_MAJOR" ]
+            return
+        fi
+    fi
+    SOA_NODE_MAJOR="$(_soa_node_probe)"
+    _SOA_NODE_CACHE="$where|$SECONDS|$SOA_NODE_MAJOR"
+    [ -n "$SOA_NODE_MAJOR" ]
+}
+
+soa_node_major() {
+    _soa_node_get || return 1
+    printf '%s\n' "$SOA_NODE_MAJOR"
 }
 
 # soa_node_fits MIN: 0 when a Node of version MIN or newer runs. An empty or
 # non-numeric MIN means "any Node", so a plain check still works.
 soa_node_fits() {
-    local major
     [[ "${1:-}" =~ ^[0-9]+$ ]] || return 0
-    major="$(soa_node_major)" || return 1
-    [ "$major" -ge "$1" ]
+    _soa_node_get || return 1
+    [ "$SOA_NODE_MAJOR" -ge "$1" ]
 }
 
-# soa_node_say_old MIN: a plain line when Node is missing, unreadable or too old.
+# soa_node_say_old MIN [LABEL]: a plain line when Node is missing, unreadable
+# or too old. With LABEL (an AI that is already installed) it says so.
 soa_node_say_old() {
     local major
-    if major="$(soa_node_major)"; then
-        ui_warn "This AI needs Node $1 or newer, and this computer has Node $major."
+    if _soa_node_get; then
+        major="$SOA_NODE_MAJOR"
+        if [ -n "${2:-}" ]; then ui_warn "$2 is installed, but it needs Node $1 or newer and this computer has Node $major."
+        else ui_warn "This AI needs Node $1 or newer, and this computer has Node $major."; fi
+    elif command -v node >/dev/null 2>&1; then
+        if [ -n "${2:-}" ]; then ui_warn "$2 is installed, but it needs Node $1 or newer and I cannot tell which Node this computer has."
+        else ui_warn "This AI needs Node $1 or newer, and I cannot tell which Node this computer has."; fi
     else
-        ui_warn "This AI needs Node $1 or newer, and I cannot tell which Node this computer has."
+        if [ -n "${2:-}" ]; then ui_warn "$2 is installed, but it needs Node $1 or newer and this computer has no Node."
+        else ui_warn "This AI needs Node $1 or newer, and this computer has no Node."; fi
     fi
 }
 
-# soa_need_node [MIN]: 0 when node and npm are both available (and, when MIN is
-# given, Node is version MIN or newer). Otherwise offer to install Node with the
-# launcher's own installer (the terminal stays attached so its questions work),
-# then check again, and return 1 when it still does not fit.
-soa_need_node() {
-    local min="${1:-}" args=(--only node --yes)
-    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && soa_node_fits "$min"; then
-        return 0
-    fi
+# soa_node_route MIN [LABEL]: THE one place that decides how a Node that is
+# missing or too old is got. Today: the system's package manager through
+# install.sh, after asking it (no password, nothing installed) whether it could
+# offer a Node that is new enough; when it cannot, one plain line and status 1
+# with nothing run. A later change that gives the launcher its own Node download
+# replaces this function only. LABEL names an AI that is already installed.
+# Status 0 = a fitting Node and npm are there now.
+soa_node_route() {
+    local min="${1:-}" label="${2:-}" args=(--only node --yes) old=0
+    command -v node >/dev/null 2>&1 && ! soa_node_fits "$min" && old=1
     if [ ! -f "$SOA_ROOT/install.sh" ]; then
-        if command -v node >/dev/null 2>&1 && ! soa_node_fits "$min"; then soa_node_say_old "$min"
+        if [ "$old" = 1 ]; then soa_node_say_old "$min" "$label"
         else ui_warn 'This AI needs a free helper program called Node, and it is not on this computer.'; fi
         return 1
     fi
-    if command -v node >/dev/null 2>&1 && ! soa_node_fits "$min"; then
-        soa_node_say_old "$min"
-        ui_say 'I can try to add a newer one for you now.'
-    else
-        ui_say 'This AI needs a free helper program called Node. I can add it for you now.'
+    [ "$old" = 1 ] && soa_node_say_old "$min" "$label"
+    if [ -n "$min" ]; then
+        # The installer says (plainly) why when it could not help.
+        bash "$SOA_ROOT/install.sh" --only node --min "$min" --can-help || return 1
+        args=(--only node --min "$min" --yes)
     fi
+    if [ "$old" = 1 ]; then ui_say 'I can try to add a newer one for you now.'
+    else ui_say 'This AI needs a free helper program called Node. I can add it for you now.'; fi
     ui_confirm 'Go ahead?' y || return 1
-    [ -n "$min" ] && args=(--only node --min "$min" --yes)
     bash "$SOA_ROOT/install.sh" "${args[@]}" || return 1
-    soa_node_fits "$min" || { soa_node_say_old "$min"; return 1; }
+    soa_node_forget
+    soa_node_fits "$min" || { soa_node_say_old "$min" "$label"; return 1; }
+}
+
+# soa_need_node [MIN [LABEL]]: 0 when node and npm are both available (and, when
+# MIN is given, Node is version MIN or newer). Otherwise soa_node_route.
+soa_need_node() {
+    soa_node_forget
+    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && soa_node_fits "${1:-}"; then
+        return 0
+    fi
+    soa_node_route "${1:-}" "${2:-}"
 }
 
 # _npm_ai_node_min BIN: the Node version an npm-installed AI needs, from the
@@ -116,7 +169,7 @@ soa_npm_ai_install() {
     local bin="$1" package="$2" label="$3" found="$HOME/.local/bin/$1"
     if command -v "$bin" >/dev/null 2>&1; then
         soa_npm_ai_node_ok "$bin" "$package" && return 0
-        soa_need_node "$(_npm_ai_node_min "$bin")" || return 1
+        soa_need_node "$(_npm_ai_node_min "$bin")" "$label" || return 1
         soa_npm_ai_node_ok "$bin" "$package"
         return
     fi

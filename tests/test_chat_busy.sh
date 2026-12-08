@@ -48,25 +48,50 @@ hold_end
 t_case 'the last chat is still the real one'
 assert_eq "$(history_last claude | awk -F '\t' '{print $5}')" site
 
-# ---- U4: no chat starts while an AI update is in flight
-hold_tools() { soa_with_lock tools 20 sleep "$1" & HOLD_PID=$!; local i
-    for ((i = 0; i < 100; i++)); do soa_with_lock tools 0 true && sleep 0.1 || break; done; }
-: >"$STUB_LOG"
-export SOA_UPDATE_WAIT=1
-hold_tools 4
-t_case 'U4 plain: update in flight longer than the wait: said in plain words'
+
+# ---- the other ways a chat can fail to start leave no history line either
+n0="$(lines)"
+t_case 'control: a chat that starts prints "Back from" and keeps its line'
 out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
-assert_contains "$out" 'being updated just now'
-t_case 'U4 plain: nothing ran and nothing was recorded'
-assert_eq "$([ -s "$STUB_LOG" ] && echo ran || echo clean)|$(lines)" 'clean|2'
-t_case 'U4 project: the same'
+assert_contains "$out" 'Back from'
+assert_eq "$(lines)" "$((n0 + 1))"
+
+n0="$(lines)"
+mkdir -p "$T_TMP/notadir"; : >"$T_TMP/notadir/file"
+config_set BRAIN_DIR "$T_TMP/notadir/file/brain"
+t_case 'a working folder that cannot be made: said plainly, no line, no "Back from"'
+out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
+assert_contains "$out" 'Could not open the folder'
+assert_eq "$(lines)" "$n0"
+assert_not_contains "$out" 'Back from'
+config_set BRAIN_DIR "$brain"
+
+t_only_stubs
+t_case 'the AI program is gone (status 127 territory): said plainly, no line, no "Back from"'
+out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
+assert_contains "$out" 'is not on this computer any more'
+assert_eq "$(lines)" "$n0"
+assert_not_contains "$out" 'Back from'
+t_case 'the same for a project chat'
 out="$(_project_chat_go solo claude '' site "$proj" 'brief' 2>&1 </dev/null)"
-assert_eq "$([ -s "$STUB_LOG" ] && echo ran || echo clean)|$(lines)" 'clean|2'
-hold_end
-export SOA_UPDATE_WAIT=15
-hold_tools 2
-t_case 'U4: an update that ends within the wait: the chat starts after it'
+assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$n0|0"
+t_only_stubs claude
+
+# Stand-ins for session_run, to reach the exits that cannot be made on demand.
+session_run() { return 127; }
+t_case 'the AI program fails to run (127 from the shell): no line, no "Back from"'
 out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
-assert_eq "$([ -s "$STUB_LOG" ] && echo ran || echo clean)|$(lines)" 'ran|3'
-hold_end
+assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$n0|0"
+session_run() { return 130; }
+t_case 'Ctrl-C before the AI registered itself: no line, no "Back from"'
+out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
+assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$n0|0"
+t_case 'the same for a project chat'
+out="$(_project_chat_go solo claude '' site "$proj" 'brief' 2>&1 </dev/null)"
+assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$n0|0"
+session_run() { mkdir -p "$(state_dir)/running"; printf '%s\t%s\n' "$PWD" claude >"$(state_dir)/running/99999"; sleep 1; return 130; }
+t_case 'control: Ctrl-C after the AI registered itself keeps the line and says "Back from"'
+out="$(_chat_go new claude '' "$(new_uuid)" 'brief' 2>&1 </dev/null)"
+assert_eq "$(lines)|$(printf '%s' "$out" | grep -c 'Back from')" "$((n0 + 1))|1"
+rm -f "$(state_dir)/running/99999"
 t_cleanup

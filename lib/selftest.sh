@@ -54,7 +54,41 @@ _selftest_config() {
 # The self-check tests the launcher, never the person's own files: it runs
 # in a throwaway home, so their AI settings cannot turn it red.
 _selftest_all() {
-    _selftest_syntax && _selftest_providers && _selftest_config
+    _selftest_syntax && _selftest_functions && _selftest_providers && _selftest_config && _selftest_untouched
+}
+
+# Functions the launcher itself relies on must exist: a rename or a lost file
+# turns the self-check red instead of silently changing what other code does.
+_selftest_functions() {
+    local fn
+    for fn in soa_node_fits soa_npm_ai_node_ok soa_node_route update_wait_for \
+        _chat_run_recorded _tools_update_each_marked provider_rule_matches; do
+        declare -F "$fn" >/dev/null 2>&1 || { _selftest_fail "$fn is missing"; return 1; }
+    done
+    if provider_known codex; then
+        declare -F _codex_mcp_off_args >/dev/null 2>&1 || { _selftest_fail '_codex_mcp_off_args is missing'; return 1; }
+    fi
+}
+
+# Recording stand-ins for every AI program and for node and npm sit first on
+# PATH for the whole self-check, so nothing of the person's can run: a call to
+# one of them is a mistake in the launcher, and it turns the self-check red
+# (the stand-in leaves a mark and exits 1). This holds whatever the launcher's
+# functions are called; the Codex probe replacement below only keeps it quiet.
+_selftest_guard_tools() {
+    local name
+    SOA_SELFTEST_GUARD="$home/guard"
+    mkdir -p "$SOA_SELFTEST_GUARD" || return 1
+    for name in claude codex gemini grok grok-native agy antigravity node npm npx; do
+        printf '#!/bin/sh\n: >>"%s/hit"\nexit 1\n' "$SOA_SELFTEST_GUARD" >"$SOA_SELFTEST_GUARD/$name" || return 1
+        chmod +x "$SOA_SELFTEST_GUARD/$name" || return 1
+    done
+    PATH="$SOA_SELFTEST_GUARD:$PATH"
+    export PATH
+}
+
+_selftest_untouched() {
+    [ ! -e "$SOA_SELFTEST_GUARD/hit" ] || { _selftest_fail 'it started a program that belongs to you (an AI, node or npm)'; return 1; }
 }
 
 # The add-on probe asks the person's own Codex a question, so it never runs
@@ -76,6 +110,7 @@ soa_selftest() {
         trap 'exit 143' INT TERM
         export HOME="$home" TMPDIR="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
         unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR
+        _selftest_guard_tools || { _selftest_fail 'no temporary folder'; exit 1; }
         _selftest_no_probes
         _selftest_all
     )

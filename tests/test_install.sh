@@ -648,12 +648,41 @@ t_case 'only node again: says it is already there'
 assert_contains "$IO" 'already installed'
 t_cleanup
 
-# D8: --min N: an older Node does not count, and what gets installed is checked.
+# D8: --min N: an older Node does not count, what the package manager would
+# install is asked first (no password), and what gets installed is checked.
 mk_world; mk_apt
+printf '#!/bin/sh\ncat "%s/cand" 2>/dev/null\n' "$T_TMP" | t_stub apt-cache
+cand() { printf 'nodejs:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$1" >"$T_TMP/cand"; }
 printf '#!/bin/sh\necho v18.19.0\n' | t_stub node; printf '#!/bin/sh\necho v18.19.0\n' | t_stub_in "$T_TMP/real" node; printf '#!/bin/sh\nexit 0\n' | t_stub npm
+cand '18.19.1+dfsg-6ubuntu5'
 answers y
 run_install --only node --min 20
-t_case 'only node --min 20 with Node 18 that stays old: the package manager is tried'
+t_case 'only node --min 20, package manager has Node 18: no password, nothing installed'
+assert_not_contains "$(cat "$PM_LOG")" 'install'
+assert_not_contains "$(cat "$PM_LOG")" 'sudo'
+t_case 'only node --min 20, package manager has Node 18: plain words and the way forward, fails'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'only has Node 18, and this AI needs Node 20 or newer'* ]] && [[ "$IO" == *'https://nodejs.org'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"
+t_case 'only node --min 20, package manager has Node 18: it never asked "Go ahead"'
+assert_not_contains "$IO" 'Go ahead'
+run_install --only node --min 20 --can-help
+t_case '--can-help: Node 18 on offer is "no" with the same plain words, nothing run'
+[ "$IRC" -eq 1 ] && [[ "$IO" == *'only has Node 18'* ]] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC $IO"
+cand '2:22.3.0-1'
+run_install --only node --min 20 --can-help
+t_case '--can-help: Node 22 on offer (with an epoch) is "yes"'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+cand '20.0.0-1'
+run_install --only node --min 20 --can-help
+t_case '--can-help: exactly Node 20 on offer is "yes"'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+cand '(none)'
+run_install --only node --min 20 --can-help
+t_case '--can-help: nothing known about the offer rules nothing out'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+cand '22.1.0-1'
+answers y
+run_install --only node --min 20
+t_case 'only node --min 20, package manager has Node 22 but Node 18 stays: the package manager is tried'
 assert_contains "$(cat "$PM_LOG")" 'install -y nodejs npm'
 t_case 'only node --min 20 with Node 18 that stays old: plain words, fails, no "Node is installed"'
 [ "$IRC" -ne 0 ] && [[ "$IO" == *'older Node than this AI needs'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"

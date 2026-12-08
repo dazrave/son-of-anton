@@ -107,7 +107,7 @@ out="$( ( export PATH="$T_TMP/fakebin2"; SOA_ROOT="$T_TMP/none"; provider_call g
 t_case 'install: Node is offered through soa_need_node when an installer exists'
 reset
 rm -f "$fake/node.keep"; mv "$fake/node" "$fake/node.keep"
-printf '#!/bin/sh\necho "installer $*" >>"%s/gemini.log"\nexit 1\n' "$T_TMP" >"$T_TMP/install.sh"
+printf '#!/bin/sh\necho "installer $*" >>"%s/gemini.log"\ncase "$*" in *--can-help*) exit 0 ;; esac\nexit 1\n' "$T_TMP" >"$T_TMP/install.sh"
 out="$( ( PATH="$fake:$HOME/.local/bin"; SOA_ROOT="$T_TMP"; printf 'y' | provider_call gemini install ) 2>&1 )"; rc=$?
 mv "$fake/node.keep" "$fake/node"
 [ "$rc" -ne 0 ] && assert_contains "$(gemini_log)" 'installer --only node --min 20 --yes' || t_bad "rc $rc out $out log $(gemini_log)"

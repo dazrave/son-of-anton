@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# The background update names the AI it is replacing right now; a chat start
+# waits only for ITS OWN AI, for as long as that update runs (up to a cap), and
+# never looks at the `tools` lock.
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2317,SC2031,SC2030
+source "$(dirname "$0")/helpers.sh"
+t_sandbox
+unset SOA_EXTRA_LIB
+t_load
+ui_init
+t_only_stubs claude codex
+brain="$HOME/Work/brain"; mkdir -p "$brain"
+config_set BRAIN_DIR "$brain"
+config_set SETUP_DONE yes
+mkdir -p "$(state_dir)"
+marker="$(state_dir)/updating"
+
+# A live "updater": a process of this test that stays up until it is told to stop.
+start_owner() { sleep 60 & OWNER=$!; }
+stop_owner() { kill "$OWNER" 2>/dev/null; wait "$OWNER" 2>/dev/null; return 0; }
+write_marker() { # write_marker AI PID
+    printf '%s\t%s\t%s\n' "$1" "$2" "$(_proc_start "$2")" >"$marker"
+}
+elapsed() { local t0=$SECONDS; "$@" >/dev/null 2>&1; echo $((SECONDS - t0)); }
+
+t_case 'no marker: no wait at all'
+assert_eq "$(elapsed update_wait_for claude)" 0
+
+start_owner
+write_marker codex "$OWNER"
+t_case 'another AI is being updated: this AI starts at once, with no line'
+out="$(update_wait_for claude 2>&1)"
+assert_eq "$?|$out" '0|'
+t_case 'another AI is being updated: and it took no time'
+assert_eq "$(elapsed update_wait_for claude)" 0
+
+write_marker claude "$OWNER"
+export SOA_UPDATE_WAIT=5
+( sleep 2; rm -f "$marker" ) &
+CLEARER=$!
+t0=$SECONDS
+out="$(update_wait_for claude 2>&1)"; rc=$?
+took=$((SECONDS - t0))
+wait "$CLEARER"
+t_case 'its own AI is being updated: waits, says one plain line, then goes on'
+assert_eq "$rc|$out" '0|  Updating Claude, one moment...'
+t_case 'the wait lasted as long as the update, not longer than a second more'
+[ "$took" -ge 1 ] && [ "$took" -le 4 ] && t_ok || t_bad "took $took s"
+
+write_marker claude "$OWNER"
+t0=$SECONDS
+out="$(update_wait_for claude 2>&1)"; rc=$?
+took=$((SECONDS - t0))
+t_case 'update outlasts the cap: refused with one plain line'
+assert_eq "$rc" 1
+assert_contains "$out" 'Claude is still being updated. Try again in a minute, or pick another AI.'
+t_case 'the cap is the time asked (5 s), not double'
+[ "$took" -ge 5 ] && [ "$took" -le 7 ] && t_ok || t_bad "took $took s"
+
+t_case 'a chat start with that AI during the update starts nothing and records nothing'
+: >"$STUB_LOG"
+_chat_go new claude '' "$(new_uuid)" 'brief' >/dev/null 2>&1 </dev/null
+assert_eq "$([ -s "$STUB_LOG" ] && echo ran || echo clean)|$([ -f "$(history_file)" ] && wc -l <"$(history_file)" | tr -d ' ' || echo 0)" 'clean|0'
+t_case 'the same for a project chat'
+_project_chat_go solo claude '' site "$HOME/Work/p" 'brief' >/dev/null 2>&1 </dev/null
+assert_eq "$([ -s "$STUB_LOG" ] && echo ran || echo clean)|$([ -f "$(history_file)" ] && wc -l <"$(history_file)" | tr -d ' ' || echo 0)" 'clean|0'
+t_case 'a chat with ANOTHER AI starts at once while that update runs'
+_chat_go new codex '' '' 'brief' >/dev/null 2>&1 </dev/null
+assert_contains "$(cat "$STUB_LOG")" 'BIN=codex'
+
+stop_owner
+t_case 'owner process gone: the marker is ignored, no wait'
+assert_eq "$(elapsed update_wait_for claude)" 0
+start_owner
+printf 'claude\t%s\t%s\n' "$OWNER" 'not-its-start-time' >"$marker"
+t_case 'pid now belongs to another process (start time differs): no wait'
+assert_eq "$(elapsed update_wait_for claude)" 0
+printf 'claude\tnot-a-pid\t1\n' >"$marker"
+t_case 'a garbled marker is ignored'
+assert_eq "$(elapsed update_wait_for claude)" 0
+printf 'Bad_Name\t%s\t%s\n' "$OWNER" "$(_proc_start "$OWNER")" >"$marker"
+t_case 'a marker naming a bad AI id is ignored'
+assert_eq "$(elapsed update_wait_for 'Bad_Name')" 0
+stop_owner
+rm -f "$marker"
+
+# ---- the tools lock is never consulted
+t_case 'the tools lock held by someone else, no marker: no wait'
+soa_with_lock tools 20 sleep 3 &
+LOCKER=$!
+for ((i = 0; i < 100; i++)); do soa_with_lock tools 0 true && sleep 0.1 || break; done
+assert_eq "$(elapsed update_wait_for claude)" 0
+wait "$LOCKER"
+
+# ---- the number is checked before any arithmetic
+t_case 'update_wait_secs: whole numbers 5 to 900 are taken'
+vals=''
+for v in 5 10 180 900 010; do vals+="$(SOA_UPDATE_WAIT=$v update_wait_secs) "; done
+assert_eq "$vals" '5 10 180 900 10 '
+t_case 'update_wait_secs: anything else is 180'
+vals=''
+for v in '' 4 901 0 x 1.5 -5 ' 7' 1000 '5;6'; do vals+="$(SOA_UPDATE_WAIT=$v update_wait_secs) "; done
+assert_eq "$vals" '180 180 180 180 180 180 180 180 180 180 '
+t_case 'update_wait_secs: text that would run a command does not'
+rm -f "$T_TMP/ran"
+v="a[\$(touch $T_TMP/ran)]"
+out="$(SOA_UPDATE_WAIT="$v" update_wait_secs)"
+assert_eq "$out|$([ -e "$T_TMP/ran" ] && echo RAN || echo clean)" '180|clean'
+
+# ---- the real updater writes and removes the marker, around each AI
+hold="$T_TMP/hold"; rm -f "$hold" "$(_tools_stamp)"
+export STUB_UPDATE_HOLD="$hold"
+tools_update_background
+t_case 'the updater names the AI it is replacing, with its own pid'
+t_wait_for test -s "$marker"
+IFS=$'\t' read -r mai mpid mstart <"$marker"
+assert_eq "$mai|$(kill -0 "$mpid" 2>/dev/null && echo alive)|$([ "$mstart" = "$(_proc_start "$mpid")" ] && echo same)" 'claude|alive|same'
+t_case 'a chat with that AI waits for the updater (marker present)'
+_update_marker_live claude && t_ok || t_bad 'not live'
+: >"$hold"
+t_case 'when the AI update ends, the marker is gone'
+t_wait_for test ! -e "$marker" && t_ok || t_bad 'still there'
+
+rm -f "$hold" "$(_tools_stamp)"
+tools_update_background
+t_wait_for test -s "$marker"
+IFS=$'\t' read -r _ mpid _ <"$marker"
+kill -TERM "$mpid"
+t_case 'the updater is stopped part way: the marker is removed'
+t_wait_for test ! -e "$marker" && t_ok || t_bad 'left behind'
+t_case 'and its AI program stub is let go (hold file) without harm'
+: >"$hold"; t_ok
+t_cleanup

@@ -31,7 +31,7 @@ SOA_BIN_DIR="$HOME/.local/bin"
 SOA_PATH_MARK='# added by Son of Anton'
 STEP_TOTAL=5
 
-DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY='' NODE_MIN=''
+DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY='' NODE_MIN='' CAN_HELP=0
 END_MARK='--installer-complete'
 GH_RPM_REPO='https://cli.github.com/packages/rpm/gh-cli.repo'
 CHANGED=0 HAVE_TTY=0
@@ -730,6 +730,36 @@ node_fits_min() {
     [[ "$v" =~ ^v?([0-9]+)\.[0-9]+ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_MIN" ]
 }
 
+# The main version of Node the package manager would install (no password, no
+# installing: only its own "what is on offer" question). Empty when it cannot
+# be told (an unknown manager, no answer): then nothing is ruled out.
+node_candidate_major() {
+    local out='' line v
+    case "${PKG:-}" in
+        apt-get) out="$(apt-cache policy nodejs 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1)" ;;
+        dnf) out="$(dnf -q info nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        zypper) out="$(zypper --non-interactive info nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        pacman) out="$(pacman -Si nodejs 2>/dev/null | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+    esac
+    # A leading epoch ("2:18.19") is not the version.
+    if [[ "$out" =~ ^[0-9]+:(.*)$ ]]; then line="${BASH_REMATCH[1]}"; else line="$out"; fi
+    [[ "$line" =~ ^([0-9]+)\. ]] || return 0
+    v="${BASH_REMATCH[1]}"
+    printf '%s\n' "$v"
+}
+
+# With --min: is the package manager's Node new enough to be worth a password?
+# Says so plainly and returns 1 when it is known to be too old.
+node_route_can_help() {
+    local cand
+    [ -n "${NODE_MIN:-}" ] || return 0
+    cand="$(node_candidate_major)"
+    [ -n "$cand" ] && [ "$cand" -lt "$NODE_MIN" ] || return 0
+    warn "Your package manager only has Node $cand, and this AI needs Node $NODE_MIN or newer."
+    say 'Get a newer Node from https://nodejs.org (or with a tool such as nvm), open a new window, then try again.'
+    return 1
+}
+
 only_node() {
     STEP_TOTAL=2
     progress 1 'Looking around'
@@ -740,6 +770,7 @@ only_node() {
         return 0
     fi
     [ -n "$PKG" ] || { MISSING_REQUIRED=(node); no_pkg_message; return 1; }
+    node_route_can_help || return 1
     MISSING_REQUIRED=(node)
     printf '\n'
     say 'Some AIs need Node (a program that runs them). It will be installed with'
@@ -769,6 +800,7 @@ parse_args() {
             --no-start) NO_START=1 ;;
             --setup-only) SETUP_ONLY=1 ;;
             --check) CHECK=1 ;;
+            --can-help) CAN_HELP=1 ;;
             --min)
                 [[ "${1:-}" =~ ^[0-9]+$ ]] || { printf '%s\n' '--min needs a whole number, such as 20.' >&2; exit 2; }
                 NODE_MIN="$1"; shift ;;
@@ -861,6 +893,7 @@ main() {
     open_tty
     printf '\n  %sSon of Anton: installer%s\n' "$C_GREEN" "$C_OFF"
     if [ "$CHECK" = 1 ]; then health_check; exit $?; fi
+    if [ "$ONLY" = node ] && [ "$CAN_HELP" = 1 ]; then detect_pkg; node_route_can_help; exit $?; fi
     if [ "$ONLY" = node ]; then only_node || exit 1; exit 0; fi
     step_look || exit 1
     step_helpers || exit 1

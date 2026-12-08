@@ -48,6 +48,9 @@ prov_gemini_node_min() { printf '20\n'; }
 # Installed = found, and when it is the launcher's own npm copy, Node is new
 # enough for it: an AI whose Node is too old is never counted as set up.
 prov_gemini_installed() { command -v gemini >/dev/null 2>&1 && soa_npm_ai_node_ok gemini @google/gemini-cli; }
+# Status 0 = the launcher's own copy is there but its Node is too old or missing:
+# its own state ("installed, needs a newer Node"), not "not installed".
+prov_gemini_node_problem() { command -v gemini >/dev/null 2>&1 && ! soa_npm_ai_node_ok gemini @google/gemini-cli; }
 
 # Official npm package (https://github.com/google-gemini/gemini-cli README):
 #   npm install -g @google/gemini-cli

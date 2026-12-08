@@ -120,7 +120,11 @@ tools_update_now() {
 # Startup: if due, update quietly in the background. Never blocks.
 tools_update_background() {
     tools_update_due || return 0
-    ( soa_with_lock tools 0 _tools_update_each ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
+    # Each AI is marked while its files are being replaced (update_mark_set in
+    # lib/chats.sh), so a chat with that AI waits and any other AI starts at once.
+    # The marker goes on every way out of this process.
+    ( trap 'update_mark_clear' EXIT; trap 'exit 143' HUP INT TERM
+      soa_with_lock tools 0 _tools_update_each_marked ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
     disown 2>/dev/null || true
     return 0
 }

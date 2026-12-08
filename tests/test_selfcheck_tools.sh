@@ -51,6 +51,38 @@ t_case 'D2: without jq the self-check still passes (it does not lean on a progra
 _t_hide_jq
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"
 assert_contains "$out" 'Self-check passed.'
+
+# ---- the self-check fails when something it relies on is missing, or when it
+# would start a program of the person's (tested on copies of the launcher)
+mkcopy() { # mkcopy NAME: a fresh copy of the launcher files in the sandbox
+    local d="$T_TMP/$1"
+    mkdir -p "$d"
+    cp -r "$SOA_ROOT/bin" "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$SOA_ROOT/briefs" "$d/"
+}
+selfcheck_copy() { ( unset SOA_PROVIDERS_DIR; timeout 60 bash "$T_TMP/$1/bin/soa" --selftest 2>&1 ); }
+
+mkcopy c1
+sed -i 's/^update_wait_for() {/update_wait_for_renamed() {/' "$T_TMP/c1/lib/chats.sh"
+t_case 'a function the launcher relies on is missing: the self-check fails and names it'
+out="$(selfcheck_copy c1)"
+assert_contains "$out" 'Self-check failed: update_wait_for is missing'
+
+mkcopy c2
+sed -i 's/_codex_mcp_off_args/_codex_addons_off/g' "$T_TMP/c2/providers/codex.sh"
+t_case 'the Codex add-on probe is renamed: the self-check fails and names the missing probe'
+out="$(selfcheck_copy c2)"
+assert_contains "$out" 'Self-check failed: _codex_mcp_off_args is missing'
+
+mkcopy c3
+sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    gemini --version >\/dev\/null 2>\&1/' "$T_TMP/c3/providers/gemini.sh"
+t_case 'a command builder that starts an AI program: the self-check fails (the stand-in is hit, not the real one)'
+out="$(selfcheck_copy c3)"
+assert_contains "$out" 'it started a program that belongs to you'
+
+mkcopy c4
+t_case 'control: an untouched copy passes'
+out="$(selfcheck_copy c4)"
+assert_eq "$out" 'Self-check passed.'
 t_cleanup
 export PATH=/usr/local/bin:/usr/bin:/bin
 

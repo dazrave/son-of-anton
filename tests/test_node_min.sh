@@ -14,6 +14,7 @@ t_mirror_tools "$T_TMP/nonode" node npm nodejs
 SAVE_PATH="$HOME/.local/bin:$PATH"
 
 set_node() { # set_node OUTPUT-OR-"missing"
+    soa_node_forget
     export PATH="$SAVE_PATH"
     [ "$1" = missing ] && { export PATH="$HOME/.local/bin:$T_TMP/nonode"; return 0; }
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$1" | t_stub node
@@ -49,8 +50,8 @@ ln -sf "$lib/gemini" "$HOME/.local/bin/gemini"
 set_node v18.19.0
 t_case 'our Gemini with Node 18: not counted as installed'
 prov_gemini_installed && t_bad 'installed' || t_ok
-t_case 'our Gemini with Node 18: provider_state is not set_up'
-assert_eq "$(provider_state gemini)" not_installed
+t_case 'our Gemini with Node 18: its own state, needs_node (never not_installed)'
+assert_eq "$(provider_state gemini)" needs_node
 set_node v20.0.0
 t_case 'our Gemini with exactly Node 20: installed'
 prov_gemini_installed && t_ok || t_bad 'not installed'
@@ -76,14 +77,16 @@ t_case 'too-old Node: plain words, asks, runs the installer with --min'
 out="$(SOA_ROOT="$T_TMP/root"; printf y | soa_need_node 20 2>&1)"
 assert_contains "$out" 'needs Node 20 or newer, and this computer has Node 18'
 t_case 'too-old Node: the installer was asked for the minimum'
-assert_eq "$(cat "$T_TMP/install.log")" '--only node --min 20 --yes'
+assert_eq "$(cat "$T_TMP/install.log")" '--only node --min 20 --can-help
+--only node --min 20 --yes'
 t_case 'too-old Node and the installer left it old: returns 1'
 (SOA_ROOT="$T_TMP/root"; printf y | soa_need_node 20 >/dev/null 2>&1) && t_bad 'ok' || t_ok
 t_case 'too-old Node, answer no: nothing run, returns 1'
 : >"$T_TMP/install.log"
-(SOA_ROOT="$T_TMP/root"; printf n | soa_need_node 20 >/dev/null 2>&1) && t_bad 'ok' || assert_eq "$(cat "$T_TMP/install.log")" ''
+(SOA_ROOT="$T_TMP/root"; printf n | soa_need_node 20 >/dev/null 2>&1) && t_bad 'ok' || assert_eq "$(cat "$T_TMP/install.log")" '--only node --min 20 --can-help'
 t_case 'long enough Node: no question, no installer'
 set_node v22.0.0
+: >"$T_TMP/install.log"
 (SOA_ROOT="$T_TMP/root"; soa_need_node 20 </dev/null >/dev/null 2>&1) && assert_eq "$(cat "$T_TMP/install.log")" '' || t_bad 'refused'
 t_case 'an update of our Gemini with Node 18 is refused in plain words, no npm run'
 set_node v18.19.0
@@ -92,4 +95,49 @@ out="$(prov_gemini_update 2>&1)"; rc=$?
 assert_eq "$rc:$([ -e "$T_TMP/npm.log" ] && echo ran || echo clean)" '1:clean'
 t_case 'the refusal says Node'
 assert_contains "$out" 'newer Node'
+
+# ---- the package manager cannot help: nothing is asked, nothing is run
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/install.log"\ncase "$*" in *--can-help*) echo "Your package manager only has Node 18, and this AI needs Node 20 or newer."; exit 1 ;; esac\nexit 0\n' "$T_TMP" | t_stub_in "$T_TMP/root" install.sh
+: >"$T_TMP/install.log"
+set_node v18.19.0
+t_case 'the package manager only has an older Node: the line is shown, no question, no install'
+out="$(SOA_ROOT="$T_TMP/root"; printf y | soa_need_node 20 Gemini 2>&1)"; rc=$?
+assert_contains "$out" 'Gemini is installed, but it needs Node 20 or newer and this computer has Node 18.'
+assert_contains "$out" 'only has Node 18'
+t_case 'the package manager only has an older Node: status 1, only the question was put'
+assert_eq "$rc|$(cat "$T_TMP/install.log")" '1|--only node --min 20 --can-help'
+assert_not_contains "$out" 'Go ahead'
+
+# ---- Add an AI: the state is its own, in plain words
+ui_init
+t_case 'Add an AI list: Gemini with Node 18 is "installed - needs a newer Node"'
+assert_eq "$(_setup_ai_state gemini)|$(_setup_ai_state_text needs_node)" 'needs_node|installed - needs a newer Node'
+t_case 'picking it says what is true, and never "not on this computer yet" or "not installed yet"'
+: >"$T_TMP/install.log"
+out="$(SOA_ROOT="$T_TMP/root"; printf 'y\n' | _setup_ai_pick gemini 2>&1 </dev/null)"
+assert_contains "$out" 'Gemini is installed, but it needs Node 20 or newer and this computer has Node 18.'
+assert_not_contains "$out" 'not on this computer yet'
+assert_not_contains "$out" 'not installed yet'
+assert_not_contains "$out" 'could not be installed'
+assert_not_contains "$out" 'try again from this list'
+t_case 'picking it: the package manager is not run when it cannot help'
+assert_eq "$(cat "$T_TMP/install.log")" '--only node --min 20 --can-help'
+
+# ---- the Node check: kept per process, bounded
+printf '#!/usr/bin/env bash\necho x >>"%s/node.calls"\necho v22.0.0\n' "$T_TMP" | t_stub node
+printf '#!/usr/bin/env bash\nexit 0\n' | t_stub npm
+export PATH="$SAVE_PATH"; soa_node_forget; rm -f "$T_TMP/node.calls"
+soa_node_fits 20; soa_node_fits 20; prov_gemini_installed; soa_node_fits 16
+t_case 'node is asked once for many checks on one screen'
+assert_eq "$(wc -l <"$T_TMP/node.calls" | tr -d ' ')" 1
+soa_node_forget; soa_node_fits 20
+t_case 'and again after soa_node_forget'
+assert_eq "$(wc -l <"$T_TMP/node.calls" | tr -d ' ')" 2
+
+printf '#!/usr/bin/env bash\nsleep 40\n' | t_stub node
+soa_node_forget
+t0=$SECONDS
+soa_node_fits 20 && got=fits || got=no
+t_case 'a node that hangs is cut off after 10 seconds and counts as no version'
+[ "$got" = no ] && [ $((SECONDS - t0)) -le 14 ] && t_ok || t_bad "$got after $((SECONDS - t0)) s"
 t_cleanup

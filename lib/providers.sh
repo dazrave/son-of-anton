@@ -115,12 +115,18 @@ provider_can() {
 }
 
 # provider_state ID: one answer for how far an AI is, so every screen uses the
-# same words. set_up | needs_signin | not_checked | not_installed | not_available.
+# same words. set_up | needs_signin | not_checked | needs_node | not_installed |
+# not_available. needs_node = installed by the launcher, but the Node on this
+# computer is too old or missing for it (the AI may offer `node_problem`).
 # not_checked = installed and counted as usable, but its sign-in could not be
 # looked at (an AI may offer `signin_unchecked`, status 0 for that case). It is
 # never treated as signed out.
 provider_state() {
     provider_available "$1" || { printf 'not_available\n'; return 0; }
+    if provider_has "$1" node_problem && provider_call "$1" node_problem; then
+        printf 'needs_node\n'
+        return 0
+    fi
     provider_call "$1" installed || { printf 'not_installed\n'; return 0; }
     provider_call "$1" signed_in >/dev/null 2>&1 || { printf 'needs_signin\n'; return 0; }
     if provider_has "$1" signin_unchecked && provider_call "$1" signin_unchecked 2>/dev/null; then

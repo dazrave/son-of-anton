@@ -10,7 +10,7 @@ if ! declare -F keys_set >/dev/null 2>&1; then
     source "${BASH_SOURCE[0]%/*}/keys.sh"
 fi
 
-# ready | unchecked | signed_out | missing | later  (later = not available yet;
+# ready | unchecked | signed_out | needs_node | missing | later  (later = not available yet;
 # unchecked = usable, but its sign-in could not be looked at). The words come
 # from core's provider_state.
 _setup_ai_state() {
@@ -18,6 +18,7 @@ _setup_ai_state() {
         set_up) printf 'ready\n' ;;
         not_checked) printf 'unchecked\n' ;;
         needs_signin) printf 'signed_out\n' ;;
+        needs_node) printf 'needs_node\n' ;;
         not_installed) printf 'missing\n' ;;
         *) printf 'later\n' ;;
     esac
@@ -28,6 +29,7 @@ _setup_ai_state_text() {
         ready) printf 'set up\n' ;;
         unchecked) printf 'installed - not checked yet\n' ;;
         signed_out) printf 'installed - needs sign-in\n' ;;
+        needs_node) printf 'installed - needs a newer Node\n' ;;
         missing) printf 'not installed yet\n' ;;
         later) printf 'not available yet\n' ;;
     esac
@@ -197,11 +199,29 @@ _setup_ai_sign_in() {
     _setup_ai_finished "$id" "$label"
 }
 
+# An AI the launcher installed whose Node is too old or missing. Says what is
+# true, then goes the one way soa_node_route knows (which asks the package
+# manager first and says so plainly when it cannot help). 0 = fixed.
+_setup_ai_needs_node() {
+    local id="$1" label="$2" min
+    min="$(provider_call "$id" node_min)"
+    soa_node_route "$min" "$label" || {
+        ui_note "Once you have a newer Node, open Add an AI again and pick $label."
+        return 1
+    }
+    hash -r 2>/dev/null
+    soa_node_forget
+    provider_call "$id" installed || { ui_warn "$label still cannot use this Node."; return 1; }
+    ui_tick "$label can use Node now."
+}
+
 # Make one AI ready: install if missing, sign in if needed. 0 = ready.
 _setup_ai_connect() {
     local id="$1" label
     label="$(provider_call "$id" label)"
-    if ! provider_call "$id" installed; then
+    if provider_has "$id" node_problem && provider_call "$id" node_problem; then
+        _setup_ai_needs_node "$id" "$label" || return 1
+    elif ! provider_call "$id" installed; then
         _setup_ai_install "$id" "$label" || return 1
     fi
     if ! provider_call "$id" signed_in >/dev/null 2>&1; then
