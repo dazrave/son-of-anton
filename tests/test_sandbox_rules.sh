@@ -143,6 +143,62 @@ mkdir -p "$T_TMP/not-a-sandbox/keep"
 child '_t_rm_sandbox "$T_TMP/../not-a-sandbox"; _t_rm_sandbox /; _t_rm_sandbox ""' >/dev/null
 assert_file "$T_TMP/not-a-sandbox/keep"
 
+# ---- the sandbox root itself cannot be steered ---------------------------------
+mkdir -p "$T_TMP/outside-of-child"
+decoy="$T_TMP/outside-of-child"
+nothing_in_decoy() { [ -z "$(find "$decoy" -mindepth 1 \( -type f -o -type l \) | head -1)" ]; }
+
+t_case 'root: a sandbox root replaced by a link to another folder is refused by t_stub, decoy untouched'
+rm -rf "${decoy:?}"/*; mkdir -p "$decoy/bin"
+out="$(child 'mv "$T_TMP" "$T_TMP.real"; ln -s "$OUT" "$T_TMP"; echo x | t_stub oops; echo x | t_stub_in "$T_TMP/bin" oops2; t_wrap_tool /bin/echo "$T_TMP/bin" oops3')"
+assert_contains "$out" 'is not the sandbox folder this test made'
+nothing_in_decoy && t_ok || t_bad "decoy has $(find "$decoy" -type f)"
+t_case 'root: ...and t_mirror_tools refuses it too'
+out="$(child 'mv "$T_TMP" "$T_TMP.real"; mkdir -p "$OUT/m"; ln -s "$OUT" "$T_TMP"; t_mirror_tools "$T_TMP/m"')"
+assert_contains "$out" 'is not the sandbox folder this test made'
+nothing_in_decoy && t_ok || t_bad 'decoy was written'
+t_case 'root: a sandbox root replaced by a different real folder is refused'
+out="$(child 'mv "$T_TMP" "$T_TMP.real"; mkdir -p "$T_TMP/bin"; echo x | t_stub oops; [ ! -e "$T_TMP/bin/oops" ] && echo NOTHING-WRITTEN')"
+assert_contains "$out" 'is not the sandbox folder this test made'
+assert_contains "$out" 'NOTHING-WRITTEN'
+t_case 'root: a bin folder that is a link to a decoy is refused, decoy untouched'
+out="$(child 'rm -rf "$T_TMP/bin"; ln -s "$OUT" "$T_TMP/bin"; echo x | t_stub oops')"
+assert_contains "$out" 'resolves outside the sandbox'
+nothing_in_decoy && t_ok || t_bad 'decoy was written'
+t_case 'root: the removal at the end does not follow a swapped root either'
+mkdir -p "$decoy/keepme"
+child 'mv "$T_TMP" "$T_TMP.real"; ln -s "$OUT" "$T_TMP"; _t_rm_sandbox "$T_TMP"' >/dev/null 2>&1
+assert_file "$decoy/keepme"
+rmdir "$decoy/keepme"
+t_case 'root: an ancestor link retargeted to a decoy holding a same-named folder: the decoy survives'
+base2="$T_TMP/base2"; mkdir -p "$base2"
+T_BASE_TMP="$base2" child 'N="${T_TMP##*/}"; mkdir -p "$OUT/anc/$N/keep"; mv "$T_BASE_TMP" "$T_BASE_TMP.real"; ln -s "$OUT/anc" "$T_BASE_TMP"; _t_rm_sandbox "$T_TMP"; _t_rm_sandbox "$OUT/anc/$N"' >/dev/null 2>&1
+[ -d "$(find "$decoy/anc" -mindepth 2 -maxdepth 2 -name keep | head -1)" ] && t_ok || t_bad 'decoy folder was removed'
+
+# ---- a failed removal never turns into a write through a link ----------------
+t_case 'write: a link that cannot be removed (read-only bin) is refused and the decoy is untouched'
+if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the read-only folder case is skipped'; t_ok; else
+    printf 'precious\n' >"$decoy/victim"; sum="$(cksum <"$decoy/victim")"
+    out="$(child 'ln -s "$OUT/victim" "$T_TMP/bin/v"; chmod 555 "$T_TMP/bin"; echo hacked | t_stub v; chmod 755 "$T_TMP/bin"')"
+    assert_contains "$out" 'could not remove'
+    t_case 'write: ...and the decoy file is byte for byte the same'
+    assert_eq "$(cksum <"$decoy/victim")" "$sum"
+fi
+t_case 'write: the exclusive writer refuses to write through an existing link'
+printf 'precious\n' >"$decoy/victim2"; sum="$(cksum <"$decoy/victim2")"
+out="$(child 'ln -s "$OUT/victim2" "$T_TMP/bin/w"; echo hacked | _t_write_new "$T_TMP/bin/w"; echo "rc=$?"')"
+assert_contains "$out" 'rc=1'
+t_case 'write: ...and a dangling link too, and the decoy is unchanged'
+out="$(child 'ln -s "$OUT/not-yet" "$T_TMP/bin/d"; echo hacked | _t_write_new "$T_TMP/bin/d"; echo "rc=$?"')"
+[[ "$out" == *'rc=1'* ]] && [ ! -e "$decoy/not-yet" ] && [ "$(cksum <"$decoy/victim2")" = "$sum" ] && t_ok || t_bad "$out"
+
+# ---- mirroring never changes the mode of something it did not make -----------
+t_case 'mirror: a pre-existing link to a mode-600 file is left alone and the file stays 600'
+printf 'private\n' >"$decoy/private"; chmod 600 "$decoy/private"
+out="$(child 'mkdir -p "$T_TMP/m"; ln -s "$OUT/private" "$T_TMP/m/cat"; t_mirror_tools "$T_TMP/m" ls; [ -x "$T_TMP/m/grep" ] && echo OTHERS-EXEC')"
+assert_contains "$out" 'OTHERS-EXEC'
+assert_eq "$(stat -c %a "$decoy/private")" 600
+
 # ---- a scan of the test files ---------------------------------------------
 # scan_file FILE: print "file:line: text" for each line that breaks a rule.
 # What it catches: a redirect, tee, rm, chmod, touch, cp, mv, install or ln that

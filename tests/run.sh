@@ -67,15 +67,27 @@ fi
 # ---- the run folder: every soa-test.* folder of every test file lands here
 RUN_BASE="${TMPDIR:-/tmp}"
 RUN_DIR="$(mktemp -d "$RUN_BASE/soa-run.XXXXXX")" || { echo 'cannot make the run folder' >&2; exit 2; }
+# What the run folder was when it was made: physical parent, name and identity.
+RUN_PARENT="$(cd -P -- "$RUN_DIR/.." && pwd -P)" || exit 2
+RUN_NAME="${RUN_DIR##*/}"
+RUN_ID="$(stat -c %d:%i -- "$RUN_DIR")" || exit 2
 
+# Remove the run folder only if it is still the one that was made: not a link,
+# the same device and inode, found by its relative name from inside its
+# recorded physical parent (never by a freshly resolved absolute path).
 remove_run_dir() {
-    local d="${RUN_DIR:-}" real
-    [ -n "$d" ] && [ -d "$d" ] && [ ! -L "$d" ] || return 0
-    real="$(cd -P "$d" 2>/dev/null && pwd)" || return 0
-    case "${real##*/}" in soa-run.*) ;; *) return 0 ;; esac
-    [ "$real" != / ] && [ "$real" != "$REAL_HOME" ] || return 0
-    chmod -R u+rwX -- "$real" 2>/dev/null
-    rm -rf -- "$real"
+    [ -n "${RUN_NAME:-}" ] || return 0
+    case "$RUN_NAME" in soa-run.*) ;; *) return 0 ;; esac
+    (
+        cd -P -- "$RUN_PARENT" 2>/dev/null && [ "$(pwd -P)" = "$RUN_PARENT" ] || { echo "run folder not removed (its parent changed): $RUN_PARENT/$RUN_NAME" >&2; exit 0; }
+        [ -e "./$RUN_NAME" ] || [ -L "./$RUN_NAME" ] || exit 0
+        if [ -L "./$RUN_NAME" ] || [ "$(stat -c %d:%i -- "./$RUN_NAME" 2>/dev/null)" != "$RUN_ID" ]; then
+            echo "run folder not removed (it is no longer the folder that was made): $RUN_PARENT/$RUN_NAME" >&2
+            exit 0
+        fi
+        chmod -R u+rwX -- "./$RUN_NAME" 2>/dev/null
+        rm -rf -- "./$RUN_NAME"
+    )
 }
 finish_run_dir() {
     if [ "$keep" -eq 1 ]; then
@@ -94,42 +106,91 @@ export TMPDIR="$RUN_DIR"
 
 # ---- the guard: things no test may change, checked between test files.
 # Every place can be moved with a variable so the guard itself can be tested
-# against stand-ins. It only reads (find, stat, git with optional locks off).
-GUARD_CHECKOUT="${SOA_GUARD_CHECKOUT:-$ROOT}"
-GUARD_STUBS="${SOA_GUARD_STUBS:-$ROOT/tests/stubs}"
-GUARD_HOME="${SOA_GUARD_HOME:-$REAL_HOME}"
-GUARD_GITCONFIG="${SOA_GUARD_GITCONFIG:-$REAL_HOME/.gitconfig:${XDG_CONFIG_HOME:-$REAL_HOME/.config}/git/config}"
+# against stand-ins. The values are read once, here, by this process: a test
+# file runs in its own process and cannot change them. The guard only reads
+# (find, stat, cksum, git with optional locks off).
+readonly GUARD_CHECKOUT="${SOA_GUARD_CHECKOUT:-$ROOT}"
+readonly GUARD_STUBS="${SOA_GUARD_STUBS:-$ROOT/tests/stubs}"
+readonly GUARD_HOME="${SOA_GUARD_HOME:-$REAL_HOME}"
+readonly GUARD_GITCONFIG="${SOA_GUARD_GITCONFIG:-$REAL_HOME/.gitconfig:${XDG_CONFIG_HOME:-$REAL_HOME/.config}/git/config}"
 GUARD_DIR="$RUN_DIR/.guard"
 mkdir -p "$GUARD_DIR"
+# More untracked files than this: hash their names, sizes and times, not contents.
+GUARD_UNTRACKED_MAX="${SOA_GUARD_UNTRACKED_MAX:-3000}"
 
-guard_listing() { find "$@" -printf '%p %y %s %m %T@ %l\n' 2>/dev/null | LC_ALL=C sort; }
+# Every git call of the guard goes through here: nothing from the caller's
+# environment can point it at another repository or another config.
+guard_git() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        -u GIT_COMMON_DIR -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_SYSTEM \
+        -u GIT_CONFIG_PARAMETERS -u GIT_PREFIX -u GIT_INDEX_VERSION -u GIT_REPLACE_REF_BASE -u GIT_QUARANTINE_PATH \
+        -u GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 \
+        git -C "$GUARD_CHECKOUT" "$@"
+}
+
+# guard_place [MAXDEPTH] PATH...: for each place, the entry itself (a link is
+# recorded as a link), what it points at (type, size, mode, time and, for a
+# file, its content), and the tree at its resolved location (command-line
+# links followed, links inside it shown with their targets' sizes and times).
+guard_place() {
+    local depth=() p
+    if [ "${1:-}" = -maxdepth ]; then depth=(-maxdepth "$2"); shift 2; fi
+    for p in "$@"; do
+        find "$p" -maxdepth 0 -printf 'self %p %y %l\n' 2>/dev/null
+        find -H "$p" "${depth[@]}" -printf '%p %y %s %m %T@ %l\n' 2>/dev/null | LC_ALL=C sort
+        find -H "$p" "${depth[@]}" -type l -exec stat -L -c 'target %n %F %s %Y' -- {} + 2>/dev/null | LC_ALL=C sort
+        if [ -f "$p" ]; then printf 'content %s ' "$p"; cksum <"$p" 2>/dev/null; fi
+    done
+}
+
+# guard_checkout OUTFILE: succeeds only if git answered properly.
+guard_checkout() {
+    local out="$1" n head
+    if [ ! -e "$GUARD_CHECKOUT/.git" ]; then
+        guard_place "$GUARD_CHECKOUT" >"$out"
+        return 0
+    fi
+    head="$(guard_git rev-parse HEAD 2>/dev/null)" || return 1
+    [ -n "$head" ] || return 1
+    {
+        printf 'head %s\n' "$head"
+        guard_git status --porcelain -uall || exit 1
+        guard_git ls-files -s || exit 1
+        guard_git diff HEAD | cksum || exit 1
+        n="$(guard_git ls-files -o --exclude-standard -z | tr -cd '\0' | wc -c)"
+        if [ "${n:-0}" -le "$GUARD_UNTRACKED_MAX" ]; then
+            printf 'untracked contents:\n'
+            guard_git ls-files -o --exclude-standard -z | (cd "$GUARD_CHECKOUT" && xargs -0 -r cksum -- 2>/dev/null)
+        else
+            printf 'untracked (names, sizes, times only, there are %s):\n' "$n"
+            guard_git ls-files -o --exclude-standard -z | (cd "$GUARD_CHECKOUT" && xargs -0 -r stat -c '%n %s %Y' -- 2>/dev/null)
+        fi
+    } >"$out" 2>/dev/null
+}
 
 # One labelled piece of text per thing guarded, into the folder named by $1.
+# Returns 1 (with the reason in $1/.error) when it could not look.
 guard_take() {
     local out="$1" p
     mkdir -p "$out"
-    if [ -e "$GUARD_CHECKOUT/.git" ]; then
-        {
-            GIT_OPTIONAL_LOCKS=0 git -C "$GUARD_CHECKOUT" status --porcelain -uall 2>/dev/null
-            GIT_OPTIONAL_LOCKS=0 git -C "$GUARD_CHECKOUT" ls-files -s 2>/dev/null
-            GIT_OPTIONAL_LOCKS=0 git -C "$GUARD_CHECKOUT" diff HEAD 2>/dev/null | cksum
-        } >"$out/checkout"
-    else
-        guard_listing "$GUARD_CHECKOUT" -type f >"$out/checkout"
+    if ! ( guard_checkout "$out/checkout" ); then
+        echo 'git could not read the working checkout' >"$out/.error"
+        return 1
     fi
     {
-        guard_listing "$GUARD_STUBS"
-        find "$GUARD_STUBS" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r cat -- 2>/dev/null | cksum
+        guard_place "$GUARD_STUBS"
+        find -H "$GUARD_STUBS" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r cat -- 2>/dev/null | cksum
     } >"$out/stubfolder"
-    guard_listing "$GUARD_HOME/.config/son-of-anton" "$GUARD_HOME/.local/state/son-of-anton" \
+    guard_place "$GUARD_HOME/.config/son-of-anton" "$GUARD_HOME/.local/state/son-of-anton" \
         "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" >"$out/home-folders"
-    guard_listing "$GUARD_HOME/.local/bin/soa" -maxdepth 0 >"$out/home-soa"
-    guard_listing "$GUARD_HOME/.local/bin" -maxdepth 1 >"$out/home-local-bin"
+    guard_place -maxdepth 0 "$GUARD_HOME/.local/bin/soa" >"$out/home-soa"
+    guard_place -maxdepth 1 "$GUARD_HOME/.local/bin" >"$out/home-local-bin"
     : >"$out/git-config"
     local IFS=:
     for p in $GUARD_GITCONFIG; do
-        [ -n "$p" ] && find "$p" -maxdepth 0 -printf '%p %s %T@\n' 2>/dev/null >>"$out/git-config"
+        [ -n "$p" ] && guard_place -maxdepth 0 "$p" >>"$out/git-config"
     done
+    return 0
 }
 
 guard_label() {
@@ -145,10 +206,15 @@ guard_label() {
 }
 
 # guard_compare TESTNAME: report what changed since the last snapshot, then
-# make the new state the snapshot (so one escape is reported once).
+# make the new state the snapshot (so one escape is reported once). Returns 1
+# on a change and 2 when the guard could not look.
 guard_compare() {
     local name="$1" f label bad=0
-    guard_take "$GUARD_DIR/now"
+    rm -rf -- "${GUARD_DIR:?}/now"
+    if ! guard_take "$GUARD_DIR/now"; then
+        echo "FAIL guard: could not look after $name ($(cat "$GUARD_DIR/now/.error" 2>/dev/null))"
+        return 2
+    fi
     for f in "$GUARD_DIR/before"/*; do
         label="${f##*/}"
         if ! cmp -s "$f" "$GUARD_DIR/now/$label"; then
@@ -194,7 +260,12 @@ fi
 echo '== tests'
 total_pass=0
 total_fail=0
-guard_take "$GUARD_DIR/before"
+guard_ok=1
+if ! guard_take "$GUARD_DIR/before"; then
+    echo "FAIL guard: could not look before the first test ($(cat "$GUARD_DIR/before/.error" 2>/dev/null))"
+    total_fail=$((total_fail + 1))
+    guard_ok=0
+fi
 while IFS= read -r t; do
     [ -n "$t" ] || continue
     [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
@@ -206,7 +277,14 @@ while IFS= read -r t; do
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }
-    gout="$(guard_compare "$(basename "$t")")" || { printf '%s\n' "$gout"; total_fail=$((total_fail + 1)); }
+    if [ "$guard_ok" -eq 1 ]; then
+        gout="$(guard_compare "$(basename "$t")")"; grc=$?
+        if [ "$grc" -ne 0 ]; then
+            printf '%s\n' "$gout"
+            total_fail=$((total_fail + 1))
+            [ "$grc" -eq 2 ] && guard_ok=0
+        fi
+    fi
 done < <(shard_files)
 echo "== total: $total_pass passed, $total_fail failed"
 [ "$total_fail" -eq 0 ] && [ "$failed" -eq 0 ]

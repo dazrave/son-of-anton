@@ -12,6 +12,11 @@ T_NAME=''
 
 T_JQ="$(command -v jq || true)"
 T_SANDBOXES=()
+# What each sandbox folder was when it was made (physical path, device:inode,
+# physical parent). Only the helpers read these; the writers and the removal
+# compare against them, so a sandbox that was swapped for a link or for another
+# folder is never written into or removed.
+declare -gA _T_PHYS=() _T_ID=() _T_PARENT=()
 # The last command of a pipeline runs in this shell, so t_stub (the end of
 # "printf ... | t_stub NAME") can count a failure.
 shopt -s lastpipe
@@ -23,6 +28,9 @@ t_sandbox() {
     T_TMP="$(mktemp -d "$T_BASE_TMP/soa-test.XXXXXX")" || { echo 'cannot make a temporary folder' >&2; exit 1; }
     [ -d "$T_TMP" ] || { echo 'cannot make a temporary folder' >&2; exit 1; }
     T_SANDBOXES+=("$T_TMP")
+    _T_PHYS["$T_TMP"]="$(cd -P -- "$T_TMP" && pwd -P)" || { echo 'cannot resolve the temporary folder' >&2; exit 1; }
+    _T_ID["$T_TMP"]="$(stat -c %d:%i -- "$T_TMP")" || { echo 'cannot read the temporary folder identity' >&2; exit 1; }
+    _T_PARENT["$T_TMP"]="$(cd -P -- "$T_TMP/.." && pwd -P)" || exit 1
     # Any bare mktemp in the code under test stays inside this test's own folder.
     mkdir -p "$T_TMP/tmp"
     export TMPDIR="$T_TMP/tmp"
@@ -64,16 +72,33 @@ t_sandbox() {
     : >"$STUB_LOG"
 }
 
-# Remove one sandbox folder, only if it is a real folder named soa-test.*.
+# Remove one sandbox folder: only a real folder (not a link) that is still the
+# one that was made (same device and inode), named soa-test.*, removed by its
+# relative name from inside its recorded physical parent, never by a path that
+# is resolved afresh. Any mismatch removes nothing and says so.
 _t_rm_sandbox() {
-    local d="${1:-}" real
+    local d="${1:-}" name parent
     [ "${SOA_TEST_KEEP:-}" = 1 ] && return 0
-    [ -n "$d" ] && [ -d "$d" ] && [ ! -L "$d" ] || return 0
-    real="$(cd -P "$d" 2>/dev/null && pwd)" || return 0
-    case "${real##*/}" in soa-test.*) ;; *) return 0 ;; esac
-    [ "$real" != / ] && [ "$real" != "${HOME:-/nonexistent}" ] || return 0
-    chmod -R u+rwX -- "$real" 2>/dev/null
-    rm -rf -- "$real"
+    [ -n "$d" ] || return 0
+    [ -n "${_T_ID[$d]:-}" ] || return 0
+    [ -e "$d" ] || [ -L "$d" ] || return 0
+    name="${_T_PHYS[$d]##*/}"
+    parent="${_T_PARENT[$d]}"
+    case "$name" in soa-test.*) ;; *) echo "not removed (odd name): $d" >&2; return 0 ;; esac
+    if [ -L "$d" ] || [ "$(stat -c %d:%i -- "$d" 2>/dev/null)" != "${_T_ID[$d]}" ]; then
+        echo "not removed (the sandbox folder was swapped): $d" >&2
+        return 0
+    fi
+    (
+        cd -P -- "$parent" 2>/dev/null && [ "$(pwd -P)" = "$parent" ] &&
+            [ ! -L "./$name" ] && [ "$(stat -c %d:%i -- "./$name" 2>/dev/null)" = "${_T_ID[$d]}" ] || {
+            echo "not removed (the folder around it changed): $d" >&2
+            exit 0
+        }
+        chmod -R u+rwX -- "./$name" 2>/dev/null
+        rm -rf -- "./$name"
+    )
+    return 0
 }
 
 t_cleanup() { _t_rm_sandbox "${T_TMP:-}"; }
@@ -90,37 +115,67 @@ trap _t_cleanup_all EXIT
 # Why a stub write was refused is printed as a test failure; returns 1.
 _t_stub_refuse() { t_bad "stub refused: $1"; return 1; }
 
-# _t_inside_tmp DIR: succeed when DIR (links resolved) is T_TMP or below it.
-_t_inside_tmp() {
-    local dir="$1" rdir rtmp
-    [ -n "${T_TMP:-}" ] && [ -d "$T_TMP" ] || return 1
-    rtmp="$(cd -P "$T_TMP" 2>/dev/null && pwd)" || return 1
-    rdir="$(cd -P "$dir" 2>/dev/null && pwd)" || return 1
-    case "$rdir/" in "$rtmp"/*) return 0 ;; *) return 1 ;; esac
+# _t_root_ok: succeed only when T_TMP is still the sandbox folder t_sandbox
+# made: not a link, the same device and inode, the same physical path. On
+# success _T_ROOT holds that physical path.
+_t_root_ok() {
+    _T_ROOT=''
+    [ -n "${T_TMP:-}" ] || return 1
+    [ -n "${_T_ID[$T_TMP]:-}" ] || return 1
+    [ ! -L "$T_TMP" ] && [ -d "$T_TMP" ] || return 1
+    [ "$(stat -c %d:%i -- "$T_TMP" 2>/dev/null)" = "${_T_ID[$T_TMP]}" ] || return 1
+    [ "$(cd -P -- "$T_TMP" 2>/dev/null && pwd -P)" = "${_T_PHYS[$T_TMP]}" ] || return 1
+    _T_ROOT="${_T_PHYS[$T_TMP]}"
 }
 
+# Say why the sandbox root is not acceptable, in plain words.
+_t_root_refuse() {
+    if [ -z "${T_TMP:-}" ] || [ ! -d "${T_TMP:-}" ]; then _t_stub_refuse 'T_TMP is not set to an existing folder'
+    else _t_stub_refuse "T_TMP is not the sandbox folder this test made (swapped, linked or moved) [$T_TMP]"; fi
+}
+
+# _t_inside_tmp DIR: succeed when the sandbox root is intact and DIR (links
+# resolved) is that root or below it.
+_t_inside_tmp() {
+    local rdir
+    _t_root_ok || return 1
+    rdir="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
+    case "$rdir/" in "$_T_ROOT"/*) return 0 ;; *) return 1 ;; esac
+}
+
+# _t_write_new FILE: write standard input to FILE, which must not exist (a
+# link, even a dangling one, counts as existing): the shell refuses to
+# overwrite under noclobber, so an entry that appeared a moment ago is never
+# written through.
+_t_write_new() { ( set -o noclobber; umask 022; cat >"$1" ); }
+
 # t_stub_in DIR NAME: write the program NAME into DIR from standard input.
-# DIR must be an existing folder inside T_TMP. Any existing entry (a file or a
-# link) is removed first, so the write can never go through a link.
+# DIR must be an existing folder inside the sandbox. An existing entry (a file
+# or a link) is removed first; the removal must succeed and leave nothing, and
+# the new file is made exclusively. Any failure is a test failure and writes
+# nothing.
 t_stub_in() {
     local dir="${1:-}" name="${2:-}" target
     case "$name" in '' | . | .. | */*) cat >/dev/null; _t_stub_refuse "bad name [$name]"; return 1 ;; esac
-    if [ -z "${T_TMP:-}" ] || [ ! -d "${T_TMP:-}" ]; then cat >/dev/null; _t_stub_refuse 'T_TMP is not set to an existing folder'; return 1; fi
+    _t_root_ok || { cat >/dev/null; _t_root_refuse; return 1; }
     if [ -z "$dir" ] || [ ! -d "$dir" ] || ! _t_inside_tmp "$dir"; then cat >/dev/null; _t_stub_refuse "[$dir] is not an existing folder inside the sandbox"; return 1; fi
     target="$dir/$name"
-    rm -f -- "$target"
-    cat >"$target" && chmod 755 -- "$target"
+    if ! rm -f -- "$target" 2>/dev/null || [ -e "$target" ] || [ -L "$target" ]; then
+        cat >/dev/null; _t_stub_refuse "could not remove what is at [$target]"; return 1
+    fi
+    if ! _t_write_new "$target" 2>/dev/null; then cat >/dev/null; _t_stub_refuse "could not create [$target] as a new file"; return 1; fi
+    if [ -L "$target" ] || ! chmod 755 -- "$target"; then _t_stub_refuse "could not set the mode of [$target]"; return 1; fi
 }
 
 # t_stub NAME: write the program NAME into the sandbox bin folder
 # ($T_TMP/bin, the first folder on PATH) from standard input. Refuses unless
-# the resolved folder holding the target is exactly the resolved $T_TMP/bin.
+# the resolved folder holding the target is exactly the recorded sandbox root
+# plus /bin.
 t_stub() {
-    local name="${1:-}" rtmp rbin
-    if [ -z "${T_TMP:-}" ] || [ ! -d "${T_TMP:-}" ]; then cat >/dev/null; _t_stub_refuse 'T_TMP is not set to an existing folder'; return 1; fi
-    rtmp="$(cd -P "$T_TMP" 2>/dev/null && pwd)" || { cat >/dev/null; _t_stub_refuse 'T_TMP does not resolve'; return 1; }
-    rbin="$(cd -P "$T_TMP/bin" 2>/dev/null && pwd)" || { cat >/dev/null; _t_stub_refuse 'sandbox bin folder is missing'; return 1; }
-    [ "$rbin" = "$rtmp/bin" ] || { cat >/dev/null; _t_stub_refuse "bin folder resolves outside the sandbox [$rbin]"; return 1; }
+    local name="${1:-}" rbin
+    _t_root_ok || { cat >/dev/null; _t_root_refuse; return 1; }
+    rbin="$(cd -P -- "$T_TMP/bin" 2>/dev/null && pwd -P)" || { cat >/dev/null; _t_stub_refuse 'sandbox bin folder is missing'; return 1; }
+    [ "$rbin" = "$_T_ROOT/bin" ] || { cat >/dev/null; _t_stub_refuse "bin folder resolves outside the sandbox [$rbin]"; return 1; }
     t_stub_in "$T_TMP/bin" "$name"
 }
 
@@ -133,30 +188,40 @@ t_wrap_tool() {
 }
 
 # t_mirror_tools DIR [SKIP...]: put a small wrapper for every program in the
-# system folders into DIR (inside the sandbox), except the names in SKIP.
+# system folders into DIR (inside the sandbox), except the names in SKIP. An
+# entry already in DIR (a file or a link) is left alone, and the mode is set
+# only on the files this call made, never with a glob.
 t_mirror_tools() {
-    local dir="${1:-}" src f n skip s
+    local dir="${1:-}" made
+    local -a created=()
     shift
+    _t_root_ok || { _t_root_refuse; return 1; }
     if [ -z "$dir" ] || [ ! -d "$dir" ] || ! _t_inside_tmp "$dir"; then _t_stub_refuse "[$dir] is not an existing folder inside the sandbox"; return 1; fi
-    for src in /usr/local/bin /usr/bin /bin; do
-        for f in "$src"/*; do
-            n="${f##*/}"
-            [ -e "$f" ] || continue
-            [ -e "$dir/$n" ] || [ -L "$dir/$n" ] && continue
-            skip=0
-            for s in "$@"; do [ "$s" = "$n" ] && skip=1; done
-            [ "$skip" -eq 1 ] && continue
-            case "$f" in *"'"*) continue ;; esac
-            printf '#!/bin/sh\nexec '"'"'%s'"'"' "$@"\n' "$f" >"$dir/$n"
+    mapfile -t created < <(
+        set -o noclobber; umask 022
+        for src in /usr/local/bin /usr/bin /bin; do
+            for f in "$src"/*; do
+                n="${f##*/}"
+                [ -e "$f" ] || continue
+                [ -e "$dir/$n" ] || [ -L "$dir/$n" ] && continue
+                skip=0
+                for s in "$@"; do [ "$s" = "$n" ] && skip=1; done
+                [ "$skip" -eq 1 ] && continue
+                case "$f" in *"'"* | *$'\n'*) continue ;; esac
+                printf '#!/bin/sh\nexec '"'"'%s'"'"' "$@"\n' "$f" >"$dir/$n" 2>/dev/null && printf '%s\n' "$dir/$n"
+            done
         done
+    )
+    for made in "${created[@]}"; do
+        [ -L "$made" ] || chmod 755 -- "$made" || { _t_stub_refuse "could not set the mode of [$made]"; return 1; }
     done
-    chmod 755 -- "$dir"/* 2>/dev/null
     return 0
 }
 
 # Keep only the named stub AIs on PATH (jq stays unless "nojq" is given).
 t_only_stubs() {
     local keep
+    _t_root_ok || { _t_root_refuse; return 1; }
     export PATH="$T_TMP/bin:/usr/local/bin:/usr/bin:/bin"
     rm -f "$T_TMP/bin/claude" "$T_TMP/bin/codex"
     for keep in "$@"; do
@@ -166,6 +231,7 @@ t_only_stubs() {
 
 # Replace the system folders on PATH with wrappers for every tool except jq.
 _t_hide_jq() {
+    _t_root_ok || { _t_root_refuse; return 1; }
     rm -f "$T_TMP/bin/jq"
     mkdir -p "$T_TMP/sys"
     t_mirror_tools "$T_TMP/sys" jq

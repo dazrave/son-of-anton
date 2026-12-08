@@ -64,7 +64,7 @@ fx_test() {
 }
 # fx_run [ARGS...]: run the stand-in runner with the guard pointed at the decoys.
 fx_run() {
-    (cd "$fx" && TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+    (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
         SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
 }
 fx_reset() { rm -f "$fx"/tests/test_*.sh; }
@@ -143,8 +143,8 @@ GIVEN="$given" out="$(GIVEN="$given" fx_run)"; rc=$?
 slow_run() {
     fx_reset; fx_test slowfile 'echo ready >"$READY"; sleep 2'
     rm -f "$T_TMP/ready"
-    "$@" env -C "$fx" READY="$T_TMP/ready" TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
-        SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >/dev/null 2>&1 </dev/null &
+    "$@" env -C "$fx" READY="$T_TMP/ready" TMPDIR="${SLOW_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+        SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/slow.out" 2>&1 </dev/null &
     run_pid=$!
     t_wait_for test -s "$T_TMP/ready"
 }
@@ -211,6 +211,76 @@ out2="$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --shard 2/4 no-such-test 2
 [[ "$out1" == *'== syntax'* ]] && [[ "$out2" != *'== syntax'* ]] && [[ "$out2" == *'== tests'* ]] && t_ok || t_bad "$out2"
 t_case 'shards: --no-static skips them everywhere'
 case "$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --no-static no-such-test 2>&1 </dev/null)" in *'== syntax'*) t_bad 'ran' ;; *) t_ok ;; esac
+
+
+# ---- more of what the guard sees ------------------------------------------------
+printf 'aaaa\n' >"$decoy_co/untracked.txt"
+t_case 'guard: an untracked file overwritten with the same length is caught (contents are hashed)'
+fx_reset; fx_test untracked_same 'printf "bbbb\n" >"$DECOY_CO/untracked.txt"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_untracked_same.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+printf 'aaaa\n' >"$decoy_co/untracked.txt"
+t_case 'guard: with more untracked files than the limit, names, sizes and times are used instead and it still trips'
+fx_reset; fx_test untracked_big 'sleep 1.1; printf "bbbb\n" >"$DECOY_CO/untracked.txt"'
+out="$(SOA_GUARD_UNTRACKED_MAX=0 fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_untracked_big.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+rm -f "$decoy_co/untracked.txt"
+
+# a git config that is a link, written through
+real_gc="$T_TMP/real-gitconfig"; printf '[user]\n\tname = real\n' >"$real_gc"; link_gc="$T_TMP/link-gitconfig"; ln -s "$real_gc" "$link_gc"
+export DECOY_GITLINK="$link_gc"
+t_case 'guard: a global git config that is a link and is written through is caught'
+fx_reset; fx_test gitlink 'echo "[core]" >>"$DECOY_GITLINK"'
+out="$(FX_GIT="$link_gc" fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitlink.sh changed the real global git config'* ]] && t_ok || t_bad "rc $rc: $out"
+# a launcher folder that is a link, with a file changed beneath it
+real_cfg="$T_TMP/real-cfg"; mkdir -p "$real_cfg" "$decoy_home/.config"; printf 'one\n' >"$real_cfg/f"; ln -s "$real_cfg" "$decoy_home/.config/son-of-anton"
+export DECOY_REALCFG="$real_cfg"
+t_case 'guard: a launcher folder that is a link, with a file changed beneath it, is caught'
+fx_reset; fx_test cfglink 'echo two >"$DECOY_REALCFG/f"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *"FAIL guard: test_cfglink.sh changed the launcher's folders in the real home"* ]] && t_ok || t_bad "rc $rc: $out"
+rm -rf "$decoy_home/.config"
+
+# the runner's own git calls ignore the caller's git environment
+other="$T_TMP/othergit"; mkdir -p "$other"; git -C "$other" init -q; printf 'x\n' >"$other/o.txt"; git -C "$other" add -A; git -C "$other" commit -q -m other
+t_case 'guard: GIT_DIR set by the caller does not move the guard to another repository'
+fx_reset; fx_test gitenv 'echo more >>"$DECOY_CO/file.txt"'
+out="$(GIT_DIR="$other/.git" GIT_WORK_TREE="$other" fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitenv.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+git -C "$decoy_co" checkout -q -- file.txt
+t_case 'guard: a git that fails makes the run fail with a plain line (the guard could not look)'
+printf '#!/bin/sh\nexit 1\n' | t_stub git
+fx_reset; fx_test gitfail ':'
+out="$(fx_run)"; rc=$?
+rm -f "$T_TMP/bin/git"
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: could not look'* ]] && t_ok || t_bad "rc $rc: $out"
+
+t_case 'guard: a test file that exports SOA_GUARD_* cannot blind the guard for itself or the files after it'
+fx_reset; fx_test blind1 'export SOA_GUARD_HOME=/nonexistent SOA_GUARD_CHECKOUT=/nonexistent SOA_GUARD_STUBS=/nonexistent SOA_GUARD_GITCONFIG=/nonexistent; echo x >"$DECOY_HOME/.local/bin/blinded"'
+fx_test blind2 'echo y >"$DECOY_HOME/.local/bin/blinded2"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_blind1.sh changed the real ~/.local/bin folder'* ]] && [[ "$out" == *'FAIL guard: test_blind2.sh changed the real ~/.local/bin folder'* ]] && t_ok || t_bad "rc $rc: $out"
+rm -f "$decoy_home/.local/bin/blinded" "$decoy_home/.local/bin/blinded2"
+
+# ---- the run folder itself cannot be steered ----------------------------------
+t_case 'clean-up: a run folder swapped for a link to a decoy with the same name pattern: the decoy survives'
+decoy_run="$T_TMP/decoy-run"; rm -rf "$decoy_run"; mkdir -p "$decoy_run/keep"
+slow_run
+name="$(find "$given" -mindepth 1 -maxdepth 1 -name 'soa-run.*' -printf '%f\n' | head -1)"
+mv "$given/$name" "$given/$name.real" && ln -s "$decoy_run" "$given/$name"
+wait "$run_pid"
+if [ -d "$decoy_run/keep" ] && [[ "$(cat "$T_TMP/slow.out")" == *'run folder not removed'* ]]; then t_ok; else t_bad "$(cat "$T_TMP/slow.out")"; fi
+rm -rf "$given/${name:?}" "$given/${name:?}.real"
+t_case 'clean-up: an ancestor of the run folder retargeted to a decoy holding a same-named folder: the decoy survives'
+mkdir -p "$T_TMP/slowbase"; decoy_anc="$T_TMP/decoy-anc"; rm -rf "$decoy_anc"
+SLOW_TMPDIR="$T_TMP/slowbase" slow_run
+name="$(find "$T_TMP/slowbase" -mindepth 1 -maxdepth 1 -name 'soa-run.*' -printf '%f\n' | head -1)"
+mkdir -p "$decoy_anc/$name/keep"
+mv "$T_TMP/slowbase" "$T_TMP/slowbase.real" && ln -s "$decoy_anc" "$T_TMP/slowbase"
+wait "$run_pid"
+if [ -d "$decoy_anc/$name/keep" ] && [[ "$(cat "$T_TMP/slow.out")" == *'run folder not removed'* ]]; then t_ok; else t_bad "$(cat "$T_TMP/slow.out")"; fi
+rm -rf "$T_TMP/slowbase" "$T_TMP/slowbase.real"
 
 # ---- the temp folder's name must not matter -----------------------------------
 t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'
