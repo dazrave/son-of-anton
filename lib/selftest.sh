@@ -61,6 +61,7 @@ _selftest_all() {
 # in the self-check. Only this throwaway subshell has the empty answer.
 _selftest_no_probes() {
     if declare -F _codex_mcp_off_args >/dev/null 2>&1; then
+        # shellcheck disable=SC2329
         _codex_mcp_off_args() { SOA_MCP_ARGS=(); return 0; }
     fi
 }

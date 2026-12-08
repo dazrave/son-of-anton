@@ -9,7 +9,7 @@ ui_init
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
 for tool in bash mkdir chmod ln cp dirname readlink basename; do ln -s "$(command -v "$tool")" "$fake/$tool"; done
-printf '#!/bin/sh\nexit 0\n' >"$fake/node"
+printf '#!/bin/sh\necho v22.0.0\n' >"$fake/node"
 cat >"$fake/npm" <<EOS
 #!/bin/bash
 printf '%s\n' "\$*" >>"$T_TMP/npm.log"

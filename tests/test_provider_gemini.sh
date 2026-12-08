@@ -184,7 +184,7 @@ cat >"$T_TMP/bin/npm" <<'NPM'
 #!/usr/bin/env bash
 printf 'NPM'; printf ' %s' "$@"; printf '\n'
 NPM
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/node"
+printf '#!/bin/sh\necho v22.0.0\n' >"$T_TMP/bin/node"
 chmod +x "$T_TMP/bin/npm" "$T_TMP/bin/node"
 # Core's Node helpers: installs and updates go under ~/.local (no admin rights)
 # and only for the copy that runs (see test_gemini_copy.sh for the full set).

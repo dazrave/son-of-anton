@@ -7,7 +7,9 @@
 soa_node_major() {
     local out
     command -v node >/dev/null 2>&1 || return 1
-    out="$(run_limited 10 node --version 2>/dev/null)" || return 1
+    # Bounded when `timeout` exists (a Mac may not have it); node itself answers at once.
+    if command -v timeout >/dev/null 2>&1; then out="$(timeout 10 node --version 2>/dev/null </dev/null)" || return 1
+    else out="$(node --version 2>/dev/null </dev/null)" || return 1; fi
     [[ "$out" =~ ^v?([0-9]+)\.[0-9]+ ]] || return 1
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
@@ -41,11 +43,11 @@ soa_need_node() {
         return 0
     fi
     if [ ! -f "$SOA_ROOT/install.sh" ]; then
-        if [ -n "$min" ] && command -v node >/dev/null 2>&1; then soa_node_say_old "$min"
+        if command -v node >/dev/null 2>&1 && ! soa_node_fits "$min"; then soa_node_say_old "$min"
         else ui_warn 'This AI needs a free helper program called Node, and it is not on this computer.'; fi
         return 1
     fi
-    if [ -n "$min" ] && command -v node >/dev/null 2>&1; then
+    if command -v node >/dev/null 2>&1 && ! soa_node_fits "$min"; then
         soa_node_say_old "$min"
         ui_say 'I can try to add a newer one for you now.'
     else
