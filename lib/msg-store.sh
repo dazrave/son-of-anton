@@ -355,9 +355,12 @@ msg_push() {
     case "$MSG_MODE" in normal|tidy) ;; *) msg_say_refused; return 2 ;; esac
     msg_ready || return 2
     if ! msg_check_commit "$commit" "$parent"; then msg_say_refused; return 2; fi
+    # The address is given as a one-off remote with no fetch rule, so newer git
+    # has no remote-tracking name (origin/main) to move when this goes through.
     run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) git -C "$MSG_DIR" -c core.hooksPath=/dev/null -c push.followTags=false \
+        -c "remote.soa-msg-send.url=$BRAIN_DEST_RAW" \
         push --quiet --no-verify --no-follow-tags --no-recurse-submodules -- \
-        "$BRAIN_DEST_RAW" "$commit:refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1 || return 3
+        soa-msg-send "$commit:refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1 || return 3
     return 0
 }
 

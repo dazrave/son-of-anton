@@ -213,7 +213,8 @@ for bad in '[--force]' '[-f]' '[--force-with-lease' '[--mirror]' '[--delete]' '[
     t_case "how: no $bad"; assert_not_contains "$log" "$bad"
 done
 t_case 'how: no refspec starts with a plus'; assert_not_contains "$log" "[+$c"
-t_case 'how: options end before the address'; assert_contains "$log" "[--] [$ORIGIN] [$c:refs/heads/main]"
+t_case 'how: options end before the address'; assert_contains "$log" "[--] [soa-msg-send] [$c:refs/heads/main]"
+t_case 'how: that one-off remote points at the approved address'; assert_contains "$log" "remote.soa-msg-send.url=$ORIGIN"
 t_case 'how: hooks are switched off'; assert_contains "$log" 'core.hooksPath=/dev/null'
 t_case 'how: it never stops to ask for a password'; assert_contains "$log" 'TERMINAL_PROMPT=0'
 t_case 'how: it sent to the address itself, not the link name'; assert_not_contains "$log" '[origin]'
