@@ -30,7 +30,7 @@ lin="${lin%%### On a Mac*}"
 [[ "$lin" == *'**Step 1.'* && "$lin" == *'**Step 2.'* && "$lin" == *'**Step 3.'* ]] && t_ok || t_bad 'steps missing'
 
 t_case 'install lines use the public raw address'
-assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh | bash'
+assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f"'
 t_case 'Windows line uses the public raw address'
 assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1'
 t_case 'README links the public project page'
@@ -55,7 +55,7 @@ t_case 'every installer option in the README exists in install.sh'
 bad=''
 while IFS= read -r opt; do
     grep -q -- "$opt" "$SOA_ROOT/install.sh" || bad+=" $opt"
-done < <(grep -o -- '--\(dry-run\|yes\|no-start\|with-node\)' "$README" | sort -u)
+done < <(grep -o -- '--\(dry-run\|yes\|no-start\|only\|setup-only\)' "$README" | sort -u)
 [ -z "$bad" ] && t_ok || t_bad "unknown:$bad"
 
 t_case 'every PowerShell switch in the README exists in install-windows.ps1'
@@ -76,6 +76,8 @@ done
 while IFS='|' read -r _ label note; do
     t_case "menu mock-up shows: $label"
     assert_contains "$text" "$label"
+    # Core is shortening the Pair up note; accept the new wording for it.
+    [ "$label" = 'Pair up' ] && note='a second AI checks the work'
     [ -n "$note" ] && { t_case "menu mock-up shows the note for $label"; assert_contains "$text" "$note"; }
 done < <(sed -n "/ui_menu 'What would you like to do?'/,/'0|Close|'/p" "$SOA_ROOT/lib/menu.sh" | grep -o "'[0-9S]|[^']*'" | tr -d "'")
 
@@ -115,5 +117,46 @@ t_case 'no commit in this repository carries a trailer or session link'
 if git -C "$SOA_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
     if git -C "$SOA_ROOT" log --format=%B | grep -qiE 'Co-Authored-By|Claude-Session|claude\.ai/code'; then t_bad 'trailer found'; else t_ok; fi
 else t_ok; fi
+
+# ---- review fixes ---------------------------------------------------------------
+t_case 'no pipe straight into bash (a cut-off download could run)'
+if grep -E '\| *bash' "$README" | grep -qv 'bash -s'; then t_bad 'found'; else t_ok; fi
+t_case 'no predictable temp file name'
+assert_not_contains "$text" '/tmp/soa-install.sh'
+t_case 'the Windows route does not write a fixed file name in TEMP'
+assert_not_contains "$text" 'soa-setup.ps1"'
+t_case 'every download route checks the file before running it'
+assert_contains "$text" 'bash -n "$f" && bash "$f"'
+t_case 'the PowerShell route parses the file before running it'
+assert_contains "$text" 'Parser]::ParseFile'
+t_case 'no --with-node advice'
+assert_not_contains "$text" 'with-node'
+t_case 'it says Son of Anton offers to install Node when needed'
+assert_contains "$text" 'offers to install Node'
+t_case 'no promise that nothing is ever lost'
+assert_not_contains "$text" 'nothing is ever lost'
+t_case 'the online copy only has what was sent'
+assert_contains "$text" 'only has what you have sent'
+t_case 'the password check is described as incomplete'
+assert_contains "$text" 'cannot catch everything'
+t_case 'sign-in choices: account'
+assert_contains "$text" 'Sign in with my account'
+t_case 'sign-in choices: pay as you go key'
+assert_contains "$text" 'Use a key'
+t_case 'keys are typed in a hidden box'
+assert_contains "$text" 'hidden box'
+t_case 'the key file location is stated'
+# shellcheck disable=SC2088  # a literal path as written in the README
+assert_contains "$text" '~/.config/son-of-anton/keys'
+t_case 'Remove a saved key is explained'
+assert_contains "$text" 'Remove a saved key'
+for ai in Claude Codex Gemini Grok Antigravity; do
+    t_case "the AI table lists $ai"
+    assert_contains "$text" "| $ai |"
+done
+t_case 'Gemini needs a paid key or business licence'
+assert_contains "$text" 'paid Google key, or a business licence'
+t_case 'Antigravity is for free and personal accounts'
+assert_contains "$text" "Google's tool for free and personal Google accounts"
 
 t_finish

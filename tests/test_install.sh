@@ -568,7 +568,7 @@ t = t.replace("  --version        show which version this is\n", "  --version   
 t = t.replace("if [ \"${1:-}\" = second-opinion ]; then", "if [ \"${1:-}\" = --setup-only ]; then echo SETUP-ONLY-RAN; exit 0; fi\nif [ \"${1:-}\" = second-opinion ]; then", 1)
 open(p, "w").write(t)
 PY
-git -C "$work" -c user.name=t -c user.email=t@example.invalid commit -qam 'setup-only' && rm -rf "$T_TMP/origin.git" && git clone -q --bare "$work" "$T_TMP/origin.git"
+git -C "$work" -c user.name=t -c user.email=t commit -qam 'setup-only' && rm -rf "$T_TMP/origin.git" && git clone -q --bare "$work" "$T_TMP/origin.git"
 answers y
 run_install --setup-only
 t_case 'setup-only with a soa that has the option: calls it'

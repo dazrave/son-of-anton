@@ -20,7 +20,7 @@ You do not need to know how to use a terminal. This page walks you through it, o
   ║   [2]  Carry on                pick up the last chat           ║
   ║   [3]  Older chats             open any earlier chat           ║
   ║   [4]  Work on a project       the AI reads up first           ║
-  ║   [5]  Pair up        a second AI double-checks the work       ║
+  ║   [5]  Pair up                 a second AI checks the work     ║
   ║                                                                ║
   ║   [S]  Settings                                                ║
   ║   [0]  Close                                                   ║
@@ -57,8 +57,10 @@ You should see a window with a blinking cursor. Do not choose "Run as administra
 (In PowerShell, right-click inside the window to paste.)
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile "$env:TEMP\soa-setup.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\soa-setup.ps1"
+$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
 ```
+
+It downloads the setup to a fresh file, checks it is complete, and only then runs it. If the download fails you see `Setup could not start` and nothing runs.
 
 You should see `Son of Anton: setup for Windows` and `Step 1 of 6`, with green `[ok]` lines as each part finishes.
 
@@ -66,7 +68,7 @@ You should see `Son of Anton: setup for Windows` and `Step 1 of 6`, with green `
 - If Windows asks "Do you want to allow this app to make changes?", choose **Yes**. That happens once, to switch on WSL (the Windows feature that runs Linux).
 - If it says **restart your PC**, restart, then do Step 1 and Step 2 again. It remembers where it stopped and carries on.
 - When Ubuntu asks you to choose a user name and password, pick ones you will remember. (When you type a password, nothing shows on screen. That is normal.)
-- Son of Anton then opens by itself and walks you through [the first-time setup](#the-first-time-you-open-it). When you reach the menu, press `0` to close it.
+- Son of Anton then opens by itself and walks you through [the first-time setup](#the-first-time-you-open-it). When it is done the setup carries on by itself. (If you land on the main menu instead, press `0` to close it.)
 - The setup finishes by putting a shortcut on your Desktop, named after your brain. Double-click it any time to open Son of Anton.
 
 Prefer to click? Download this project as a ZIP from https://github.com/dazrave/son-of-anton (green **Code** button, then **Download ZIP**), unzip it, and double-click `Setup-Windows.bat`. It does the same thing.
@@ -80,7 +82,7 @@ Press `Ctrl+Alt+T`, or find "Terminal" in your apps.
 (In most terminals, paste with `Ctrl+Shift+V`.)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh | bash
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f"; rm -f "$f"
 ```
 
 You should see `Son of Anton: installer`, then a list of small helpers it wants to install, then `Go ahead? [Y/n]`.
@@ -88,6 +90,8 @@ You should see `Son of Anton: installer`, then a list of small helpers it wants 
 **Step 3. Press Enter to say yes, then follow the screens.**
 - If it asks for your password, type it and press Enter. Nothing shows while you type. That is normal.
 - When it finishes it opens Son of Anton and starts [the first-time setup](#the-first-time-you-open-it).
+
+The line downloads the installer to a fresh file, checks it is complete, and only then runs it.
 
 If `curl` is not found, run `sudo apt install curl` (or the same with your system's installer) and try Step 2 again.
 
@@ -97,14 +101,14 @@ The same one line as Linux works in the Terminal app. It needs [Homebrew](https:
 
 ### What the installer does
 
-It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. Node is installed only if you add `--with-node` (some AIs need it). It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
+It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool, which comes from GitHub's own package source. Some AIs also need Node (a program that runs them). You do not need to think about that: when you add an AI that needs it, Son of Anton offers to install Node for you and asks first. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
 
-You can run it again at any time. If everything is already in place it says `Nothing needed changing.`
+You can run it again at any time. If everything is already in place it says `Nothing needed changing.` If something is broken (a missing file, or an update that stopped), running it again checks the installed copy, moves a broken one aside to a folder named `son-of-anton.backup-<date>` (nothing is deleted) and fetches a fresh one.
 
 To see what it would do without changing anything, add `--dry-run`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh | bash -s -- --dry-run
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
 ```
 
 ## The first time you open it
@@ -127,7 +131,7 @@ You only do this once.
 | `2` | Carry on | Reopens the last chat. It tells you which one before it starts. |
 | `3` | Older chats | Pick any earlier chat to reopen. |
 | `4` | Work on a project | Choose one of your projects. The AI reads up on it first. |
-| `5` | Pair up | Your main AI works as usual and a second AI double-checks it. |
+| `5` | Pair up | Your main AI works as usual and a second AI checks the work. |
 | `S` | Settings | Add an AI, GitHub sign-in, brain, careful mode and more. |
 | `0` | Close | Leaves the menu. |
 
@@ -137,19 +141,37 @@ After 1 to 5 it asks which AI (skipped if you only have one) and which model. Pr
 
 ## Adding an AI
 
-An AI here means a helper program such as Claude Code or Codex. You can have several.
+An AI here means a helper program. You can have several.
+
+| AI | Made by | What you need |
+|---|---|---|
+| Claude | Anthropic | A Claude account (free or paid plan), or a key you pay for as you go. |
+| Codex | OpenAI | A ChatGPT account (free or paid plan), or an OpenAI key you pay for as you go. |
+| Gemini | Google | A paid Google key, or a business licence. Not for free personal accounts. |
+| Grok | xAI | An xAI account or key. |
+| Antigravity | Google | Google's tool for free and personal Google accounts. |
+
+<!-- check at merge: reconcile this table with the providers that were actually built -->
+
+Which of these show up depends on what your copy of Son of Anton includes. Anything it cannot offer yet shows as "not available yet".
 
 1. Open **Settings**, then **Add an AI** (press `S`, then `1`).
 2. You see each AI with its state: ready, installed but not signed in, not installed, or not available yet.
-3. Choose one. It tells you what it will install and asks first.
-4. It installs, then opens the sign-in (usually in your browser), then checks it works.
-5. You see a tick and a short `link established` line. That AI now appears in the menu.
+3. Choose one. It tells you what it will install and asks first. Some AIs need Node (a program that runs them). If yours does and it is missing, Son of Anton offers to install it and asks first.
+4. It installs. If there is more than one way to sign in, it asks **How do you want to sign in?** and says in one line who each way suits and whether it costs money:
+   - **Sign in with my account** (free or paid plan). A browser window opens and you log in. No key to look after.
+   - **Use a key** (pay as you go). A key is a long secret password that lets the AI bill your account for what you use. You type it in a hidden box, so nothing shows on screen, and it is never printed or put into your notes.
+5. It checks it works. You see a tick and a short `link established` line. That AI now appears in the menu.
+
+**Where a key is kept.** When the AI's own tool can store the key itself, that is used. Only when the tool can read nothing but an environment setting does Son of Anton keep the key, in a private file in your settings folder (`~/.config/son-of-anton/keys`, readable only by you). It is handed only to that AI.
+
+**Taking a key away.** Open **Settings**, then **Remove a saved key**.
 
 If nothing is set up yet, the menu asks "You have no AI set up yet. Which would you like?" and does the same thing.
 
 ## Your brain
 
-Your brain is a folder of notes that every AI chat starts inside. It holds the house rules (for example "write a note after each chat") so every chat starts well and leaves notes behind. It is kept with git, so nothing is ever lost.
+Your brain is a folder of notes that every AI chat starts inside. It holds the house rules (for example "write a note after each chat") so every chat starts well and leaves notes behind. It is kept with git (a tool that remembers versions), so every version you have saved can be brought back. The copy on GitHub only has what you have sent there.
 
 When you reach the "Your brain" step you can:
 
@@ -159,7 +181,7 @@ When you reach the "Your brain" step you can:
 
 The name you give is shown at the top of the menu and on your shortcut.
 
-**Save my notes now** (in Settings) saves your notes. It shows you exactly which files, skips anything that looks like a password, and asks before sending them to GitHub.
+**Save my notes now** (in Settings) saves your notes. It shows you exactly which files, and asks before sending them to GitHub. It also skips files that look like they hold a password or key, but it only catches common patterns and cannot catch everything. So never keep passwords or secret keys in your notes.
 
 ## Adding a project
 
@@ -237,16 +259,18 @@ Expect `Linux` (or `Darwin`) and a bash version of 4.3 or higher, such as `5.2`.
 **2. Download the installer and rehearse it.**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o /tmp/soa-install.sh
-bash /tmp/soa-install.sh --dry-run
+SOA_INSTALLER="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$SOA_INSTALLER" && bash -n "$SOA_INSTALLER" && echo "downloaded: $SOA_INSTALLER"
+bash "$SOA_INSTALLER" --dry-run
 ```
+Use the same shell for the next steps (or type the printed path instead of `$SOA_INSTALLER`). The file name is new each time and is checked before it runs; never run a half-downloaded file. If the first line fails, stop and fix the download.
 Expect lines starting `DRY RUN:` and the last line `That was a dry run. Nothing was changed.`
 If curl fails: check the internet (`curl -I https://github.com`). If `curl` is missing: `sudo apt install curl`.
 
 **3. Install for real.** The person must be at the keyboard for a password.
 
 ```bash
-bash /tmp/soa-install.sh --yes --no-start
+bash "$SOA_INSTALLER" --yes --no-start
+rm -f "$SOA_INSTALLER"
 ```
 Expect `Son of Anton is installed.` (first run) or `Nothing needed changing.` (later runs).
 On failure the message says which helper could not be installed. Fix that (for example run the package manager's update), then run the same command again.
@@ -274,15 +298,18 @@ Expect `SETUP_DONE=yes` and a `BRAIN_NAME`. If `SETUP_DONE` is missing, they sto
 **1. Download and rehearse.**
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile "$env:TEMP\soa-setup.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\soa-setup.ps1" -DryRun
+$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1")
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f
+$e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e.Count
+powershell -NoProfile -ExecutionPolicy Bypass -File $f -DryRun
 ```
+Stop if the download errors, or if the number printed on the third line is not `0` (the file is cut off or damaged). Keep the same PowerShell window so `$f` still names the file.
 Expect `DRY RUN:` lines, six steps (`Step 6 of 6`), and `That was a dry run. Nothing was changed.` A dry run changes nothing and reports what it found (Windows build, whether WSL and Ubuntu are present, which Linux user Ubuntu starts as).
 
 **2. Run it for real.**
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\soa-setup.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File $f
 ```
 Only the WSL step asks for administrator rights (a Windows prompt the person must accept). If it says to restart, the person restarts and you run the same command again. It carries on from the saved stage.
 
@@ -306,7 +333,7 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 |---|---|
 | `STOP:` or `[!]` message from the Windows setup | Read it, fix what it says, run the same command again. Progress is saved. |
 | Ubuntu starts as `root` | The setup makes a normal user for you. Let it, and let the person choose the password. |
-| `Updates are paused` | Run the installer again (Linux step 3). |
+| `Updates are paused` | Run the installer again (Linux step 3). It checks the installed copy, moves a broken one aside to a `son-of-anton.backup-<date>` folder and fetches a fresh one. |
 | `A helper called jq is missing` | Run the installer again (Linux step 3). |
 | `soa --selftest` fails | Run the installer again, then `soa --selftest` again. If it still fails, show the person the message. |
 
