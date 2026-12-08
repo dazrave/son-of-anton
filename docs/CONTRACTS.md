@@ -42,10 +42,11 @@ than editing core files. Everything here is tested in `tests/`.
 
 ## 2. Loading and file ownership
 
-`lib/load.sh` sources, in order: `config state ui ui-input ui-intro
+`lib/load.sh` sources, in order: `config state ui ui-input ui-intro node
 providers sessions opinion chats remote self-update setup menu`, then
-`stubs.sh`, then each lane file **if it exists**: `setup-ai setup-github
-brain projects pair setup-shortcut`, then (tests only) `SOA_EXTRA_LIB`. Lane files therefore replace the "coming soon" stubs
+`stubs.sh`, then each lane file **if it exists**: `keys setup-ai setup-github
+brain projects pair setup-shortcut` (`keys` first, so `keys_run_with` and
+the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. Lane files therefore replace the "coming soon" stubs
 by defining the same function names. Lanes never edit `stubs.sh`; the
 integrator deletes each stub after its lane merges. `lib/selftest.sh` is
 loaded by `bin/soa` only.
@@ -336,12 +337,12 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `history_last [AI] [PROJECT]` | newest matching line **for the current brain only** and **never a second opinion** (role `second`); `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. Values reach `awk` through the environment (`ENVIRON`), never `awk -v`, so a backslash in a folder name is kept as it is. |
 | `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
-| `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` literally (no expansion of the value). |
+| `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown placeholders stay as they are; the first of a repeated key wins. |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. |
-| `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. |
+| `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. **Keys hook:** when a function `keys_run_with` exists (the keys lane), the AI is started as `keys_run_with AI_ID "${SOA_CMD[@]}"` instead of `exec`; core never exports or prints a key. `AI_ID` is `SOA_CMD_AI`, which `session_build` and `soa second-opinion` set and `session_run` clears afterwards. **A lane that builds `SOA_CMD` itself (not through `session_build`) must set `SOA_CMD_AI` to the provider id before `session_run`**; otherwise the executable name is passed. |
 | `session_after AI ENTRY_ID STARTED CHAT_ID` | saves an id found with `chat_since` (only when exactly one fits), then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
 | `changed_files_since DIR EPOCH` | count, ignoring `.git`. |
-| `chat_carry_on` (menu 2) | reopens the newest non-second chat. A generic "most recent chat" could be a second opinion asked in the brain, so when one is recorded after that chat the launcher resumes the newest chat that is not a known second opinion, by id; if a second opinion's id is not known (or nothing else is left) it says it cannot tell and starts nothing ("Choose Older chats"). Same in the "no history yet" fallback. |
+| `chat_carry_on` (menu 2) | reopens the newest non-second chat. A generic "most recent chat" could be a second opinion asked in the brain, so when one is recorded after that chat the launcher resumes the newest chat that is not a known second opinion, by id; if a second opinion's id is not known (or nothing else is left) it says it cannot tell and starts nothing ("Choose Older chats"). Same in the "no history yet" fallback. A chat is reopened **by id** only when its history line has a saved id AND the AI has `older_chats` (the `resume` mode); otherwise, and when no id is saved, it uses the AI's "continue the latest" mode (`carry_on`), and an AI without `carry_on` gets the plain line "Carry on is not available for NAME." and nothing is started. |
 | `choose_ai CAP` | "Which AI?" over ready AIs that have `CAP`; skipped when only one; `DEFAULT_AI` is the Enter choice. Sets `SOA_AI`; status 1 = back or none ready (it says so). |
 | `choose_model AI` | "Which model?"; Enter = first. Sets `SOA_MODEL`; status 1 = back. |
 | `careful_ok AI` | in `ask` mode, warns and asks before starting an AI without `careful`. |
@@ -394,8 +395,14 @@ opinion still running after the wait ("Try again when it has finished.").
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
 | `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built only for available providers and only for declared capabilities (a `second_opinion` command only for an installed AI, because Codex's asks its add-on list), config/history/menu round trip in a throwaway folder. |
 
-`bin/soa` options: `--help`, `--selftest`, `--version`, `--no-update`, and
-the subcommand `second-opinion` (7.1).
+`soa_selftest` runs in a throwaway `HOME` (with `CODEX_HOME`,
+`CLAUDE_CONFIG_DIR` unset): the person's own AI settings can never turn it red.
+
+`bin/soa` options: `--help`, `--selftest`, `--version`, `--no-update`,
+`--setup-only` (the first-time wizard, then exit with no menu: status 0 when
+setup completed or was already done ("Setup is already done."), non-zero when
+cancelled; `soa_setup_only` in `lib/menu.sh`), and the subcommand
+`second-opinion` (7.1).
 Without a terminal (and without `SOA_INPUT=pipe`, which tests use to feed
 keys) it updates, then prints how to open it and exits 0.
 
@@ -405,11 +412,16 @@ keys) it updates, then prints how to open it and exits 0.
 2. `tools_update_background` (skipped with `--no-update`).
 3. `brain_update_at_launch` (lane 2b).
 4. `ui_intro`.
-5. If `SETUP_DONE` is not `yes`: `setup_wizard`. Else if no AI is ready:
-   "You have no AI set up yet. Which would you like?" then
-   `setup_ai_first_run` (lane 2a).
+5. If `SETUP_DONE` is not `yes`: `setup_wizard`. Else if no AI is set up:
+   `setup_ai_first_run` (lane 2a). **Core prints nothing here: that function
+   asks "You have no AI set up yet. Which would you like?" itself, once.**
 6. Main menu: `1 chat_new`, `2 chat_carry_on`, `3 chat_older`,
    `4 projects_menu` (2c), `5 pair_menu` (2c), `S settings_menu`, `0` close.
+
+Wizard end of input: when a step returns `SOA_BACK` on the first step and
+standard input has ended, `setup_wizard` says "Setup was stopped before it
+finished." and returns 1 (otherwise it returns 0). A key typed ahead may be
+lost in that one case.
 
 Wizard (`lib/setup.sh`), shown as `Step N of 5`, in this order:
 `setup_git_name_step` (2b), `setup_github_step` (2b), `brain_link_step`
@@ -422,7 +434,35 @@ Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` (2a) ·
 `2 GitHub sign-in` -> `setup_github_settings` (2b) · `3 Brain` ->
 `brain_settings` (2b) · `4 Projects folder` (core) · `5 Careful mode`
 (core) · `6 Phone remote` (core) · `7 Save my notes now` ->
-`brain_save_notes` (2b) · `8 Update now` (core) · `0 Back`.
+`brain_save_notes` (2b) · `8 Update now` (core) · `9 Remove a saved key`
+(shown only when `setup_ai_remove_key` exists; it returns 1 when there is
+nothing to remove and core then says "There is no saved key to remove.") ·
+`0 Back`.
+
+Wording: the one word for an AI that is installed and signed in is "set up"
+(never "ready") everywhere a person reads it: menu, Add an AI, Settings,
+wizard and error lines.
+
+## 9.1 Node on demand (`lib/node.sh`, core)
+
+| Function | Does |
+|---|---|
+| `soa_need_node` | 0 when `node` and `npm` are both available. Otherwise, if `$SOA_ROOT/install.sh` exists: one plain line ("This AI needs a free helper program called Node..."), asks "Go ahead?", on yes runs `bash "$SOA_ROOT/install.sh" --only node --yes` with the terminal attached and returns its status; on no returns 1. With no `install.sh`: says plainly that Node is needed and returns 1. Never use it in unattended code (it asks a question). |
+| `soa_npm_install PACKAGE` | `npm install -g --prefix "$HOME/.local" PACKAGE`; returns npm's status. For installs AND updates, so no administrator rights are ever needed. |
+
+`prov_codex_install` is `soa_need_node && soa_npm_install @openai/codex@latest`;
+`prov_codex_update` runs the same install (no question: it fails quietly with a
+plain line when `npm` is missing, because updates run unattended).
+
+## 9.2 Keys and routes hooks
+
+- `lib/keys.sh` (keys lane) is loaded before `setup-ai` when present.
+- `keys_run_with AI_ID CMD [ARG...]` (optional): when defined, core starts
+  every AI through it (chat start in `session_run`, second opinion in
+  `soa second-opinion`). Core never exports or prints a key.
+- `setup_ai_remove_key` (optional): 0 = a key was removed or the person
+  cancelled, 1 = nothing to remove. Settings shows "Remove a saved key" only
+  when it exists.
 
 ## 10. Lane contracts and acceptance cases
 
@@ -543,7 +583,7 @@ common; `solo.md` stays core).
 
 Functions:
 - `projects_menu` (menu item 4), `projects_add`, `pair_menu` (item 5,
-  "Pair up - a second AI double-checks the work"): 0/1.
+  "Pair up - a second AI checks the work"): 0/1.
 - `project_brief SLUG` prints the opening brief for a project chat.
 - `project_path SLUG` prints the absolute local folder of a project (from
   `projects.tsv`); status 1 if unknown. `soa second-opinion` calls it.

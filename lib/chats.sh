@@ -11,7 +11,7 @@ choose_ai() {
         [ -n "$id" ] && provider_can "$id" "$cap" && ids+=("$id")
     done < <(providers_ready)
     if [ "${#ids[@]}" -eq 0 ]; then
-        ui_warn 'No AI is ready yet.'
+        ui_warn 'No AI is set up yet.'
         ui_note 'Choose Settings, then Add an AI.'
         return 1
     fi
@@ -121,24 +121,26 @@ chat_carry_on() {
         _carry_guard "$SOA_AI" 0 || { _carry_unsure "$SOA_AI"; return 0; }
         ui_confirm "Open the most recent $label chat in your brain?" y || return 0
         careful_ok "$SOA_AI" || return 0
-        if [ -n "$CARRY_ID" ]; then _chat_go resume "$SOA_AI" '' "$CARRY_ID" ''; else _chat_go carry_on "$SOA_AI" '' '' ''; fi
+        if [ -n "$CARRY_ID" ] && provider_can "$SOA_AI" older_chats; then _chat_go resume "$SOA_AI" '' "$CARRY_ID" ''; else _chat_go carry_on "$SOA_AI" '' '' ''; fi
         return 0
     fi
     tsv_split "$last"
     started="${TSV_FIELDS[1]}" ai="${TSV_FIELDS[3]}" chat_id="${TSV_FIELDS[6]}" model="${TSV_FIELDS[7]}"
-    _ai_ready "$ai" || { ui_warn 'The AI from your last chat is not ready on this computer.'; return 0; }
+    _ai_ready "$ai" || { ui_warn 'The AI from your last chat is not set up on this computer.'; return 0; }
     label="$(provider_call "$ai" label)"
     if [ -z "$chat_id" ]; then
         _carry_guard "$ai" "$started" || { _carry_unsure "$ai"; return 0; }
         chat_id="$CARRY_ID"
     fi
-    if [ -n "$chat_id" ]; then
+    # Reopen a named chat only with a saved id AND an AI that can resume one;
+    # otherwise fall back to "the latest chat", or explain it is not offered.
+    if [ -n "$chat_id" ] && provider_can "$ai" older_chats; then
         ui_say "Carry on your $label chat from $(ui_ago "$started")."
         ui_confirm 'Open it?' y || return 0
         careful_ok "$ai" || return 0
         _chat_go resume "$ai" "$model" "$chat_id" ''
     else
-        provider_can "$ai" carry_on || { ui_warn "$label cannot pick up its last chat."; return 0; }
+        provider_can "$ai" carry_on || { ui_warn "Carry on is not available for $label."; return 0; }
         ui_say "This reopens the most recent $label chat in your brain ($(ui_ago "$started"))."
         ui_confirm 'Open it?' y || return 0
         careful_ok "$ai" || return 0

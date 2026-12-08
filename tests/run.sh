@@ -8,6 +8,10 @@ failed=0
 
 shell_files() {
     printf '%s\n' "$ROOT/bin/soa"
+    local f
+    for f in "$ROOT"/*.sh "$ROOT"/linux/*.sh "$ROOT"/windows/*.sh; do
+        [ -f "$f" ] && printf '%s\n' "$f"
+    done
     find "$ROOT/lib" "$ROOT/providers" "$ROOT/tests" -name '*.sh' -type f | sort
     find "$ROOT/tests/stubs" -type f | sort
 }

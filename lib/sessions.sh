@@ -88,17 +88,30 @@ history_set_chat_id() {
     soa_with_lock history 10 _history_set_locked "$1" "$2"
 }
 
-# brief_render FILE KEY=VALUE... : replace {{KEY}} with VALUE, literally.
+# brief_render FILE KEY=VALUE... : replace {{KEY}} with VALUE, literally, in
+# one pass: text inserted for one key is never scanned for more keys.
 brief_render() {
-    local file="$1" text pair key value
+    local file="$1" text pair key rest out='' name
+    local -A values=()
     shift
     text="$(cat "$file")" || return 1
     for pair in "$@"; do
         key="${pair%%=*}"
-        value="${pair#*=}"
-        text="${text//"{{$key}}"/"$value"}"
+        [ -n "${values[$key]+x}" ] || values[$key]="${pair#*=}"
     done
-    printf '%s\n' "$text"
+    rest="$text"
+    while [[ "$rest" == *'{{'* ]]; do
+        out+="${rest%%'{{'*}"
+        rest="${rest#*'{{'}"
+        name="${rest%%'}}'*}"
+        if [[ "$rest" == *'}}'* ]] && [ -n "${values[$name]+x}" ]; then
+            out+="${values[$name]}"
+            rest="${rest#*'}}'}"
+        else
+            out+='{{'
+        fi
+    done
+    printf '%s\n' "$out$rest"
 }
 
 # session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]
@@ -109,6 +122,7 @@ session_build() {
     careful="$(config_get CAREFUL)"
     SOA_EXTRA_OPTS=()
     remote_args_for "$ai" && SOA_EXTRA_OPTS=("${SOA_ARGS[@]}")
+    SOA_CMD_AI="$ai"
     provider_call "$ai" command "$action" "$careful" "$model" "$(brain_dir)" "$chat_id" "$prompt" "$@"
     rc=$?
     SOA_EXTRA_OPTS=()
@@ -126,6 +140,11 @@ _session_child() {
     cd "$SOA_CMD_CWD" || exit 1
     [ -z "$stdin_file" ] || exec <"$stdin_file"
     [ -z "$stdout_file" ] || exec >"$stdout_file"
+    # A saved key (if any) is added by the keys lane; core never touches it.
+    if declare -F keys_run_with >/dev/null; then
+        keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
+        exit $?
+    fi
     exec "${SOA_CMD[@]}"
 }
 
@@ -138,6 +157,7 @@ session_run() {
     ( _session_child "${SOA_CMD[0]}" "${1:-}" "${2:-}" )
     rc=$?
     trap - INT
+    SOA_CMD_AI=''
     chat_reap
     return "$rc"
 }

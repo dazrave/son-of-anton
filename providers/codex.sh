@@ -11,13 +11,18 @@ prov_codex_process_names() { printf 'codex\n'; }
 
 prov_codex_installed() { command -v codex >/dev/null 2>&1; }
 
-# Official npm package (https://github.com/openai/codex README). Needs Node.
-prov_codex_install() { npm install -g @openai/codex@latest; }
+# Official npm package (https://github.com/openai/codex README). Needs Node;
+# installed under ~/.local so no administrator rights are needed.
+prov_codex_install() { soa_need_node && soa_npm_install @openai/codex@latest; }
 
 # `codex login status` exits 0 only when signed in (checked both ways).
 prov_codex_signed_in() { codex login status >/dev/null 2>&1; }
 prov_codex_sign_in() { codex login; }
-prov_codex_update() { codex update; }
+# Updates use the same prefix. They never ask questions (they run unattended).
+prov_codex_update() {
+    command -v npm >/dev/null 2>&1 || { _bad 'Codex is updated with Node, which is missing.'; return 1; }
+    soa_npm_install @openai/codex@latest
+}
 
 prov_codex_models() {
     printf '%s\n' \

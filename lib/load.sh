@@ -6,8 +6,8 @@
 
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
-SOA_CORE_LIBS=(config state ui ui-input ui-intro providers sessions opinion chats remote self-update setup menu)
-SOA_LANE_LIBS=(setup-ai setup-github brain projects pair setup-shortcut)
+SOA_CORE_LIBS=(config state ui ui-input ui-intro node providers sessions opinion chats remote self-update setup menu)
+SOA_LANE_LIBS=(keys setup-ai setup-github brain projects pair setup-shortcut)
 
 soa_load_libs() {
     local name

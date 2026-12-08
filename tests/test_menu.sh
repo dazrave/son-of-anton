@@ -150,7 +150,7 @@ assert_contains "$T_OUT" 'no AI set up yet'
 
 t_case 'no AI: new chat explains instead of starting'
 t_run_keys '1x0'
-assert_contains "$T_OUT" 'No AI is ready yet'
+assert_contains "$T_OUT" 'No AI is set up yet'
 
 # ---- Carry on never reopens a second opinion
 t_sandbox

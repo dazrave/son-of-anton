@@ -49,7 +49,22 @@ _selftest_config() {
     [ "$rc" -eq 0 ] || _selftest_fail 'settings or menus do not work'
 }
 
+# The self-check tests the launcher, never the person's own files: it runs
+# in a throwaway home, so their AI settings cannot turn it red.
+_selftest_all() {
+    _selftest_syntax && _selftest_providers && _selftest_config
+}
+
 soa_selftest() {
-    _selftest_syntax && _selftest_providers && _selftest_config || return 1
+    local home rc
+    home="$(mktemp -d)" || { _selftest_fail 'no temporary folder'; return 1; }
+    (
+        export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
+        unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR
+        _selftest_all
+    )
+    rc=$?
+    rm -rf "$home"
+    [ "$rc" -eq 0 ] || return 1
     printf 'Self-check passed.\n'
 }

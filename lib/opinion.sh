@@ -62,7 +62,7 @@ _opinion_check() {
     local label
     provider_known "$OP_AI" || { printf 'Unknown AI: %s\n' "$OP_AI" >&2; return 2; }
     label="$(provider_call "$OP_AI" label)" || return 2
-    provider_ready "$OP_AI" || { printf '%s is not ready on this computer.\n' "$label" >&2; return 2; }
+    provider_ready "$OP_AI" || { printf '%s is not set up on this computer.\n' "$label" >&2; return 2; }
     provider_can "$OP_AI" second_opinion || { printf '%s cannot give a second opinion.\n' "$label" >&2; return 2; }
     [ "$OP_MODEL_SET" = 1 ] || OP_MODEL="$(provider_call "$OP_AI" opinion_model)"
     provider_model_ok "$OP_AI" "$OP_MODEL" || { printf 'That model is not one this AI offers: %s\n' "$OP_MODEL" >&2; return 2; }
@@ -140,6 +140,7 @@ _opinion_locked() {
     esac
     started="$(date +%s)"
     SOA_EXTRA_OPTS=()
+    SOA_CMD_AI="$OP_AI"
     provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { _opinion_cleanup; return 2; }
     entry="$(history_add "$started" "$OP_AI" "$OP_SLUG" second '' "$OP_MODEL")" || entry=''
     session_run "$OP_ASK" "$OP_TMP"

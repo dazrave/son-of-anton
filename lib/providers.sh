@@ -7,6 +7,7 @@ SOA_AI_PROCESS_NAMES=()
 SOA_ARGS=()
 SOA_CMD=()
 SOA_CMD_CWD=''
+SOA_CMD_AI=''
 SOA_EXTRA_OPTS=()
 
 SOA_PROVIDER_FUNCS=(label about caps process_names installed install signed_in sign_in

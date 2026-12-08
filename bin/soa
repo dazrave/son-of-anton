@@ -22,6 +22,7 @@ Usage: soa [option]
   (no option)      open the menu
   --no-update      skip the update check this time
   --selftest       check this copy works, then exit
+  --setup-only     run the first-time setup, then exit (no menu)
   --version        show which version this is
   --help           show this help
 
@@ -45,12 +46,14 @@ if [ "${1:-}" = second-opinion ]; then
 fi
 
 no_update=0
+setup_only=0
 for arg in "$@"; do
     case "$arg" in
         -h|--help) soa_usage; exit 0 ;;
         --selftest) soa_selftest; exit $? ;;
         --version) printf 'son of anton %s\n' "$(soa_version)"; exit 0 ;;
         --no-update) no_update=1 ;;
+        --setup-only) setup_only=1 ;;
         *) printf 'Unknown option: %s\n\n' "$arg" >&2; soa_usage >&2; exit 2 ;;
     esac
 done
@@ -71,6 +74,11 @@ if ! [ -t 0 ] && [ "${SOA_INPUT:-}" != pipe ]; then
     [ -n "${SOA_NOTICE:-}" ] && printf '%s\n' "$SOA_NOTICE"
     echo 'Son of Anton is ready. Open it in a terminal window to see the menu.'
     exit 0
+fi
+
+if [ "$setup_only" = 1 ]; then
+    soa_setup_only
+    exit $?
 fi
 
 soa_start "$no_update"

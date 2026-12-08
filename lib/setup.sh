@@ -17,12 +17,24 @@ setup_wizard_ai_step() {
     local ready
     ready="$(first_ready_ai)"
     if [ -n "$ready" ]; then
-        ui_tick "$(provider_call "$ready" label) is ready."
+        ui_tick "$(provider_call "$ready" label) is set up."
         return 0
     fi
     setup_ai_first_run
 }
 
+# True when standard input has ended (nothing more can ever be typed). A
+# key typed ahead while this looks is lost, which only matters when a step
+# has just sent the person back from the very first step.
+_input_ended() {
+    local probe rc
+    read -r -t 0 || return 1
+    IFS= read -rsn1 -t 0.05 probe
+    rc=$?
+    [ "$rc" -eq 1 ]
+}
+
+# 0 = every step was shown; 1 = stopped because input ended on step one.
 setup_wizard() {
     local i=0 total="${#SOA_WIZARD_STEPS[@]}" fn label rc
     ui_say 'Welcome. A few quick steps and you are ready.'
@@ -33,7 +45,10 @@ setup_wizard() {
         "$fn"
         rc=$?
         if [ "$rc" -eq "$SOA_BACK" ]; then
-            [ "$i" -gt 0 ] && i=$((i - 1))
+            if [ "$i" -gt 0 ]; then i=$((i - 1)); elif _input_ended; then
+                ui_note 'Setup was stopped before it finished.'
+                return 1
+            fi
             continue
         fi
         [ "$rc" -ne 0 ] && ui_note 'Skipped for now. You can do this later in Settings.'
@@ -47,8 +62,12 @@ setup_wizard() {
 # ---- Settings ------------------------------------------------------------
 
 settings_menu() {
+    local -a rows
     while :; do
         printf '\n'
+        rows=()
+        # Only shown when the keys lane is installed.
+        declare -F setup_ai_remove_key >/dev/null && rows=('9|Remove a saved key|forget a key you pasted')
         ui_menu 'Settings' \
             '1|Add an AI|install and sign in' \
             '2|GitHub sign-in|for saving notes online' \
@@ -58,6 +77,7 @@ settings_menu() {
             "6|Phone remote|$(config_get PHONE_REMOTE)" \
             '7|Save my notes now|send notes to GitHub' \
             '8|Update now|launcher and AIs' \
+            "${rows[@]}" \
             '' '0|Back|' || return 0
         case "$UI_CHOICE" in
             1) setup_ai_add ;;
@@ -68,6 +88,7 @@ settings_menu() {
             6) settings_phone_remote ;;
             7) brain_save_notes ;;
             8) settings_update_now ;;
+            9) setup_ai_remove_key || ui_note 'There is no saved key to remove.' ;;
             0) return 0 ;;
         esac
     done

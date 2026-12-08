@@ -44,7 +44,7 @@ menu_show() {
         '2|Carry on|pick up the last chat' \
         '3|Older chats|open any earlier chat' \
         '4|Work on a project|the AI reads up first' \
-        '5|Pair up|a second AI double-checks the work' \
+        '5|Pair up|a second AI checks the work' \
         '' \
         'S|Settings|' \
         '0|Close|'
@@ -83,9 +83,19 @@ soa_start() {
     if [ "$(config_get SETUP_DONE)" != yes ]; then
         setup_wizard
     elif [ -z "$(first_ready_ai)" ]; then
-        ui_say 'You have no AI set up yet. Which would you like?'
+        # setup_ai_first_run asks "You have no AI set up yet..." itself.
         setup_ai_first_run
     fi
     soa_main_menu
     ui_say 'See you soon.'
+}
+
+# `soa --setup-only`: the first-time wizard and nothing else.
+# Status 0 = setup is done (now or before), non-zero = it was cancelled.
+soa_setup_only() {
+    if [ "$(config_get SETUP_DONE)" = yes ]; then
+        ui_say 'Setup is already done.'
+        return 0
+    fi
+    setup_wizard
 }

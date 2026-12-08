@@ -40,7 +40,7 @@ t_load
 ui_init
 setup_ai_first_run() { echo CALLED; }
 out="$(setup_wizard_ai_step)"
-assert_contains "$out" 'Claude is ready.'
+assert_contains "$out" 'Claude is set up.'
 
 t_case 'settings: careful mode explains what each AI may do'
 out="$(printf '0' | settings_careful)"

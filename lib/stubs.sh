@@ -9,7 +9,11 @@
 # Add an AI: choose, install, sign in, confirm it works, flourish.
 setup_ai_add() { ui_coming_soon 'Adding an AI from here'; return 1; }
 # First launch with no AI ready. 0 = an AI is now ready, 1 = not now.
-setup_ai_first_run() { ui_coming_soon 'Setting up your first AI'; return 1; }
+setup_ai_first_run() {
+    ui_say 'You have no AI set up yet. Which would you like?'
+    ui_coming_soon 'Setting up your first AI'
+    return 1
+}
 
 # ---- Lane 2b: lib/setup-github.sh and lib/brain.sh ---------------------
 setup_git_name_step() { ui_coming_soon 'Setting your name for saved notes'; return 1; }
