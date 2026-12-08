@@ -48,6 +48,8 @@ mk_pm() {
     cat >"$T_TMP/bin/$name" <<EOF
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$PM_LOG"
+[ "\$1" = --version ] && { echo "\${PM_VERSION:-}"; exit 0; }
+case " \$* " in *" repolist "*|*" lr "*) echo "\${PM_REPOLIST:-}"; exit 0 ;; esac
 [ "\$1" = --prefix ] && { echo "\$BREW_PREFIX"; exit 0; }
 case " \$* " in *" install "*|*" -S "*)
     for p in "\$@"; do
@@ -71,7 +73,8 @@ mk_sudo() {
 
 mk_apt() {
     mk_pm apt-get
-    printf '#!/usr/bin/env bash\necho "  Candidate: 2.40"\n' >"$T_TMP/bin/apt-cache"
+    # What "apt-cache policy gh" says; APT_POLICY_URL says where the candidate comes from.
+    printf '#!/usr/bin/env bash\nprintf "gh:\\n  Installed: (none)\\n  Candidate: 2.40\\n  Version table:\\n     2.40 500\\n        500 %%s stable/main amd64 Packages\\n" "${APT_POLICY_URL:-https://cli.github.com/packages}"\n' >"$T_TMP/bin/apt-cache"
     chmod +x "$T_TMP/bin/apt-cache"
     mk_sudo
 }
@@ -406,9 +409,41 @@ t_case 'and the new copy is good'
 bash "$INST/bin/soa" --selftest >/dev/null 2>&1 && t_ok || t_bad 'selftest fails'
 
 git -C "$INST" remote set-url origin https://example.invalid/other.git
+answers
 run_install --no-start
-t_case 'a copy from somewhere else is replaced too'
+t_case 'a folder from another project is NOT moved without a yes (--install path)'
+assert_eq "$(git -C "$INST" remote get-url origin)" 'https://example.invalid/other.git'
+t_case 'and the refusal explains what to do'
+assert_contains "$IO" 'I left it as it is'
+t_case 'refusal is a failure exit'
+[ "$IRC" -ne 0 ] && t_ok || t_bad 'exit 0'
+answers
+run_install --no-start --yes
+t_case '--yes alone does not approve moving it (only a typed yes does)'
+assert_eq "$(git -C "$INST" remote get-url origin)" 'https://example.invalid/other.git'
+answers y
+run_install --no-start
+t_case 'with an explicit yes it is moved aside and a fresh copy is made'
 assert_eq "$(git -C "$INST" remote get-url origin)" "$T_TMP/origin.git"
+t_case 'the foreign folder was kept in a backup, not deleted'
+assert_eq "$(git -C "$(find "$HOME/.local/share" -maxdepth 1 -name 'son-of-anton.backup-*' | sort | tail -1)" remote get-url origin)" 'https://example.invalid/other.git'
+t_cleanup
+
+mk_world; mk_apt
+answers y
+run_install --no-start
+INST="$HOME/.local/share/son-of-anton"
+mv "$INST" "$HOME/real-copy"; ln -s "$HOME/real-copy" "$INST"
+answers
+run_install --no-start
+t_case 'a symlink at the install path is refused without a yes'
+[ -L "$INST" ] && [ "$IRC" -ne 0 ] && t_ok || t_bad "rc=$IRC"
+t_case 'what the link points to is untouched'
+assert_file "$HOME/real-copy/bin/soa"
+answers y
+run_install --no-start
+t_case 'the symlink is only moved after an explicit yes (the target is never touched)'
+[ ! -L "$INST" ] && [ -f "$INST/bin/soa" ] && [ -f "$HOME/real-copy/bin/soa" ] && t_ok || t_bad 'wrong'
 t_cleanup
 
 mk_world; mk_apt
@@ -466,7 +501,7 @@ run_install --no-start
 t_case 'dnf: adds GitHub repository through config-manager'
 assert_contains "$(cat "$PM_LOG")" 'config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo'
 t_case 'dnf: gh installed after'
-assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_contains "$(cat "$PM_LOG")" 'install -y --repo gh-cli gh'
 t_cleanup
 
 mk_world; mk_pm zypper; mk_sudo
@@ -475,7 +510,7 @@ run_install --no-start
 t_case 'zypper: adds the GitHub repository'
 assert_contains "$(cat "$PM_LOG")" 'addrepo https://cli.github.com/packages/rpm/gh-cli.repo'
 t_case 'zypper: installs gh'
-assert_contains "$(cat "$PM_LOG")" 'install gh'
+assert_contains "$(cat "$PM_LOG")" 'install --repo gh-cli gh'
 t_cleanup
 
 mk_world; mk_pm pacman; mk_sudo
@@ -573,6 +608,142 @@ answers y
 run_install --setup-only
 t_case 'setup-only with a soa that has the option: calls it'
 assert_contains "$IO" 'SETUP-ONLY-RAN'
+t_cleanup
+
+# ---------------------------------------------------------------- GitHub source detection, second pass (item 7)
+SRCD_REL=etc/etc/apt/sources.list.d
+mk_world; mk_apt
+mkdir -p "$T_TMP/$SRCD_REL"
+printf '# deb https://cli.github.com/packages stable main\n' >"$T_TMP/$SRCD_REL/github-cli.list"
+answers y
+run_install --no-start
+t_case 'apt: a commented-out line does not count as a source (key is fetched)'
+assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_case 'apt: the disabled old file is kept, not overwritten'
+[ -n "$(find "$T_TMP/etc" -name '*soa-backup*' 2>/dev/null)" ] || assert_contains "$(cat "$PM_LOG")" 'mv'
+t_cleanup
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/$SRCD_REL"
+printf 'deb https://cli.github.com/packages stable main\n' >"$T_TMP/$SRCD_REL/github-cli.list.bak"
+answers y
+run_install --no-start
+t_case 'apt: a backup file mentioning cli.github.com does not count'
+assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_cleanup
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/$SRCD_REL"
+printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\nEnabled: no\n' >"$T_TMP/$SRCD_REL/github-cli.sources"
+answers y
+run_install --no-start
+t_case 'apt: a switched-off .sources file does not count'
+assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_cleanup
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/$SRCD_REL"
+printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$T_TMP/$SRCD_REL/github-cli.sources"
+answers y
+run_install --no-start
+t_case 'apt: an enabled .sources file counts (no key download)'
+assert_not_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_cleanup
+
+mk_world; mk_apt
+EXTRA_ENV=(APT_POLICY_URL=http://archive.ubuntu.com/ubuntu)
+answers y
+run_install --no-start
+t_case 'apt: if the package apt would pick is not GitHub'"'"'s, it is NOT installed'
+assert_not_contains "$(cat "$PM_LOG")" 'install -y gh'
+t_case 'apt: and it says why'
+assert_contains "$IO" "not from GitHub's own source"
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_VERSION='dnf5 version 5.2.1')
+answers y
+run_install --no-start
+t_case 'dnf5: uses dnf5-plugins and addrepo --from-repofile'
+assert_contains "$(cat "$PM_LOG")" 'config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo'
+t_case 'dnf5: installs only from the gh-cli repository'
+assert_contains "$(cat "$PM_LOG")" 'install -y --repo gh-cli gh'
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf '[gh-cli]\nenabled=0\n' >"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo"
+EXTRA_ENV=(PM_VERSION='4.14.0')
+answers y
+run_install --no-start
+t_case 'dnf: a repo file that exists but is switched off is switched on, not trusted'
+assert_contains "$(cat "$PM_LOG")" 'config-manager --set-enabled gh-cli'
+t_case 'dnf: the repo is not added a second time'
+assert_not_contains "$(cat "$PM_LOG")" '--add-repo'
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_REPOLIST='gh-cli  GitHub CLI')
+answers y
+run_install --no-start
+t_case 'dnf: an enabled gh-cli repo is used as is'
+assert_not_contains "$(cat "$PM_LOG")" 'config-manager'
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+# ---------------------------------------------------------------- --check
+mk_world; mk_apt
+answers y
+run_install --no-start
+run_install --check
+t_case '--check: a healthy install reports healthy and exits 0'
+[ "$IRC" -eq 0 ] && [[ "$IO" == *'Everything is healthy'* ]] && t_ok || t_bad "rc=$IRC $IO"
+mkdir -p "$HOME/.local/state/son-of-anton"; : >"$HOME/.local/state/son-of-anton/updates-paused"
+run_install --check
+t_case '--check: paused updates are not healthy (a launcher that merely answers --version is not enough)'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'Updates are paused'* ]] && t_ok || t_bad "rc=$IRC"
+rm -f "$HOME/.local/state/son-of-anton/updates-paused"
+before="$(snapshot)"
+run_install --check
+t_case '--check changes nothing'
+assert_eq "$(snapshot)" "$before"
+rm -f "$T_TMP/bin/jq"
+run_install --check
+t_case '--check: a missing helper is not healthy'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'jq is missing'* ]] && t_ok || t_bad "rc=$IRC"
+ln -s "$T_TMP/real/jq" "$T_TMP/bin/jq"
+rm -f "$HOME/.local/share/son-of-anton/bin/soa"
+run_install --check
+t_case '--check: a damaged launcher is not healthy and says how to repair'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'Run the installer again'* ]] && t_ok || t_bad "rc=$IRC"
+t_cleanup
+
+# ---------------------------------------------------------------- login file that skips .bashrc (minor)
+mk_world; mk_apt
+printf 'export FOO=1\n' >"$HOME/.profile"
+answers y
+run_install --no-start
+t_case 'a login file that does not read .bashrc gets the PATH line too'
+assert_contains "$(cat "$HOME/.profile")" 'added by Son of Anton'
+t_case 'a clean login shell finds soa through it'
+fresh="$(env -i HOME="$HOME" PATH=/usr/bin:/bin bash -lic 'command -v soa' 2>/dev/null | tail -1)"
+assert_eq "$fresh" "$HOME/.local/bin/soa"
+t_cleanup
+
+# ---------------------------------------------------------------- dry run runs no self-check (minor)
+mk_world; mk_apt
+answers y
+run_install --no-start
+rm -f "$HOME/.local/share/son-of-anton/lib/state.sh.keep"
+printf '#!/bin/sh\ntouch "%s/selftest-ran"\n' "$T_TMP" >"$T_TMP/marker"
+before="$(snapshot)"
+run_install --dry-run --no-start
+t_case 'dry run on an installed copy changes nothing'
+assert_eq "$(snapshot)" "$before"
+t_case 'dry run on an installed copy says it is healthy without running the self-check'
+assert_contains "$IO" 'healthy'
 t_cleanup
 
 t_case 'install.sh passes bash -n'

@@ -9,6 +9,7 @@
 #
 # Options: --dry-run (show, change nothing), --yes (answer yes to the
 # install question), --no-start (do not open Son of Anton at the end),
+# --check (look only: helpers present, launcher healthy, not paused),
 # --setup-only (open only the first-time setup, when this version of soa
 # has it), --only node (just make sure Node and npm are installed; the
 # launcher calls this when you add an AI that needs Node), --help.
@@ -30,7 +31,7 @@ SOA_BIN_DIR="$HOME/.local/bin"
 SOA_PATH_MARK='# added by Son of Anton'
 STEP_TOTAL=5
 
-DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 ONLY=''
+DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY=''
 END_MARK='--installer-complete'
 GH_RPM_REPO='https://cli.github.com/packages/rpm/gh-cli.repo'
 CHANGED=0 HAVE_TTY=0
@@ -74,6 +75,7 @@ Son of Anton installer
   --no-start   do not open Son of Anton when finished
   --setup-only open only the first-time setup, then stop (if supported)
   --only node  just install Node and npm (some AIs need them), then stop
+  --check      check the install is healthy (changes nothing); exit 0 = healthy
   --help       this text
 
 Run it again any time: it only does what is still missing.
@@ -219,7 +221,32 @@ pkg_install() {
 
 etc_path() { printf '%s%s\n' "${SOA_ETC:-}" "$1"; }
 
-apt_source_present() { grep -rqs 'cli.github.com' "$(etc_path /etc/apt/sources.list.d)" 2>/dev/null; }
+# Only real, enabled source files count: *.list lines starting with "deb"
+# (not comments), and *.sources files that are not switched off. Backup and
+# leftover files (.bak, .save, .dpkg-old ...) are ignored.
+apt_source_enabled() {
+    local dir f
+    dir="$(etc_path /etc/apt/sources.list.d)"
+    for f in "$dir"/*.list; do
+        [ -f "$f" ] || continue
+        grep -Eq '^[[:space:]]*deb[[:space:]].*cli\.github\.com/packages' "$f" && return 0
+    done
+    for f in "$dir"/*.sources; do
+        [ -f "$f" ] || continue
+        grep -Eq '^URIs:.*cli\.github\.com/packages' "$f" || continue
+        grep -Eqi '^Enabled:[[:space:]]*no' "$f" || return 0
+    done
+    return 1
+}
+
+# Does apt's chosen "gh" come from GitHub's own source?
+apt_gh_from_vendor() {
+    local policy cand
+    policy="$(apt-cache policy gh 2>/dev/null)" || return 1
+    cand="$(printf '%s\n' "$policy" | sed -n 's/^ *Candidate: *//p')"
+    [ -n "$cand" ] && [ "$cand" != '(none)' ] || return 1
+    printf '%s\n' "$policy" | awk -v v="$cand" 'index($0, " " v " ") && $0 !~ /:\/\// {f=1; next} f && /:\/\// {print; next} f {f=0}' | grep -q 'cli\.github\.com'
+}
 
 gh_apt_repo() {
     local dir key list tmp arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
@@ -238,13 +265,25 @@ gh_apt_repo() {
     if ! as_root cp "$tmp" "$key" || ! as_root chmod go+r "$key"; then rm -f "$tmp"; return 1; fi
     as_root mkdir -p -m 755 "$(dirname "$list")" || return 1
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp"
+    if [ -e "$list" ] || [ -L "$list" ]; then
+        say "An older $list that is not switched on was found; it is kept as $list.soa-backup"
+        as_root mv "$list" "$(free_name "$list" soa-backup)" || { rm -f "$tmp"; return 1; }
+    fi
     as_root cp "$tmp" "$list" || { rm -f "$tmp"; return 1; }
     rm -f "$tmp"
 }
 
+dnf_repo_enabled() { dnf repolist --enabled 2>/dev/null | grep -q '^gh-cli'; }
+
 gh_dnf() {
-    if [ ! -f "$(etc_path /etc/yum.repos.d/gh-cli.repo)" ]; then
-        if dnf --version 2>/dev/null | head -1 | grep -qi dnf5; then
+    local dnf5=0
+    dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
+    if ! dnf_repo_enabled; then
+        if [ -f "$(etc_path /etc/yum.repos.d/gh-cli.repo)" ]; then
+            say "GitHub's source is set up but switched off. Switching it on."
+            if [ "$dnf5" = 1 ]; then as_root dnf config-manager setopt gh-cli.enabled=1 || return 1
+            else as_root dnf config-manager --set-enabled gh-cli || return 1; fi
+        elif [ "$dnf5" = 1 ]; then
             as_root dnf install -y dnf5-plugins || return 1
             as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
         else
@@ -252,25 +291,41 @@ gh_dnf() {
             as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
         fi
     fi
-    pkg_install gh
+    # "--repo" makes sure the package comes from GitHub's source and no other.
+    as_root dnf install -y --repo gh-cli gh
 }
 
+zypper_repo_enabled() { zypper --non-interactive lr -E 2>/dev/null | grep -q 'gh-cli'; }
+
 gh_zypper() {
-    if [ ! -f "$(etc_path /etc/zypp/repos.d/gh-cli.repo)" ]; then
-        as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
+    if ! zypper_repo_enabled; then
+        if [ -f "$(etc_path /etc/zypp/repos.d/gh-cli.repo)" ]; then
+            say "GitHub's source is set up but switched off. Switching it on."
+            as_root zypper --non-interactive modifyrepo --enable gh-cli || return 1
+        else
+            as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
+        fi
     fi
     as_root zypper --non-interactive --gpg-auto-import-keys ref || return 1
+    as_root zypper --non-interactive install --repo gh-cli gh
+}
+
+gh_apt() {
+    apt_source_enabled || gh_apt_repo || return 1
+    as_root apt-get update || return 1
+    if [ "$DRY" = 0 ] && ! apt_gh_from_vendor; then
+        warn "The \"gh\" package apt would pick is not from GitHub's own source, so I did not install it."
+        return 1
+    fi
     pkg_install gh
 }
 
 install_gh() {
     case "$PKG" in
-        apt-get)
-            apt_source_present || gh_apt_repo || return 1
-            as_root apt-get update || return 1
-            pkg_install gh ;;
+        apt-get) gh_apt ;;
         dnf) gh_dnf ;;
         zypper) gh_zypper ;;
+        pacman) say 'On Arch the GitHub tool comes from the Arch community-maintained package "github-cli".'; pkg_install github-cli ;;
         *) pkg_install "$(pkg_names gh)" ;;
     esac
 }
@@ -369,13 +424,21 @@ same_url() {
     [ "${a%.git}" = "${b%.git}" ]
 }
 
-# Is the installed copy the real launcher, from the expected address, and
-# does it pass its own self-check?
-launcher_healthy() {
+# Is this folder a copy of the launcher from the expected address? (This is
+# "ours", which is separate from "healthy".)
+launcher_is_ours() {
     local d="$SOA_INSTALL_DIR" origin
-    [ -d "$d/.git" ] && [ -f "$d/bin/soa" ] || return 1
+    [ ! -L "$d" ] && [ -d "$d/.git" ] || return 1
     origin="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 1
-    same_url "$origin" "$SOA_REPO_URL" || return 1
+    same_url "$origin" "$SOA_REPO_URL"
+}
+
+# Healthy = the real files are there and (except in a dry run, which must not
+# write anything) it passes its own self-check.
+launcher_healthy() {
+    local d="$SOA_INSTALL_DIR"
+    launcher_is_ours && [ -f "$d/bin/soa" ] || return 1
+    [ "$DRY" = 1 ] && return 0
     "${LAUNCH_BASH:-bash}" "$d/bin/soa" --selftest >/dev/null 2>&1
 }
 
@@ -399,13 +462,24 @@ fresh_copy() {
         warn 'The download did not work. Please check your internet and run this again.'
         return 1
     fi
-    if [ -e "$d" ]; then
+    if [ -e "$d" ] || [ -L "$d" ]; then
         backup="$(free_name "$d" "backup-$(date +%Y%m%d-%H%M%S)")"
         run mv "$d" "$backup" || return 1
         say "Your old copy was moved aside to $backup (nothing was deleted)."
     fi
     run mv "$tmp" "$d" || return 1
     CHANGED=1
+}
+
+# A folder at the install path that is not ours: never moved without a yes
+# (and --yes does not count: it only covers installing helpers).
+approve_move() {
+    local d="$SOA_INSTALL_DIR"
+    warn "There is already something at $d, and it is not a Son of Anton copy from the expected address."
+    say 'It may be something of yours, so I will not move it unless you agree.'
+    if ask_yes 'Move it aside (kept, not deleted) and download a fresh copy?' n; then return 0; fi
+    say 'OK, I left it as it is. Move or rename it and run this again.'
+    return 1
 }
 
 launcher_locked() {
@@ -415,12 +489,10 @@ launcher_locked() {
         else tick 'Son of Anton is already downloaded and healthy. It updates itself each time it starts.'; fi
         return 0
     fi
-    if [ -e "$d" ] && ! dir_is_empty "$d" && [ ! -d "$d/.git" ]; then
-        warn "The folder $d already exists and is not a Son of Anton copy."
-        say 'I will not touch it. Please move or rename it and run this again.'
-        return 1
+    if { [ -e "$d" ] || [ -L "$d" ]; } && ! { [ ! -L "$d" ] && dir_is_empty "$d"; }; then
+        if launcher_is_ours; then warn 'The installed copy is damaged. Fetching a fresh one.'
+        else approve_move || return 1; fi
     fi
-    [ -d "$d/.git" ] && warn 'The installed copy is damaged or from somewhere else. Fetching a fresh one.'
     fresh_copy || return 1
     clear_paused
     [ "$DRY" = 1 ] || launcher_healthy || { warn 'The fresh copy did not pass its self-check. Please run this again.'; return 1; }
@@ -468,9 +540,21 @@ step_link() {
 
 rc_has_mark() { [ -f "$1" ] && grep -qF "$SOA_PATH_MARK" "$1"; }
 
-# Start-up files to keep: bash always, zsh when it is used or present.
+# The login file bash reads first (it may not read .bashrc at all).
+bash_login_file() {
+    local f
+    for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }
+    done
+    return 1
+}
+
+# Start-up files to keep: .bashrc always, the login file when it does not
+# pull in .bashrc, and .zshrc when zsh is used or present.
 path_rc_files() {
+    local login
     printf '%s\n' "$HOME/.bashrc"
+    if login="$(bash_login_file)" && ! grep -q 'bashrc' "$login"; then printf '%s\n' "$login"; fi
     case "${SHELL:-}" in *zsh) printf '%s\n' "$HOME/.zshrc"; return 0 ;; esac
     [ -f "$HOME/.zshrc" ] && printf '%s\n' "$HOME/.zshrc"
     return 0
@@ -489,9 +573,11 @@ add_path_line() {
 
 # Does a brand-new login shell find soa?
 fresh_shell_finds_soa() {
-    local sh=bash
-    case "${SHELL:-}" in *zsh) have zsh && sh=zsh ;; esac
-    "$sh" -lic 'command -v soa' >/dev/null 2>&1
+    local sh
+    sh="$(command -v bash)"
+    case "${SHELL:-}" in *zsh) have zsh && sh="$(command -v zsh)" ;; esac
+    # A clean baseline PATH, so the answer does not depend on this shell's.
+    env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin "$sh" -lic 'command -v soa' >/dev/null 2>&1
 }
 
 # Make the folder, and make every start-up file mention it; each file is
@@ -513,6 +599,21 @@ step_path() {
     warn 'A new terminal window may not find soa yet.'
     # shellcheck disable=SC2016  # shown as text for the person to type
     note 'If it says "command not found", type: export PATH="$HOME/.local/bin:$PATH"'
+}
+
+# ---- --check: look, change nothing ------------------------------------------
+
+health_check() {
+    local bad=0 t link target
+    printf '\n'
+    for t in git curl jq; do have "$t" || { warn "$t is missing."; bad=1; }; done
+    if ! launcher_healthy; then warn 'Son of Anton is not installed here, or its copy is damaged.'; bad=1; fi
+    link="$SOA_BIN_DIR/soa"
+    target="$(link_target)"
+    if ! { [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; }; then warn 'The soa command is not linked.'; bad=1; fi
+    if [ -e "$(state_dir)/updates-paused" ]; then warn 'Updates are paused.'; bad=1; fi
+    if [ "$bad" = 0 ]; then tick 'Everything is healthy.'; else say 'Run the installer again to repair it.'; fi
+    return "$bad"
 }
 
 # ---- only Node ---------------------------------------------------------------
@@ -551,6 +652,7 @@ parse_args() {
             --yes) ASSUME_YES=1 ;;
             --no-start) NO_START=1 ;;
             --setup-only) SETUP_ONLY=1 ;;
+            --check) CHECK=1 ;;
             --only)
                 [ "${1:-}" = node ] || { printf 'Unknown value for --only (only "node" is known).\n' >&2; exit 2; }
                 ONLY=node; shift ;;
@@ -637,6 +739,7 @@ main() {
     setup_look
     open_tty
     printf '\n  %sSon of Anton: installer%s\n' "$C_GREEN" "$C_OFF"
+    if [ "$CHECK" = 1 ]; then health_check; exit $?; fi
     if [ "$ONLY" = node ]; then only_node || exit 1; exit 0; fi
     step_look || exit 1
     step_helpers || exit 1
