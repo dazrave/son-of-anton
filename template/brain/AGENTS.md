@@ -16,7 +16,8 @@ given here as examples:
 - `PROJECTS_DIR` (default `projects`) one page per project
 - `MEMORY_DIR` (default `memory`) short facts to always remember
 
-Never write notes anywhere else: only these folders are saved and shared.
+Never write notes anywhere else: only these folders, and the `skills` folder
+(its name is fixed), are saved and shared.
 
 A folder setting must be a plain folder inside this brain: no full path
 (nothing starting with `/`), no `..`, and no link that points outside the
@@ -38,6 +39,6 @@ The rules:
    them to GitHub.
 5. **Say what you changed.** Finish each session with a plain summary.
 
-**Skills.** When the person says "grill me" or types /grill-me, follow
-`skills/grill-me.md`. Other pages in `skills/` work the same way: the person
-says the page's name to use it.
+**Skills.** When the person says "grill me" or types /grill-me (in Codex,
+$grill-me), follow `skills/grill-me.md`. Other pages in `skills/` work the same
+way: the person says the page's name to use it.

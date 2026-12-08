@@ -23,10 +23,9 @@ assert_file "$BR/skills/grill-me.md"
 t_case 'grill: a new brain gets the credit notice'
 assert_file "$BR/skills/grill-me.NOTICE.md"
 t_case 'grill: a new brain gets AGENTS.md with the skill line'
-assert_contains "$(cat "$BR/AGENTS.md")" 'follow
-`skills/grill-me.md`'
+assert_contains "$(cat "$BR/AGENTS.md")" '$grill-me), follow `skills/grill-me.md`.'
 t_case 'grill: the AGENTS.md line names the phrase and the slash command'
-assert_contains "$(cat "$BR/AGENTS.md")" '"grill me" or types /grill-me'
+assert_contains "$(cat "$BR/AGENTS.md")" '"grill me" or types /grill-me (in Codex,'
 t_case 'grill: CLAUDE.md and GEMINI.md still point at AGENTS.md'
 ok=1
 grep -q '^@AGENTS.md$' "$TPL/CLAUDE.md" || ok=0
@@ -82,11 +81,11 @@ rm -rf "$OLD/skills" "$OLD/.claude" "$OLD/.agents" "$OLD/.grok" "$OLD/.gemini"
 printf 'my own rules\n' >"$OLD/AGENTS.md"
 
 t_case 'grill: an existing brain is offered the missing files and a no keeps it unchanged'
-out="$(printf 'yn' | brain_check_folders)"
+out="$(printf 'n' | brain_check_folders)"
 assert_contains "$out" 'skills/grill-me.md'
 [ -e "$OLD/skills/grill-me.md" ] && t_bad 'added after no' || t_ok
 t_case 'grill: yes adds the new files'
-printf 'yy' | brain_check_folders >/dev/null
+printf 'y' | brain_check_folders >/dev/null
 ok=1
 for w in skills/grill-me.md "${WRAPPERS[@]}"; do [ -f "$OLD/$w" ] || ok=0; done
 assert_eq "$ok" 1
@@ -99,7 +98,7 @@ assert_not_contains "$(brain_check_folders)" 'missing these starter files'
 t_case 'grill: an edited AGENTS.md gets a plain paragraph with the exact line'
 out="$(brain_check_folders)"
 assert_contains "$out" 'I have not changed your file'
-assert_contains "$out" 'When the person says "grill me" or types /grill-me, follow `skills/grill-me.md`.'
+assert_contains "$out" 'When the person says "grill me" or types /grill-me (in Codex, $grill-me), follow `skills/grill-me.md`.'
 t_case 'grill: the paragraph is shown once per check'
 assert_eq "$(printf '%s\n' "$out" | grep -c 'has no line about skills')" 1
 t_case 'grill: the file is byte-identical after the check'

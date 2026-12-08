@@ -700,11 +700,19 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
   `.grok/skills/grill-me/SKILL.md` (Grok, `/grill-me`),
   `.gemini/commands/grill-me.toml` (Gemini CLI, `/grill-me`).
 - `AGENTS.md` carries a "Skills" line, so any AI can use the phrase "grill me".
+- `skills` is a fixed folder name (not a `brain.conf` key). It joins the saved
+  set through `brain_conf_get SKILLS_DIR`, with the same inside-the-brain and
+  not-a-link-out checks as the keyed folders.
 - Existing brains: `brain_check_folders` (link step and Brain > Check my
-  folders) now also lists template files the brain lacks and adds them after a
-  yes via `brain_scaffold_locked`. It never overwrites, so an edited
-  `AGENTS.md` keeps its text and does not gain the Skills line.
-- Tests: `tests/test_skill_grill.sh`.
+  folders) first fetches and fast-forwards the brain, then lists missing
+  folders and starter files together with ONE yes/no (a no is remembered for
+  this run). The files are a fixed list: `skills/*`, the four wrapper folders
+  and `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`. A file already in
+  `HEAD` or `@{u}`, or present in any form (file, folder, link, dangling link),
+  is never added. It never overwrites; an edited `AGENTS.md` keeps its text and
+  gets a printed hint instead. Files it adds are not committed yet (held).
+- Tests: `tests/test_skill_grill.sh`, `tests/test_skill_offer.sh`,
+  `tests/test_skill_save.sh`.
 
 ### Lane 2c: projects and pair up
 
