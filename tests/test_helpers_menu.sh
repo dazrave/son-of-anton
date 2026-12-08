@@ -199,6 +199,7 @@ send_as 1 voice planner 'second request' >/dev/null
 M2="$(online_ids | grep -v "$M1")"
 on_computer 2 soa_msg_main take "$M1" --as network-engineer >/dev/null 2>&1
 say_reply() { printf 'finished\n' | on_computer 2 soa_msg_main reply "$M1" --as network-engineer >/dev/null 2>&1; }
+sleep 1
 say_reply
 screen_then_back() { keys '0' | helpers_messages; }
 run_snap 'the messages screen' 1 screen_then_back
