@@ -108,7 +108,10 @@ helper_pos() {
 JOB='Use {{HELPER_NAME}} and }} and {{ and {{BRAIN_DIR}} and $HOME and `id` and "quoted" and '"'"'single'"'"' and \ done.'
 on_computer 1 msg_helper_save tricky claude "$JOB" >/dev/null 2>&1
 : >"$STUB_LOG"
-out="$(keys "$(helper_pos tricky)\n" | on_computer 1 helpers_start 2>&1)"
+# Run in this shell (not in a $(...) or a pipe), so a name left behind would show.
+keys "$(helper_pos tricky)\n" >"$T_TMP/keys.in"
+on_computer 1 helpers_start <"$T_TMP/keys.in" >"$T_TMP/start.out" 2>&1
+out="$(cat "$T_TMP/start.out")"
 log="$(cat "$STUB_LOG")"
 t_case 'start: it opens the AI'; assert_contains "$log" 'BIN=claude'
 t_case 'start: the helper'"'"'s own name is set in that chat only'; assert_contains "$log" 'DESK=tricky'
