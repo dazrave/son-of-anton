@@ -256,6 +256,13 @@ reset_ws; _space_stamp scratch-measured; mkws $A 30 $((2 * GB))
 out="$(space_launch_check 2>&1 <<<1)"
 if [ -z "$out" ] && [ -d "$root/$A" ]; then t_ok; else t_bad "[$out]"; fi
 
+t_case 'launch: Off chosen on the Tidy up screen means no question and no clearing'
+config_set TIDY ask
+tidy_choose_mode >/dev/null 2>&1 <<<3
+reset_ws; _space_stamp scratch-measured; mkws $A 30 $((2 * GB))
+out="$(space_launch_check 2>&1 <<<1)"
+if [ "$(tidy_mode)" = off ] && [ -z "$out" ] && [ -d "$root/$A" ]; then t_ok; else t_bad "[$out]"; fi
+
 t_case 'launch: low space shows one plain line pointing at Settings'
 config_set TIDY ask
 reset_ws

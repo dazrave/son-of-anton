@@ -388,6 +388,8 @@ scratch_chat_ended() {
         if _scratch_lock_take "${ws##*/}"; then _scratch_lock_drop; else continue; fi
         if _scratch_is_empty "$ws"; then scratch_remove "$ws"; continue; fi
         scratch_stamp_ended "$ws"
+        # With TIDY=off nothing is asked and nothing that holds files is cleared.
+        if declare -F tidy_mode >/dev/null && [ "$(tidy_mode)" = off ]; then continue; fi
         kb="$(scratch_du_kb "$ws")" || continue
         [ "$kb" -gt "$big" ] || continue
         ui_confirm "This chat left $(size_human "$kb") of test files. Clear them now?" n || continue

@@ -111,7 +111,13 @@ ui_banner() {
     ui_box_top
     printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
     ui_box_bottom
-    printf '  %*s%s%s%s\n' $(( (UI_INNER + 2 - 12) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
+    if name_is_custom; then
+        # The person's own name goes on a plain line of its own, started at a
+        # fixed indent, nothing after it: it is never measured, centred or padded.
+        printf '    %s%s%s\n' "$UI_MID" "$SOA_NAME_CUSTOM" "$UI_RESET"
+    else
+        printf '  %*s%s%s%s\n' $(( (UI_INNER + 2 - 12) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
+    fi
 }
 
 ui_say()  { printf '  %s%s%s\n' "$UI_BRIGHT" "$1" "$UI_RESET"; }

@@ -73,15 +73,54 @@ _tidy_finish() {
     for line in "${SPACE_LEFT_ALONE[@]}"; do ui_note "  Left alone: $line"; done
 }
 
+# TIDY_SKIPPED = one "N left alone: reason" line per distinct reason, for test
+# folders that ended over a week ago but fail a safety check right now.
+_tidy_old_skipped() {
+    local ws ended cutoff reason i
+    local -a reasons=() counts=()
+    TIDY_SKIPPED=()
+    cutoff=$(( $(_scratch_now) - SPACE_OLD_DAYS * 86400 ))
+    scratch_list
+    scratch_scan_begin
+    for ws in "${SCRATCH_PATHS[@]}"; do
+        ended="$(scratch_ended_epoch "$ws")" || continue
+        [ "$ended" -lt "$cutoff" ] || continue
+        scratch_check "$ws" && continue
+        reason="$SCRATCH_WHY"
+        for i in "${!reasons[@]}"; do
+            [ "${reasons[i]}" = "$reason" ] && { counts[i]=$((counts[i] + 1)); continue 2; }
+        done
+        reasons+=("$reason")
+        counts+=(1)
+    done
+    scratch_scan_end
+    for i in "${!reasons[@]}"; do TIDY_SKIPPED+=("${counts[i]} left alone: ${reasons[i]}"); done
+}
+
+_tidy_say_skipped() {
+    local line
+    for line in "${TIDY_SKIPPED[@]}"; do ui_note "  $line"; done
+}
+
 tidy_clear_old() {
     local -a todo
     space_plan
     todo=("${SPACE_PLAN[@]}")
-    if [ "${#todo[@]}" -eq 0 ]; then ui_note 'Nothing is old enough to clear.'; return 0; fi
+    _tidy_old_skipped
+    if [ "${#todo[@]}" -eq 0 ]; then
+        if [ "${#TIDY_SKIPPED[@]}" -gt 0 ]; then
+            ui_note 'Nothing could be cleared just now.'
+            _tidy_say_skipped
+        else
+            ui_note 'Nothing is old enough to clear.'
+        fi
+        return 0
+    fi
     ui_say 'These test folders are old enough to clear:'
     _tidy_list "${todo[@]}"
-    ui_confirm "Clear these ${#todo[@]}?" n || { ui_note 'Nothing was cleared.'; return 0; }
+    ui_confirm "Clear these ${#todo[@]}?" n || { ui_note 'Nothing was cleared.'; _tidy_say_skipped; return 0; }
     _tidy_finish "${todo[@]}"
+    _tidy_say_skipped
 }
 
 tidy_clear_all() {
@@ -98,18 +137,41 @@ tidy_clear_all() {
     _tidy_finish "${todo[@]}"
 }
 
-tidy_toggle_auto() {
-    if [ "$(tidy_mode)" = auto ]; then
-        config_set TIDY ask && ui_tick 'The launcher will ask before clearing.'
-    else
-        ui_note 'Automatic means test folders from chats that ended over a week ago are cleared for you.'
-        ui_confirm 'Turn automatic clearing on?' n || return 0
-        config_set TIDY auto && ui_tick 'Automatic clearing is on.'
-    fi
+# Settings, Tidy up, "Clear automatically": a three-way choice. The current
+# one is marked and is what Enter keeps; 0 goes back. Only TIDY is written.
+tidy_choose_mode() {
+    local cur n=0 id label note def=1
+    local -a rows=() ids=()
+    cur="$(tidy_mode)"
+    ui_note 'Old means ended over a week ago. If test folders are still over the limit, the oldest go too.'
+    for id in ask auto off; do
+        n=$((n + 1))
+        ids+=("$id")
+        case "$id" in
+            ask) label='Ask me first' note='asks once a day' ;;
+            auto) label='Do it for me' note='clears when you open it' ;;
+            off) label='Off (nothing is cleared)' note='' ;;
+        esac
+        [ "$id" = "$cur" ] && { note="current${note:+, $note}"; def="$n"; }
+        rows+=("$n|$label|$note")
+    done
+    UI_MENU_DEFAULT="$def" UI_MENU_BACK=0 ui_menu 'When should old test folders be cleared?' "${rows[@]}" '' '0|Back|change nothing' || return 0
+    case "$UI_CHOICE" in
+        1|2|3)
+            id="${ids[UI_CHOICE - 1]}"
+            [ "$id" = "$cur" ] && return 0
+            config_set TIDY "$id" || { ui_warn 'That setting could not be saved.'; return 0; }
+            case "$id" in
+                ask) ui_tick 'The launcher will ask before clearing.' ;;
+                auto) ui_tick 'Automatic clearing is on.' ;;
+                off) ui_tick 'Clearing is off. Nothing will be cleared.' ;;
+            esac ;;
+    esac
+    return 0
 }
 
-_tidy_auto_label() {
-    case "$(tidy_mode)" in auto) printf 'on\n' ;; off) printf 'off (nothing is cleared)\n' ;; *) printf 'off (it asks first)\n' ;; esac
+_tidy_mode_label() {
+    case "$(tidy_mode)" in auto) printf 'Do it for me\n' ;; off) printf 'Off (nothing is cleared)\n' ;; *) printf 'Ask me first\n' ;; esac
 }
 
 tidy_menu() {
@@ -117,15 +179,15 @@ tidy_menu() {
         printf '\n'
         if scratch_supported; then tidy_summary; else _tidy_free_line; fi
         UI_MENU_DEFAULT=0 ui_menu 'Tidy up' \
-            '1|Clear old test folders|over a week old' \
+            '1|Clear old test folders|a week old, or over the limit' \
             '2|Clear everything not in use|default is No' \
-            "3|Clear automatically|$(_tidy_auto_label)" \
+            "3|Clear automatically|$(_tidy_mode_label)" \
             '4|What else is using space|only shows, never clears' \
             '' '0|Back|' || return 0
         case "$UI_CHOICE" in
             1) tidy_clear_old ;;
             2) tidy_clear_all ;;
-            3) tidy_toggle_auto ;;
+            3) tidy_choose_mode ;;
             4) tidy_report ;;
             0) return 0 ;;
         esac
@@ -182,7 +244,7 @@ tidy_report() {
     ui_say 'Your own old items in /tmp (over 7 days):'
     _tidy_old_tmp
     _tidy_docker
-    ui_note 'Son of Anton never deletes any of these.'
+    ui_note "$(soa_name) never deletes any of these."
     ui_pause
     return 0
 }

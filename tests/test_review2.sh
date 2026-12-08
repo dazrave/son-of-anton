@@ -50,6 +50,7 @@ t_case 'wizard: input typed ahead survives Back at the first step'
 setup_git_name_step() { if [ -z "${went:-}" ]; then went=1; return "$SOA_BACK"; fi; return 0; }
 setup_github_step() { return 0; }
 brain_link_step() { return 0; }
+name_setup_step() { return 0; }
 talk_setup_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
 setup_shortcut_step() { return 0; }

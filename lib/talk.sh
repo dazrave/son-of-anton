@@ -9,9 +9,9 @@
 #    list below and anything else is dropped without a word
 #  - the note is text only: one line, 200 characters at most, no control
 #    characters. It reaches the brief as typed, never as a path or a command
-#  - a change rewrites only the TALK and TALK_NOTE lines, under the brain lock,
-#    through a temporary file and one mv, and is committed at once as that one
-#    file with hooks off. If the commit fails the file is put back as it was.
+#  - a change rewrites only the TALK and TALK_NOTE lines, through the shared
+#    writer in brain-values.sh (brain lock, a temporary file and one mv, one
+#    file committed with hooks off, put back if the commit fails)
 #  - nothing here pushes anything
 
 # One row per switch: id|Label|short note. Adding a switch later is one row
@@ -107,14 +107,9 @@ _talk_drop_clashes() {
     done
 }
 
-# The brain's own setting, read as plain text. A brain.conf that is a link is
-# not read at all.
-_talk_raw() {
-    local conf
-    conf="$(brain_dir)/brain.conf"
-    [ -f "$conf" ] && [ ! -L "$conf" ] || return 1
-    _brain_conf_raw "$1"
-}
+# The brain's own setting, read as plain text (brain-values.sh). A brain.conf
+# that is a link is not read at all.
+_talk_raw() { brain_value_get "$1"; }
 
 # talk_has_choice: 0 when brain.conf holds a TALK= line, even an empty one.
 talk_has_choice() { _talk_raw TALK >/dev/null; }
@@ -220,105 +215,15 @@ _talk_is_opposite() {
 
 # ---- saving ------------------------------------------------------------------
 
-# Say why nothing was changed, in plain words. Returns 1.
-_talk_refuse() { ui_warn "$1 Nothing was changed."; return 1; }
-
-# May brain.conf be rewritten? Not through a link, not without its folder.
-_talk_save_ready() {
-    local dir="$1" conf="$2"
-    [ -d "$dir" ] || { _talk_refuse 'I cannot find your brain folder.'; return 1; }
-    if [ -L "$conf" ]; then _talk_refuse 'Your brain settings file is a link, so I will not change it.'; return 1; fi
-    if [ -e "$conf" ] && [ ! -f "$conf" ]; then _talk_refuse 'Your brain settings file is not an ordinary file.'; return 1; fi
-    if [ ! -w "$dir" ] || { [ -e "$conf" ] && [ ! -w "$conf" ]; }; then
-        _talk_refuse 'Your brain settings file cannot be written to.'; return 1
-    fi
-    _brain_is_repo "$dir" || { _talk_refuse 'Your brain is not ready for saving yet.'; return 1; }
-}
-
-# _talk_rewrite CONF OUT IDS NOTE: copy CONF to OUT, replacing only the first
-# TALK= and TALK_NOTE= lines (a commented line is not a setting). Every other
-# line, comment and line ending is copied as it was. Missing lines are added
-# at the end; an empty note is only written where a note line already exists.
-_talk_rewrite() {
-    local conf="$1" out="$2" ids="$3" note="$4" line nl cr seen_t=0 seen_n=0 lastnl=1 buf=''
-    if [ -f "$conf" ]; then
-        while :; do
-            if IFS= read -r line; then nl=$'\n'
-            else [ -n "$line" ] || break; nl=''; fi
-            cr=''
-            [[ "$line" == *$'\r' ]] && cr=$'\r'
-            if [ "$seen_t" = 0 ] && [[ "$line" == TALK=* ]]; then
-                seen_t=1; line="TALK=$ids$cr"
-            elif [ "$seen_n" = 0 ] && [[ "$line" == TALK_NOTE=* ]]; then
-                seen_n=1; line="TALK_NOTE=$note$cr"
-            fi
-            buf+="$line$nl"
-            if [ -n "$nl" ]; then lastnl=1; else lastnl=0; fi
-        done <"$conf"
-    fi
-    if [ "$seen_t" = 0 ] || { [ "$seen_n" = 0 ] && [ -n "$note" ]; }; then
-        [ "$lastnl" = 1 ] || buf+=$'\n'
-    fi
-    [ "$seen_t" = 1 ] || buf+="TALK=$ids"$'\n'
-    if [ "$seen_n" = 0 ] && [ -n "$note" ]; then buf+="TALK_NOTE=$note"$'\n'; fi
-    # One write, and its status is the answer: a cut-short file never goes on.
-    printf '%s' "$buf" >"$out" || return 1
-}
-
-# Commit only brain.conf, hooks off, the same way Save my notes does. A file
-# the brain has never held is added first (and taken out again by the caller
-# if the commit fails).
-_talk_commit() {
-    local dir="$1"
-    if ! git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- brain.conf >/dev/null 2>&1; then
-        git -C "$dir" --literal-pathspecs add -- brain.conf >/dev/null 2>&1 || return 1
-    fi
-    git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet \
-        -m "$SOA_TALK_COMMIT_MSG" -- brain.conf >/dev/null 2>&1
-}
-
-# Put brain.conf back as it was: BAK is a copy of it, or empty when there was none.
-_talk_put_back() {
-    local dir="$1" conf="$2" bak="$3" was_tracked="$4"
-    if [ -n "$bak" ]; then mv -f -- "$bak" "$conf"; else rm -f -- "$conf"; fi
-    [ "$was_tracked" = 1 ] || git -C "$dir" --literal-pathspecs rm --cached --force -q -- brain.conf >/dev/null 2>&1
-    return 0
-}
-
-# Under the brain lock. NOTE then the ids to turn on.
-_talk_save_locked() {
-    local note dir conf tmp bak='' tracked=1
+# talk_save NOTE [ID...]: make exactly these switches (and this note) the
+# brain's choice. 0 = saved (or already so), 1 = nothing changed (a plain
+# message was shown), 75 = the brain was busy. The writing itself (brain lock,
+# one-file commit, refusals, putting the file back) is brain_conf_put in
+# brain-values.sh; an empty note is only written where a TALK_NOTE line exists.
+talk_save() {
+    local note
     note="$(_talk_clean_note "$1")"
     shift
     _talk_set_from "$@"
-    dir="$(brain_canonical)" || { _talk_refuse 'I cannot find your brain folder.'; return 1; }
-    conf="$dir/brain.conf"
-    _talk_save_ready "$dir" "$conf" || return 1
-    tmp="$(mktemp "$dir/.brain.conf.XXXXXX")" || { _talk_refuse 'I could not make a working file.'; return 1; }
-    [ -f "$conf" ] && { cp -p -- "$conf" "$tmp" || { rm -f -- "$tmp"; return 1; }; }
-    if ! _talk_rewrite "$conf" "$tmp" "$(IFS=,; printf '%s' "${TALK_ON[*]}")" "$note"; then
-        rm -f -- "$tmp"; _talk_refuse 'I could not write the new settings.'; return 1
-    fi
-    if [ -f "$conf" ] && cmp -s -- "$conf" "$tmp"; then rm -f -- "$tmp"; return 0; fi
-    git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- brain.conf >/dev/null 2>&1 || tracked=0
-    if [ -f "$conf" ]; then
-        bak="$(mktemp "$dir/.brain.conf.XXXXXX")" || { rm -f -- "$tmp"; return 1; }
-        cp -p -- "$conf" "$bak" || { rm -f -- "$tmp" "$bak"; return 1; }
-    fi
-    mv -f -- "$tmp" "$conf" || { rm -f -- "$tmp" "$bak"; _talk_refuse 'I could not write the new settings.'; return 1; }
-    if _talk_commit "$dir"; then rm -f -- "$bak"; return 0; fi
-    _talk_put_back "$dir" "$conf" "$bak" "$tracked"
-    ui_warn 'I could not save that change in your brain. Nothing was changed.'
-    return 1
-}
-
-# talk_save NOTE [ID...]: make exactly these switches (and this note) the
-# brain's choice. 0 = saved (or already so), 1 = nothing changed (a plain
-# message was shown), 75 = the brain was busy.
-talk_save() {
-    local rc
-    soa_with_lock brain "${SOA_BRAIN_LOCK_WAIT:-30}" _talk_save_locked "$@"
-    rc=$?
-    [ "$rc" -eq 75 ] && ui_warn 'Your brain is being updated just now. Please try again in a moment.'
-    return "$rc"
+    brain_conf_put "$SOA_TALK_COMMIT_MSG" "TALK=$(IFS=,; printf '%s' "${TALK_ON[*]}")" "?TALK_NOTE=$note"
 }
