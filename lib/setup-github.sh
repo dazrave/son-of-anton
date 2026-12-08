@@ -61,7 +61,12 @@ setup_git_name_step() {
     if [ -z "$cur" ]; then
         ui_say 'Your saved notes carry a name, so you can tell who wrote what.'
         ui_note 'This name is also used by any other code project on this computer that is saved with git.'
-        _git_ask_global user.name 'What name should go on your saved notes?' "$(_git_guess_name)" || return 1
+        _git_ask_global user.name 'What name should go on your saved notes?' "$(_git_guess_name)" || {
+            # End of input on the very first question stops the wizard (it must
+            # never fall through to "All set."); anything else is a skip.
+            [ "$UI_EOF" = 1 ] && return "$SOA_BACK"
+            return 1
+        }
         cur="$UI_ANSWER"
     fi
     ui_tick "Saved notes will carry the name: $cur"

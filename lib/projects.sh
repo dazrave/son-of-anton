@@ -385,7 +385,7 @@ _proj_git_facts() {
     out="$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" status --porcelain 2>/dev/null)"
     if [ -n "$out" ]; then
         n="$(printf '%s\n' "$out" | wc -l)"
-        PB_CHANGES="$(printf '%s\n' "$out" | head -n 15 | sed 's/^/  /')"
+        PB_CHANGES="$(sed -n '1,15s/^/  /p' <<<"$out")"
         [ "$n" -gt 15 ] && PB_CHANGES+=$'\n'"  ... and $((n - 15)) more"
     fi
     out="$("${git[@]}" log -n 5 --oneline 2>/dev/null)"
@@ -577,6 +577,7 @@ _add_from_folder() {
     local -a found=() items=()
     local path n
     PROJ_ADDR='' PROJ_DIR=''
+    # pipe-ok: process substitution, its status is never read
     mapfile -t found < <(_proj_find_folders | head -n 33)
     for path in "${found[@]}"; do items+=("$(_clean1 "${path##*/}")|$(_clean1 "${path//|/\/}")"); done
     items+=('Somewhere else|type the folder yourself')

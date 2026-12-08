@@ -515,9 +515,10 @@ keys) it updates, then prints how to open it and exits 0.
    (section 22). With one brain the menu is exactly as before.
 
 Wizard end of input: `ui_read_key` sets `UI_EOF` to 0 before its read and to 1 only when
-that read fails (the wizard also resets it before each step). When a step returns `SOA_BACK` on
-the first step and `UI_EOF` is 1, `setup_wizard` says "Setup was stopped
-before it finished." and returns 1. No extra read is ever made, so nothing
+that read fails (the wizard also resets it before each step). When `UI_EOF` is 1 after
+any step (whatever the step returned), `setup_wizard` says "Setup was stopped
+before it finished." and returns 1, without "All set." and without writing
+`SETUP_DONE`; the next start runs the wizard again from step 1. No extra read is ever made, so nothing
 typed ahead is lost. A step that sends the person back must have read a key.
 `setup_wizard` prints "All set." only after `config_set SETUP_DONE yes`
 succeeded; otherwise it says setup could not be saved and returns 1

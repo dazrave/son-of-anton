@@ -367,7 +367,7 @@ gh_apt() {
 # dnf, as in the guide (DNF5 and DNF4 differ in how the repo is added). No -y:
 # the system asks the person itself.
 gh_dnf() {
-    local dnf5=0
+    local dnf5=0 ver
     say "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
     if [ "$DRY" = 1 ]; then
         # Nothing is run in a dry run, not even asking dnf which version it is.
@@ -378,7 +378,10 @@ gh_dnf() {
         dry "then:            sudo dnf install gh"
         return 0
     fi
-    dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
+    # Read the whole answer first: "dnf --version | head -1" under pipefail can
+    # come out as a broken pipe (dnf5 prints several lines), which read as "not dnf5".
+    ver="$(dnf --version 2>/dev/null)"
+    case "${ver%%$'\n'*}" in *[Dd][Nn][Ff]5*) dnf5=1 ;; esac
     if [ "$dnf5" = 1 ]; then
         gh_step dnf install dnf5-plugins || return 1
         gh_step dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
@@ -964,14 +967,16 @@ step_look() {
 }
 
 start_soa() {
-    local bin
+    local bin help
     bin="$SOA_BIN_DIR/soa"
     [ "$LINK_OK" = 1 ] || bin="$(link_target)"
     if [ "$HAVE_TTY" = 1 ]; then
         printf '\n'
         say 'Opening Son of Anton...'
-        if [ "$SETUP_ONLY" = 1 ] && "$bin" --help 2>/dev/null | grep -q -- '--setup-only'; then
-            exec "$bin" --setup-only <&3 3<&-
+        if [ "$SETUP_ONLY" = 1 ]; then
+            # The whole help is read first: "| grep -q" under pipefail can read as a broken pipe.
+            help="$("$bin" --help 2>/dev/null)"
+            [[ $help == *--setup-only* ]] && exec "$bin" --setup-only <&3 3<&-
         fi
         [ "$SETUP_ONLY" = 1 ] && note 'When the menu appears, choose 0 (Close) to finish.'
         exec "$bin" <&3 3<&-

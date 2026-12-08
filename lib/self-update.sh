@@ -185,6 +185,7 @@ soa_version() {
 # (no leading zeros), else "unknown".
 _version_clean() {
     local -a lines
+    # pipe-ok: process substitution, its status is never read
     mapfile -t lines < <(printf '%s\n' "$1" | head -c 64)
     if [ "${#lines[@]}" -eq 1 ] && [[ "${lines[0]}" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
         printf '%s\n' "${lines[0]}"
@@ -206,6 +207,7 @@ soa_version_number() {
 _version_number_at() {
     local mf=()
     [[ "$1" =~ ^[0-9a-f]{4,40}$ ]] || { printf 'unknown\n'; return 0; }
+    # pipe-ok: process substitution, its status is never read
     mapfile -t mf < <(_git_root show "$1:VERSION" 2>/dev/null | head -c 64)
     [ "${#mf[@]}" -eq 1 ] || { printf 'unknown\n'; return 0; }
     _version_clean "${mf[0]}"
