@@ -71,12 +71,13 @@ stage_source() {
 # a ("trust always") for zypper's [r/t/a/?] question about GitHub's key.
 # Exit status is the installer's own.
 EXPECT_SCRIPT='
-set timeout 600
+set timeout 180
 log_user 1
 spawn {*}$argv
 expect {
     -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
     -re {\[y/N\]|\[y/n[^\]]*\]} { send "y\r"; exp_continue }
+    timeout { puts "\nEXPECT-TIMEOUT: nothing happened for 180s (a question the driver does not know?)"; exec kill -9 [exp_pid]; exit 124 }
     eof
 }
 catch wait result
