@@ -64,7 +64,7 @@ fx_test() {
 }
 # fx_run [ARGS...]: run the stand-in runner with the guard pointed at the decoys.
 fx_run() {
-    (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
+    (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
         SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
 }
 fx_reset() { rm -f "$fx"/tests/test_*.sh; }
@@ -143,7 +143,7 @@ GIVEN="$given" out="$(GIVEN="$given" fx_run)"; rc=$?
 slow_run() {
     fx_reset; fx_test slowfile "${SLOW_BODY:-echo ready >\"\$READY\"; sleep 2}"
     rm -f "$T_TMP/ready"
-    "$@" env -C "$fx" READY="$T_TMP/ready" TMPDIR="${SLOW_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+    "$@" env -C "$fx" READY="$T_TMP/ready" SOA_GUARD_OVERRIDE_OK=1 TMPDIR="${SLOW_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
         SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/slow.out" 2>&1 </dev/null &
     run_pid=$!
     t_wait_for test -s "$T_TMP/ready"
@@ -386,10 +386,89 @@ if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the unreadable-midwa
     [ "$rc" -ne 0 ] && [ ! -e "$RANLATER" ] && [[ "$out" == *'FAIL guard: could not look after test_a_breaks.sh (could not inspect '*'.config/son-of-anton)'* ]] && t_ok || t_bad "rc $rc ran: $(ls "$RANLATER" 2>&1): $out"
 fi
 
+# ---- the guard cannot be pointed at the wrong place by accident ---------------------
+run_plain() { (cd "$fx" && TMPDIR="$given" "$@" bash tests/run.sh --no-static no-such-test 2>&1 </dev/null); }
+t_case 'guard: an empty HOME is refused before anything runs'
+fx_reset; fx_test homeless ':'
+out="$(run_plain env HOME= )"; rc=$?
+[ "$rc" -eq 2 ] && [[ "$out" == *'HOME is empty or not an existing folder'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a HOME that is not a folder is refused'
+out="$(run_plain env HOME="$T_TMP/no-such-home")"; rc=$?
+[ "$rc" -eq 2 ] && [[ "$out" == *'HOME is empty or not an existing folder'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: an inherited SOA_GUARD_HOME is refused without SOA_GUARD_OVERRIDE_OK=1, and nothing runs'
+out="$(run_plain env SOA_GUARD_HOME=/nonexistent)"; rc=$?
+[ "$rc" -eq 2 ] && [[ "$out" == *'SOA_GUARD_HOME is set'* ]] && [[ "$out" != *'== tests'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with SOA_GUARD_OVERRIDE_OK=1 it runs and prints one line per watched place'
+out="$(run_plain env SOA_GUARD_HOME="$decoy_home" SOA_GUARD_OVERRIDE_OK=1)"; rc=$?
+n="$(printf '%s\n' "$out" | grep -c '^guard watches ')"
+[ "$rc" -eq 0 ] && [ "$n" -eq 4 ] && [[ "$out" == *"guard watches the real home: $decoy_home"* ]] && t_ok || t_bad "rc $rc lines $n: $out"
+t_case 'guard: with no override nothing extra is printed'
+out="$(run_plain env)"; rc=$?
+case "$out" in *'guard watches'*) t_bad "$out" ;; *) t_ok ;; esac
+
+# ---- what is in the checkout's .git ---------------------------------------------------
+t_case 'guard: a repo config value set by a test file fails the run'
+fx_reset; fx_test gitcfg 'git -C "$DECOY_CO" config user.name accident'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" config --unset user.name
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitcfg.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a hook written by a test file fails the run'
+fx_reset; fx_test githook 'printf "#!/bin/sh\nexit 0\n" >"$DECOY_CO/.git/hooks/pre-commit"; chmod 755 "$DECOY_CO/.git/hooks/pre-commit"'
+out="$(fx_run)"; rc=$?
+rm -f "$decoy_co/.git/hooks/pre-commit"
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_githook.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a branch made by a test file fails the run'
+fx_reset; fx_test gitbranch 'git -C "$DECOY_CO" branch stray'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" branch -q -D stray
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitbranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a stash made by a test file fails the run'
+fx_reset; fx_test gitstash 'echo more >>"$DECOY_CO/file.txt"; git -C "$DECOY_CO" stash -q'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" stash drop -q 2>/dev/null; git -C "$decoy_co" checkout -q -- file.txt
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_gitstash.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+
+# ---- what a test file leaves running --------------------------------------------------
+t_case 'guard: a process left running in a sandbox fails that file, names the process and is stopped'
+fx_reset; fx_test leaker '( setsid sleep 47 </dev/null >/dev/null 2>&1 & )'
+out="$(fx_run)"; rc=$?
+leak_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_leaker.sh left a process running in its sandbox: \([0-9]*\) sleep 47.*/\1/p' | head -1)"
+if [ "$rc" -ne 0 ] && [ -n "$leak_pid" ] && ! kill -0 "$leak_pid" 2>/dev/null; then t_ok; else t_bad "rc $rc pid [$leak_pid]: $out"; fi
+t_case 'helpers: a test file that is killed stops its own background writers, and nothing is recreated later'
+cat >"$T_TMP/killed.sh" <<'EOS'
+source "$1/helpers.sh"
+t_sandbox
+for i in 1 2 3; do ( while :; do mkdir -p "$HOME/w"; : >"$HOME/w/f$i"; sleep 0.1; done ) & done
+echo ready >"$2"
+wait
+EOS
+rm -f "$T_TMP/killed.ready"; rm -rf "$given"; mkdir -p "$given"
+TMPDIR="$given" bash "$T_TMP/killed.sh" "$TESTS_DIR" "$T_TMP/killed.ready" >/dev/null 2>&1 &
+killed_pid=$!
+t_wait_for test -e "$T_TMP/killed.ready"
+kill -TERM "$killed_pid"; wait "$killed_pid" 2>/dev/null
+sleep 3
+if [ "$(left)" = 0 ]; then t_ok; else t_bad "recreated: $(find "$given" -mindepth 1 | head -5)"; fi
+t_case 'runner: TERM is passed on to the running test file, so the run stops promptly'
+fx_reset; fx_test hangs 'echo $$ >"$READY.pid"; sleep 25 & echo $! >"$READY.sleep"; echo ready >"$READY"; wait'
+rm -f "$T_TMP/ready" "$T_TMP/ready.pid" "$T_TMP/ready.sleep"
+env -C "$fx" READY="$T_TMP/ready" SOA_GUARD_OVERRIDE_OK=1 TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+    SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/hang.out" 2>&1 </dev/null &
+hang_pid=$!
+t_wait_for test -s "$T_TMP/ready"
+hang_start=$SECONDS
+kill -TERM "$hang_pid"; wait "$hang_pid"; rc=$?
+hang_secs=$((SECONDS - hang_start))
+hang_alive=''
+for hp in "$T_TMP/ready.pid" "$T_TMP/ready.sleep"; do kill -0 "$(cat "$hp" 2>/dev/null)" 2>/dev/null && hang_alive="$hang_alive $hp"; done
+if [ "$rc" -eq 143 ] && [ "$hang_secs" -lt 12 ] && [ "$(left)" = 0 ] && [ -z "$hang_alive" ]; then t_ok; else t_bad "rc $rc after ${hang_secs}s, still alive:$hang_alive, left: $(find "$given" -mindepth 1 | head -3)"; fi
+t_case 'runner: --list honours the name pattern'
+assert_eq "$(bash "$SOA_ROOT/tests/run.sh" --list test_tidy)" "$SOA_ROOT/tests/test_tidy.sh"
+
 # ---- the temp folder's name must not matter -----------------------------------
 t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'
 odd="$T_TMP/my scratch workspace dir"; mkdir -p "$odd"
-out="$(cd "$SOA_ROOT" && TMPDIR="$odd" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" bash tests/run.sh --no-static test_tidy 2>&1 </dev/null)"; rc=$?
+out="$(cd "$SOA_ROOT" && TMPDIR="$odd" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" bash tests/run.sh --no-static test_tidy 2>&1 </dev/null)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" == *'0 failed'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case '...and the odd folder is empty again afterwards'
 assert_eq "$(find "$odd" -mindepth 1 | wc -l | tr -d ' ')" 0

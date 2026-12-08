@@ -112,8 +112,9 @@ SOA_NOW=$((SOA_NOW + DAY + 5)) space_measure_bg
 du_twice() { [ "$(grep -c . "$T_TMP/du.log")" -ge 2 ]; }
 t_wait_for du_twice && t_ok || t_bad 'no second measure'
 t_wait_for test -s "$(space_cache_file)"
+# Every detached measuring job must be finished before the stub is removed and the file goes on.
+t_wait_background 30
 rm -f "$T_TMP/bin/du"
-sleep 3.5
 
 # ---- the clear plan (cap logic) ---------------------------------------------
 

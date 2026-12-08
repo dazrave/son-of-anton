@@ -102,11 +102,75 @@ _t_rm_sandbox() {
     return 0
 }
 
-t_cleanup() { _t_rm_sandbox "${T_TMP:-}"; }
+# _t_descendants PID: the pids of everything PID started, children first
+# found, then their own children. Only the process tree of this test file is
+# looked at; nothing is matched by name.
+_t_descendants() {
+    local root="$1" f line rest pid ppid changed=1 fields=()
+    local -A parent=() inset=()
+    for f in /proc/[0-9]*/stat; do
+        pid="${f#/proc/}"; pid="${pid%/stat}"
+        { line="$(<"$f")"; } 2>/dev/null || continue
+        rest="${line##*) }"
+        read -ra fields <<<"$rest"
+        parent[$pid]="${fields[1]}"
+    done
+    inset[$root]=1
+    while [ "$changed" -eq 1 ]; do
+        changed=0
+        for pid in "${!parent[@]}"; do
+            ppid="${parent[$pid]}"
+            if [ -z "${inset[$pid]:-}" ] && [ -n "${inset[$ppid]:-}" ]; then inset[$pid]=1; changed=1; fi
+        done
+    done
+    # Not the root itself, and not the subshell that is running this listing.
+    for pid in "${!inset[@]}"; do [ "$pid" = "$root" ] || [ "$pid" = "$BASHPID" ] || printf '%s\n' "$pid"; done
+}
+
+# t_wait_background [SECONDS]: wait (default 30 s) until everything this test
+# file started, background jobs and detached helpers alike, has finished on its
+# own. A test that starts background work calls this before it ends; if
+# something is still running it is a failure, not a leftover.
+t_wait_background() {
+    local limit="${1:-30}" start=$SECONDS
+    while [ -n "$(_t_descendants "$$")" ]; do
+        if [ $((SECONDS - start)) -ge "$limit" ]; then
+            t_bad "background work still running after ${limit}s: $(_t_descendants "$$" | tr '\n' ' ')"
+            return 1
+        fi
+        sleep 0.1
+    done
+    return 0
+}
+
+# _t_reap_jobs: stop and reap every process this test file started and that is
+# still running (its background jobs and whatever they started), before
+# anything is removed. TERM first, KILL for what is left after a short wait.
+# The pids come from the file's own process tree, never from a name pattern.
+_t_reap_jobs() {
+    local p tries _t_pids=() _t_live
+    while IFS= read -r p; do
+        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && _t_pids+=("$p")
+    done < <(_t_descendants "$$")
+    [ "${#_t_pids[@]}" -gt 0 ] || return 0
+    kill -TERM "${_t_pids[@]}" 2>/dev/null
+    for tries in 1 2 3 4 5 6 7 8 9 10; do
+        _t_live=()
+        for p in "${_t_pids[@]}"; do kill -0 "$p" 2>/dev/null && _t_live+=("$p"); done
+        [ "${#_t_live[@]}" -eq 0 ] && break
+        sleep 0.1
+    done
+    [ "${#_t_live[@]}" -gt 0 ] && kill -KILL "${_t_live[@]}" 2>/dev/null
+    wait 2>/dev/null
+    return 0
+}
+
+t_cleanup() { _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
 
 # Every sandbox this test file made goes when the file ends, however it ends.
 _t_cleanup_all() {
     local d
+    _t_reap_jobs
     for d in "${T_SANDBOXES[@]}"; do _t_rm_sandbox "$d"; done
 }
 trap _t_cleanup_all EXIT

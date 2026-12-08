@@ -6,12 +6,14 @@
 - One file: `bash tests/test_menu.sh`, or `bash tests/run.sh menu` (any part of the name).
 - A share of the files, as GitHub does: `bash tests/run.sh --shard 2/4`. The
   syntax and shellcheck steps run in share 1 only. `--list` prints the files a
-  run would use. The shares are balanced by line count plus known run times (`SLOW_SECONDS` in `run.sh`; the runner prints "took N s" for files over 20 s). `--no-static` skips the syntax and shellcheck steps.
+  run would use (it honours the name pattern). The shares are balanced by line count plus known run times (`SLOW_SECONDS` in `run.sh`; the runner prints "took N s" for files over 20 s). `--no-static` skips the syntax and shellcheck steps.
 - Look at a failure afterwards: `bash tests/run.sh --keep ...` keeps the run
   folder and its sandboxes and prints where they are. Delete it yourself.
 
 Every run makes one folder under `$TMPDIR` (or `/tmp`) named `soa-run.*`, puts
-every sandbox inside it and removes it when the run ends, however it ends.
+every sandbox inside it and removes it when the run ends or is stopped with TERM, INT or HUP
+(the signal is passed on to the running test file first). A run that is killed with KILL cannot clean up.
+Each test file runs with the run folder as its working folder, not the checkout.
 
 ## Rules for a test file
 
@@ -51,7 +53,21 @@ and fails the run, naming the file, if any of these changed:
 - in the real home of whoever started the run: `~/.config/son-of-anton`,
   `~/.local/state/son-of-anton`, `~/.local/share/son-of-anton`,
   `~/.cache/son-of-anton`, `~/.local/bin/soa`, a listing of `~/.local/bin`, and
-  the global git config file (size and time).
+  the global git config file (size and time); the same folders under
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
+  `SOA_CONFIG_DIR` and `SOA_STATE_DIR` when your shell sets them;
+- the checkout's `.git`: `config`, `HEAD`, `hooks/` and `info/` (names, modes, content
+  hashes), every branch, tag, stash and notes ref with its value, and the worktree
+  list. Left out because they change on their own: the index, `FETCH_HEAD`,
+  `ORIG_HEAD`, `logs/`, `objects/`, `packed-refs` (its refs are in the list),
+  `refs/remotes` (a fetch moves them) and lock files. On a machine where someone
+  else commits to the same repository during your run (other worktrees), a ref
+  change is reported; run in a clone for a clean answer.
+
+After each file the runner also looks for processes of yours whose environment or
+working folder points into that file's sandbox. A leftover fails the file, is named, and is stopped.
+The helpers stop and reap a file's own background jobs before removing its sandbox, and a test that
+starts background work waits for it with `t_wait_background`.
 
 Links are followed: it records a link and what it points at (type, size, mode,
 time and, for a regular file up to 64 MB, a content hash; above that only size,
@@ -63,7 +79,10 @@ files, and the run folder is spelled by its physical path from the moment it is 
 or changes is a failure. Do not edit the checkout while a run is going: that
 trips the first check. The places can be moved with `SOA_GUARD_HOME`,
 `SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how
-`test_runner.sh` tests the guard against decoys.
+`test_runner.sh` tests the guard against decoys. The runner refuses to start when any of these is set
+unless `SOA_GUARD_OVERRIDE_OK=1` is set too (an old export in your shell would otherwise point the guard
+at the wrong place), and then prints one line per watched place. It also refuses to start when `HOME` is
+empty or not a folder.
 
 ## What these safety checks are for
 

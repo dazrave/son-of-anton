@@ -69,8 +69,30 @@ shard_files() {
 }
 
 if [ "$list_only" -eq 1 ]; then
-    shard_files
+    while IFS= read -r t; do
+        [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
+        printf '%s\n' "$t"
+    done < <(shard_files)
     exit 0
+fi
+
+# ---- refuse to start with a blind guard
+# The guard watches places under the real home. With no home it would watch
+# "/.config/..." (absent) and pass green whatever a test did.
+if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ]; then
+    echo "FAIL guard: HOME is empty or not an existing folder ([$REAL_HOME]); the guard would watch the wrong places. Set HOME to the real home folder and run again." >&2
+    exit 2
+fi
+# An inherited SOA_GUARD_* variable moves what the guard watches. It is only
+# accepted when SOA_GUARD_OVERRIDE_OK=1 is also set (the runner's own
+# self-tests do), and then every watched place is printed.
+guard_override_names=()
+while IFS= read -r v; do
+    case "$v" in SOA_GUARD_OVERRIDE_OK | SOA_GUARD_UNTRACKED_MAX) ;; *) guard_override_names+=("$v") ;; esac
+done < <(compgen -v | grep -E '^SOA_GUARD_')
+if [ "${#guard_override_names[@]}" -gt 0 ] && [ "${SOA_GUARD_OVERRIDE_OK:-}" != 1 ]; then
+    echo "FAIL guard: ${guard_override_names[*]} is set, so the guard would not watch the real places. Unset it, or set SOA_GUARD_OVERRIDE_OK=1 if that is what you mean (the runner's own self-tests do). No test was run." >&2
+    exit 2
 fi
 
 # ---- the run folder: every soa-test.* folder of every test file lands here
@@ -120,12 +142,73 @@ finish_run_dir() {
     fi
 }
 trap finish_run_dir EXIT
-trap 'exit 130' INT
-trap 'exit 129' HUP
-trap 'exit 143' TERM
 export TMPDIR="$RUN_DIR"
 # With --keep the sandboxes stay too, so a failure can be looked at afterwards.
 [ "$keep" -eq 1 ] && export SOA_TEST_KEEP=1
+
+# ---- the test file in flight, and what it may leave behind
+test_pid=''
+
+# runner_leftovers: "pid command" for every process of this user whose
+# environment or working folder points into one of this run's sandboxes (the
+# path is unique to this run). The runner itself is never listed.
+runner_leftovers() {
+    local p pid e hit cmd
+    local -A seen=()
+    while IFS= read -r p; do
+        pid="${p#/proc/}"
+        [ -n "$pid" ] && [ "$pid" != "$$" ] && [ "$pid" != "$BASHPID" ] && seen[$pid]=1
+    done < <(find /proc -maxdepth 2 -path '/proc/[0-9]*/cwd' -uid "$EUID" -lname "$RUN_DIR/soa-test.*" -printf '%h\n' 2>/dev/null)
+    for p in /proc/[0-9]*; do
+        pid="${p#/proc/}"
+        [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
+        [ -O "$p" ] || continue
+        hit=0
+        while IFS= read -r -d '' e; do
+            case "$e" in *"$RUN_DIR/soa-test."*) hit=1; break ;; esac
+        done <"$p/environ" 2>/dev/null
+        [ "$hit" -eq 1 ] && seen[$pid]=1
+    done
+    for pid in "${!seen[@]}"; do
+        [ -d "/proc/$pid" ] || continue
+        cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | cut -c1-80)"
+        printf '%s %s\n' "$pid" "$cmd"
+    done
+}
+
+# kill_leftovers: stop what runner_leftovers lists, by pid (TERM, then KILL).
+kill_leftovers() {
+    local line pids=() p i live
+    while IFS= read -r line; do [ -n "$line" ] && pids+=("${line%% *}"); done < <(runner_leftovers)
+    [ "${#pids[@]}" -gt 0 ] || return 0
+    kill -TERM "${pids[@]}" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        live=()
+        for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null && live+=("$p"); done
+        [ "${#live[@]}" -eq 0 ] && return 0
+        sleep 0.1
+    done
+    kill -KILL "${live[@]}" 2>/dev/null
+    return 0
+}
+
+# stop_test_file: pass the signal on to the running test file so it cleans up
+# after itself, give it a few seconds, then stop whatever is left of it.
+stop_test_file() {
+    local c i
+    [ -n "$test_pid" ] || return 0
+    for c in $(pgrep -P "$test_pid" 2>/dev/null); do kill -TERM "$c" 2>/dev/null; done
+    for i in $(seq 1 50); do
+        kill -0 "$test_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    for c in $(pgrep -P "$test_pid" 2>/dev/null); do kill -KILL "$c" 2>/dev/null; done
+    kill_leftovers
+}
+on_signal() { stop_test_file; exit "$1"; }
+trap 'on_signal 130' INT
+trap 'on_signal 129' HUP
+trap 'on_signal 143' TERM
 
 # ---- the guard: things no test may change, checked between test files.
 # Every place can be moved with a variable so the guard itself can be tested
@@ -138,6 +221,25 @@ readonly GUARD_HOME="${SOA_GUARD_HOME:-$REAL_HOME}"
 readonly GUARD_GITCONFIG="${SOA_GUARD_GITCONFIG:-$REAL_HOME/.gitconfig:${XDG_CONFIG_HOME:-$REAL_HOME/.config}/git/config}"
 # More untracked files than this: hash their names, sizes and times, not contents.
 GUARD_UNTRACKED_MAX="${SOA_GUARD_UNTRACKED_MAX:-3000}"
+
+# The launcher's real folders when the developer's shell moves them with
+# XDG_*_HOME, SOA_CONFIG_DIR or SOA_STATE_DIR: watched as well as the ones under HOME.
+GUARD_EXTRA_HOME=()
+for v in XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME; do
+    [ -n "${!v:-}" ] && GUARD_EXTRA_HOME+=("${!v}/son-of-anton")
+done
+for v in SOA_CONFIG_DIR SOA_STATE_DIR; do
+    [ -n "${!v:-}" ] && GUARD_EXTRA_HOME+=("${!v}")
+done
+
+# With any SOA_GUARD_* override in use, say what is being watched, one line per place.
+if [ "${#guard_override_names[@]}" -gt 0 ]; then
+    echo "guard override in use (SOA_GUARD_OVERRIDE_OK=1): ${guard_override_names[*]}"
+    echo "guard watches the working checkout: $GUARD_CHECKOUT"
+    echo "guard watches the checked-in stubs: $GUARD_STUBS"
+    echo "guard watches the real home: $GUARD_HOME"
+    echo "guard watches the global git config: $GUARD_GITCONFIG"
+fi
 
 # Every git call of the guard goes through here: nothing from the caller's
 # environment can point it at another repository or another config.
@@ -241,6 +343,49 @@ guard_place() {
     done
 }
 
+# guard_dir_facts DIR: names, kinds and modes of everything under DIR, and a
+# content hash of every file; or "absent". A failure to inspect is a failure.
+guard_dir_facts() {
+    local d="$1" rc names files f
+    guard_exists "$d"; rc=$?
+    if [ "$rc" -eq 1 ]; then printf 'absent %s\n' "$d"; return 0; fi
+    [ "$rc" -eq 0 ] || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
+    names="$(find -H "$d" -mindepth 1 -printf '%P %y %m\n' 2>/dev/null)" || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
+    files="$(find -H "$d" -type f -printf '%P\n' 2>/dev/null)" || { printf '!FAIL could not inspect %s\n' "$d"; return 1; }
+    printf '%s\n' "$names" | LC_ALL=C sort
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        printf 'content %s ' "$f"
+        cksum <"$d/$f" || { printf '!FAIL could not inspect %s/%s\n' "$d" "$f"; return 1; }
+    done < <(printf '%s\n' "$files" | LC_ALL=C sort)
+}
+
+# guard_git_facts: what the checkout's .git holds that a test must not change:
+# config, HEAD, hooks, info/, every ref with its value (branches, tags, the
+# stash) and the worktree list. Left out on purpose, because they change on
+# their own: the index (timestamps), FETCH_HEAD, ORIG_HEAD, logs/, objects/,
+# packed-refs (its refs are in the ref list), refs/remotes (a fetch moves them),
+# gc files and lock files.
+guard_git_facts() {
+    local common gitdir
+    if ! { gitdir="$(guard_git rev-parse --absolute-git-dir 2>/dev/null)" && common="$(guard_git rev-parse --git-common-dir 2>/dev/null)"; }; then
+        printf '!FAIL git could not read the working checkout\n'
+        return 1
+    fi
+    case "$common" in /*) ;; *) common="$GUARD_CHECKOUT/$common" ;; esac
+    printf 'git config: '
+    stat -c '%a %s' -- "$common/config" | tr '\n' ' ' || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
+    cksum <"$common/config" || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
+    printf 'git HEAD: '
+    cat -- "$gitdir/HEAD" || { printf '!FAIL could not inspect %s/HEAD\n' "$gitdir"; return 1; }
+    printf 'git hooks:\n'; guard_dir_facts "$common/hooks" || return 1
+    printf 'git info:\n'; guard_dir_facts "$common/info" || return 1
+    printf 'git refs:\n'
+    guard_git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/tags refs/stash refs/notes refs/replace 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+    printf 'git worktrees:\n'
+    guard_git worktree list --porcelain 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
+}
+
 # guard_checkout: succeeds only if git answered properly and every untracked
 # file could be hashed (more than GUARD_UNTRACKED_MAX is a failure: raise
 # SOA_GUARD_UNTRACKED_MAX; nothing is skipped silently).
@@ -264,6 +409,7 @@ guard_checkout() {
         return 1
     fi
     printf 'head %s\n%s\n%s\n%s\nuntracked contents:\n%s\n' "$head" "$st" "$idx" "$dif" "$unt"
+    guard_git_facts
 }
 
 guard_stubs() {
@@ -306,7 +452,7 @@ guard_take() {
     guard_part checkout guard_checkout || return 1
     guard_part stubfolder guard_stubs || return 1
     guard_part home-folders guard_place "$GUARD_HOME/.config/son-of-anton" "$GUARD_HOME/.local/state/son-of-anton" \
-        "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" || return 1
+        "$GUARD_HOME/.local/share/son-of-anton" "$GUARD_HOME/.cache/son-of-anton" "${GUARD_EXTRA_HOME[@]}" || return 1
     guard_part home-soa guard_place -maxdepth 0 "$GUARD_HOME/.local/bin/soa" || return 1
     guard_part home-local-bin guard_place -maxdepth 1 "$GUARD_HOME/.local/bin" || return 1
     guard_part git-config guard_gitconfig || return 1
@@ -408,8 +554,19 @@ while IFS= read -r t; do
     [ -n "$t" ] || continue
     [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
     t_start=$SECONDS
-    out="$(bash "$t" 2>&1 </dev/null)"
-    rc=$?
+    # Run from the run folder, not from the checkout, so a stray relative path
+    # in a test cannot land in the checkout. Output is read as it arrives, so a
+    # signal reaches the runner at once.
+    exec {tfd}< <(cd "$RUN_DIR" || exit 99; bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
+    test_pid=$!
+    out=''
+    while IFS= read -r -u "$tfd" line; do out+="$line"$'\n'; done
+    exec {tfd}<&-
+    wait "$test_pid" 2>/dev/null
+    test_pid=''
+    rc="${out##*__SOA_RC__=}"; rc="${rc%%$'\n'*}"
+    out="${out%__SOA_RC__=*}"
+    out="${out%"${out##*[!$'\n']}"}"
     [ $((SECONDS - t_start)) -ge 20 ] && echo "  ($(basename "$t") took $((SECONDS - t_start)) s)"
     printf '%s\n' "$out" | grep -av '^ok ' || true
     p="$(printf '%s\n' "$out" | grep -ac '^ok ')"
@@ -417,6 +574,16 @@ while IFS= read -r t; do
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }
+    left="$(runner_leftovers)"
+    if [ -n "$left" ]; then
+        sleep 0.5
+        left="$(runner_leftovers)"
+    fi
+    if [ -n "$left" ]; then
+        echo "FAIL guard: $(basename "$t") left a process running in its sandbox: $(printf '%s\n' "$left" | tr '\n' ';')"
+        total_fail=$((total_fail + 1))
+        kill_leftovers
+    fi
     guard_compare "$(basename "$t")"; grc=$?
     if [ "$grc" -ne 0 ]; then
         total_fail=$((total_fail + 1))
