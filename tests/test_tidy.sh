@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Settings, Tidy up, and the report-only "What else is using space".
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016
+source "$(dirname "$0")/helpers.sh"
+t_sandbox
+unset SOA_EXTRA_LIB
+t_load
+ui_init
+exec </dev/null
+
+root="$(scratch_root)"
+mkdir -p "$root/.locks" "$(state_dir)"
+export SOA_MOUNTINFO="$T_TMP/mountinfo"
+printf '1 0 8:1 / / rw - ext4 /dev/sda1 rw\n' >"$SOA_MOUNTINFO"
+export SOA_NOW=2000000000
+DAY=86400
+GB=1048576
+T_HOLDERS=()
+A=20250101-000001-1 B=20250101-000002-2 C=20250101-000003-3
+
+printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x %s 1 %s 1%% /"\n' $((100 * GB)) $((60 * GB)) >"$T_TMP/bin/df"
+chmod +x "$T_TMP/bin/df"
+
+mkws() {
+    mkdir -p "$root/$1/tmp"
+    printf 'created=1\nai=x\nproject=/x\npid=1\nlauncher=1\n' >"$root/$1/.soa-scratch"
+    printf 'ended=%s\n' $((SOA_NOW - $2 * DAY)) >"$root/$1/.soa-ended"
+    head -c 4096 /dev/zero >"$root/$1/f.bin"
+}
+
+hold_lock() {
+    ( exec {fd}>>"$root/.locks/$1.lock"; flock -n "$fd" || exit 1; : >"$T_TMP/held.$1"; exec sleep 60 ) &
+    T_HOLDERS+=("$!")
+    t_wait_for test -e "$T_TMP/held.$1"
+}
+
+release_holders() {
+    local p
+    for p in "${T_HOLDERS[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+    T_HOLDERS=()
+}
+
+t_case 'the summary shows free space and what the launcher holds'
+mkws $A 30; mkws $B 1
+out="$(tidy_summary 2>&1)"
+assert_contains "$out" 'Free space on this computer: 60.0 GB.'
+t_case 'the summary counts the folders and how many can be cleared now'
+assert_contains "$out" 'holds 2 test folders'
+t_case 'the summary says how much can be cleared'
+assert_contains "$out" 'can be cleared now'
+
+t_case 'clear old: lists first, and Enter (the default) clears nothing'
+out="$(tidy_clear_old 2>&1 <<<$'\n')"
+if [ -d "$root/$A" ] && [[ "$out" == *"$A"* ]] && [[ "$out" == *'Nothing was cleared'* ]]; then t_ok; else t_bad "[$out]"; fi
+t_case 'clear old: yes clears the old one only'
+tidy_clear_old >/dev/null 2>&1 <<<y
+if [ ! -d "$root/$A" ] && [ -d "$root/$B" ]; then t_ok; else t_bad 'wrong folders'; fi
+
+t_case 'clear everything: skips one in use and says why'
+mkws $C 1
+hold_lock $C
+scratch_list
+out="$(tidy_clear_all 2>&1 <<<y)"
+if [ -d "$root/$C" ] && [ ! -d "$root/$B" ] && [[ "$out" == *"Left alone: $C (still in use by a chat)"* ]]; then t_ok; else t_bad "[$out]"; fi
+release_holders
+
+t_case 'clear everything: the default is No'
+mkws $A 1
+scratch_list
+tidy_clear_all >/dev/null 2>&1 <<<$'\n'
+[ -d "$root/$A" ] && t_ok || t_bad 'cleared on Enter'
+
+t_case 'clear everything: asks before anything goes'
+scratch_list
+out="$(tidy_clear_all 2>&1 <<<n)"
+assert_contains "$out" 'Clear all'
+
+t_case 'a folder that fails a check is listed as left alone with a short reason'
+ln -s "$T_TMP" "$root/20250101-000009-9"
+scratch_list
+out="$(tidy_clear_all 2>&1 <<<n)"
+assert_contains "$out" 'Left alone: 20250101-000009-9 (is a link or not a folder)'
+rm -f "$root/20250101-000009-9"
+
+t_case 'switch automatic on and off'
+tidy_toggle_auto >/dev/null 2>&1 <<<y
+a="$(tidy_mode)"
+tidy_toggle_auto >/dev/null 2>&1
+assert_eq "$a $(tidy_mode)" 'auto ask'
+
+t_case 'the Tidy up menu opens from Settings and Back returns'
+out="$(settings_menu 2>&1 <<<'T00')"
+assert_contains "$out" 'Tidy up'
+
+t_case 'the menu shows free space and Back closes it'
+out="$(tidy_menu 2>&1 <<<0)"
+assert_contains "$out" 'Free space on this computer'
+
+t_case 'on a computer that cannot tell, the menu still opens'
+out="$(SOA_MOUNTINFO="$T_TMP/none" tidy_menu 2>&1 <<<0)"
+assert_contains "$out" 'Free space on this computer'
+
+# ---- what else is using space ----------------------------------------------
+
+t_case 'report: extra git worktrees of listed projects are shown, not touched'
+repo="$HOME/Work/site"
+mkdir -p "$repo"
+git -C "$repo" init -q . && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+git -C "$repo" worktree add -q "$T_TMP/extra-tree" -b extra >/dev/null 2>&1
+mkdir -p "$(config_dir)"
+printf 'site\t%s\n' "$repo" >"$(projects_tsv)"
+out="$(tidy_report 2>&1)"
+assert_contains "$out" "site: $T_TMP/extra-tree"
+t_case 'report: the main folder of the project is not listed as extra'
+assert_not_contains "$out" "site: $repo ("
+t_case 'report: nothing is deleted'
+[ -d "$T_TMP/extra-tree" ] && [ -d "$repo" ] && t_ok || t_bad 'something went'
+
+t_case 'report: only your own items in /tmp older than 7 days'
+scan="$T_TMP/fakeTmp"
+mkdir -p "$scan"
+head -c 40960 /dev/zero >"$scan/old.bin"
+touch -d '30 days ago' "$scan/old.bin"
+head -c 40960 /dev/zero >"$scan/new.bin"
+out="$(SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
+assert_contains "$out" '1 items, about'
+t_case 'report: the old file is still there'
+[ -f "$scan/old.bin" ] && [ -f "$scan/new.bin" ] && t_ok || t_bad 'deleted'
+
+t_case 'report: Docker summary only when Docker is installed'
+assert_not_contains "$out" 'Docker'
+printf '#!/usr/bin/env bash\nprintf "TYPE TOTAL\\nImages 3\\n"\n' >"$T_TMP/bin/docker"
+chmod +x "$T_TMP/bin/docker"
+out="$(SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
+assert_contains "$out" 'Images 3'
+
+t_case 'report: a Docker that hangs is cut off and says it could not measure'
+printf '#!/usr/bin/env bash\nsleep 20\n' >"$T_TMP/bin/docker"
+start=$SECONDS
+out="$(TIDY_PROBE_WAIT=1 SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
+[ $((SECONDS - start)) -lt 8 ] && [[ "$out" == *'Could not measure'* ]] && t_ok || t_bad "took $((SECONDS - start))s"
+
+t_case 'report: a failing du is never an error, just "could not measure"'
+printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/du"
+chmod +x "$T_TMP/bin/du"
+out="$(SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
+assert_contains "$out" 'could not measure'
+rm -f "$T_TMP/bin/du" "$T_TMP/bin/docker"
+
+t_case 'report: ends by saying the launcher never deletes these'
+assert_contains "$out" 'never deletes any of these'
+
+t_case 'wording: no dashes of the long kind in anything shown to people'
+n="$(grep -c $'\xe2\x80\x94' "$SOA_ROOT/lib/scratch.sh" "$SOA_ROOT/lib/space.sh" "$SOA_ROOT/lib/tidy.sh" "$SOA_ROOT/briefs/common.md" | awk -F: '{ s += $2 } END { print s + 0 }')"
+assert_eq "$n" 0
+t_case 'wording: the screens say test folders and space, not scratch or workspace'
+mkws $A 30
+shown="$(tidy_menu 2>&1 <<<0; tidy_clear_old 2>&1 <<<n; tidy_clear_all 2>&1 <<<n; tidy_report 2>&1)"
+shown="${shown,,}"
+case "$shown" in *scratch*|*workspace*|*'disk usage'*) t_bad 'jargon on screen' ;; *) t_ok ;; esac
+
+release_holders
+t_finish
