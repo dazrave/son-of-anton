@@ -137,8 +137,23 @@ for sample in 'a=b' 'x # y' 'cost $5 and $(id)' 'back`tick`' 'say "hi" and '"'"'
     t_case "note through the screen: [$sample] is in all the briefs, once each"
     assert_eq "$(printf '%s\n%s\n' "$(project_brief site)" "$(pair_brief claude codex)" | grep -cF -- "- In their own words: $sample")" '2'
 done
-t_case 'note through the screen: a braced word was not filled in'
-assert_not_contains "$(_solo_brief claude)" "Be kind"
+new_brain 'A=1\n'
+set_conf 'TALK=plain\nTALK_NOTE=I am {{AI_NAME}} on {{TODAY}}\n'
+t_case 'placeholders: a note naming real placeholders comes out literally (solo)'
+assert_contains "$(_solo_brief claude)" '- In their own words: I am {{AI_NAME}} on {{TODAY}}'
+t_case 'placeholders: and in the project brief'
+assert_contains "$(project_brief site)" '- In their own words: I am {{AI_NAME}} on {{TODAY}}'
+t_case 'placeholders: and in the pair brief'
+assert_contains "$(pair_brief claude codex)" '- In their own words: I am {{AI_NAME}} on {{TODAY}}'
+# A switch file that holds a placeholder: a copy of the briefs in this test's folder.
+mkdir -p "$T_TMP/root" && cp -r "$SOA_ROOT/briefs" "$T_TMP/root/briefs"
+printf 'Say hello to {{AI_NAME}} on {{TODAY}}.\n' >"$T_TMP/root/briefs/talk/plain.md"
+set_conf 'TALK=plain\n'
+out="$(SOA_ROOT="$T_TMP/root" _solo_brief claude)"
+t_case 'placeholders: a switch file naming real placeholders comes out literally'
+assert_contains "$out" '- Say hello to {{AI_NAME}} on {{TODAY}}.'
+t_case 'placeholders: the shipped switch files were not touched'
+assert_not_contains "$(cat "$SOA_ROOT/briefs/talk/plain.md")" '{{'
 
 # ---- the on/off screen -------------------------------------------------------------
 new_brain 'A=1\n'; talk_read
@@ -250,6 +265,19 @@ t_case 'settings: with no brain it says so and changes nothing'
 assert_eq "$([ -e "$no_brain" ] && echo made)-$(printf '%s' "$out" | grep -c 'Your brain is not set up yet')" '-1'
 config_set BRAIN_DIR "$BR"
 
+# ---- a file that clashes, opened in Settings, then Done (round 2, item 3)
+new_brain 'A=1\nTALK=detail,summary\n'
+out="$(typed '\n' talk_settings)"
+t_case 'settings: a clashing file opens as the resolved set'
+assert_contains "$out" '[x] Just get on with it'
+t_case 'settings: and the screen shows detail off'
+assert_contains "$out" '[ ] Extra detail'
+t_case 'settings: Done saves the resolved set'
+assert_eq "$(grep '^TALK=' "$CONF")" 'TALK=summary'
+new_brain 'A=1\nTALK=detail,short\n'
+t_case 'brief: a clashing file gives no detail bullet'
+assert_not_contains "$(_solo_brief claude)" "$(talk_instruction detail)"
+
 # ---- the setup step -----------------------------------------------------------------------
 new_brain 'A=1\n'
 before="$(commits)"
@@ -273,6 +301,10 @@ assert_eq "$(dump)-$(commits)" "$(printf 'A=1\n<end>')-$before"
 typed '\n' talk_setup_step >/dev/null; rc=$?
 t_case 'setup: Enter saves Plain English and the step is done'
 assert_eq "$rc-$(grep '^TALK=' "$CONF")-$(commits)" "0-TALK=plain-$((before + 1))"
+new_brain 'A=1\nTALK_NOTE=Call me Sam\n'
+out="$(typed '\n' talk_setup_step)"; rc=$?
+t_case 'setup: an existing note with no TALK line is kept, and TALK=plain is added'
+assert_eq "$rc-$(dump)" "$(printf '0-A=1\nTALK_NOTE=Call me Sam\nTALK=plain\n<end>')"
 new_brain 'A=1\n'
 typed '14\n' talk_setup_step >/dev/null
 t_case 'setup: turning Plain English off and another on, then Done'

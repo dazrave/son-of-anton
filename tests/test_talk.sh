@@ -347,6 +347,93 @@ assert_contains "$out" 'Your brain is not ready for saving yet. Nothing was chan
 t_case 'refuse: not a git brain: file untouched'
 assert_eq "$(cat "$CONF")" 'TALK=plain'
 
+# ---- a write that fails must never be reported as success (round 2, item 1)
+# Shims in this test's own bin folder: while SHIM_FULL is set, the temporary
+# file is a link to /dev/full (every write to it fails; SHIM_FULL names a marker
+# file so only the first mktemp is shimmed) and cp does nothing.
+cat >"$T_TMP/bin/mktemp" <<'EOS'
+#!/bin/sh
+if [ -n "$SHIM_FULL" ] && [ ! -e "$SHIM_FULL" ]; then
+    : >"$SHIM_FULL"
+    f="${1%/*}/.brain.conf.shim"
+    ln -s /dev/full "$f" && printf '%s\n' "$f"
+elif [ -n "$RETARGET_LINK" ] && [ ! -e "$RETARGET_LINK.done" ]; then
+    : >"$RETARGET_LINK.done"
+    t="$(/usr/bin/mktemp "$@")" && ln -sfn "$RETARGET_TO" "$RETARGET_LINK" && printf '%s\n' "$t"
+else
+    exec /usr/bin/mktemp "$@"
+fi
+EOS
+cat >"$T_TMP/bin/cp" <<'EOS'
+#!/bin/sh
+[ -n "$SHIM_FULL" ] && exit 0
+exec /bin/cp "$@"
+EOS
+chmod +x "$T_TMP/bin/mktemp" "$T_TMP/bin/cp"; hash -r
+new_brain 'TALK=plain\nZ=1\n'
+before="$(commits)"
+out="$(SHIM_FULL="$T_TMP/shim-used" talk_save '' teach 2>&1)"; rc=$?
+t_case 'failed write: reports failure, not success'
+assert_rc "$rc" 1
+t_case 'failed write: brain.conf is byte-identical'
+assert_eq "$(dump)" "$(printf 'TALK=plain\nZ=1\n<end>')"
+t_case 'failed write: no temporary file is left (the link included)'
+assert_eq "$(find "$BR" -maxdepth 1 -name '.brain.conf.*' | wc -l | tr -d ' ')" '0'
+t_case 'failed write: no commit was made'
+assert_eq "$(commits)" "$before"
+t_case 'failed write: says nothing was changed'
+assert_contains "$out" 'Nothing was changed'
+t_case 'failed write: the same save works once writes work again'
+talk_save 'n' teach >/dev/null; assert_rc $? 0
+
+# ---- a brain reached through a linked folder (round 2, item 2)
+new_brain 'TALK=plain\n'
+LINK="$T_TMP/linked-brain"
+ln -s "$BR" "$LINK"
+config_set BRAIN_DIR "$LINK"
+before="$(commits)"
+talk_save 'via link' honest >/dev/null; rc=$?
+t_case 'linked folder: a brain reached through a linked folder saves'
+assert_eq "$rc-$(grep '^TALK=' "$CONF")" '0-TALK=honest'
+t_case 'linked folder: the commit lands in the real repository, holding brain.conf only'
+assert_eq "$(commits)-$(git -C "$BR" show --name-only --format= HEAD)" "$((before + 1))-brain.conf"
+t_case 'linked folder: the link itself is still a link, no temporary file left'
+assert_eq "$([ -L "$LINK" ] && echo link)-$(find "$BR" -maxdepth 1 -name '.brain.conf.*' | wc -l | tr -d ' ')" 'link-0'
+# The link is pointed somewhere else while the save is half way: every step
+# must stay on the folder that was resolved at the start.
+new_brain 'TALK=plain\n'
+DECOY="$T_TMP/decoy"; rm -rf "$DECOY"; mkdir "$DECOY"; git init -q -b main "$DECOY"
+printf 'TALK=teach\n' >"$DECOY/brain.conf"; git -C "$DECOY" add -A; git -C "$DECOY" commit -q -m d
+rm -f "$LINK"; ln -s "$BR" "$LINK"; config_set BRAIN_DIR "$LINK"
+before="$(commits)"
+RETARGET_LINK="$LINK" RETARGET_TO="$DECOY" talk_save '' honest >/dev/null; rc=$?
+t_case 'linked folder: a link moved mid-save does not move the save'
+assert_eq "$rc-$(grep '^TALK=' "$CONF")-$(commits)" "0-TALK=honest-$((before + 1))"
+t_case 'linked folder: the other repository was not touched'
+assert_eq "$(cat "$DECOY/brain.conf")-$(git -C "$DECOY" rev-list --count HEAD)-$(find "$DECOY" -maxdepth 1 -name '.brain.conf.*' | wc -l | tr -d ' ')" 'TALK=teach-1-0'
+rm -f "$LINK"; ln -s "$BR" "$LINK"
+printf 'TALK=plain\n' >"$T_TMP/real2.conf"
+rm -f "$CONF"; ln -s "$T_TMP/real2.conf" "$CONF"
+out="$(talk_save 'n' teach 2>&1)"; rc=$?
+t_case 'linked folder: brain.conf itself a link is still refused'
+assert_eq "$rc-$(cat "$T_TMP/real2.conf")" '1-TALK=plain'
+config_set BRAIN_DIR "$BR"
+
+# ---- opposites never reach the brief together (round 2, item 3)
+new_brain 'A=1\n'
+for clash in 'detail,summary:summary' 'detail,short:short' 'detail,summary,short:summary short' 'summary,detail,plain:plain summary'; do
+    set_conf "TALK=${clash%%:*}\n"; talk_read
+    t_case "read: [${clash%%:*}] resolves to [${clash#*:}] (the quieter choice wins)"
+    assert_eq "${TALK_ON[*]}" "${clash#*:}"
+done
+set_conf 'TALK=detail,summary\n'
+t_case 'read: resolving a clash never rewrites the file'
+talk_read; assert_eq "$(dump)" "$(printf 'TALK=detail,summary\n<end>')"
+new_brain 'TALK=plain\n'
+talk_save '' detail summary >/dev/null
+t_case 'write: a clashing set is never written to the file'
+assert_eq "$(grep '^TALK=' "$CONF")" 'TALK=summary'
+
 # ---- the brain lock -------------------------------------------------------------
 new_brain 'TALK=plain\n'
 rm -f "$T_TMP/held" "$T_TMP/release"

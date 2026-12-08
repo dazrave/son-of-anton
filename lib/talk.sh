@@ -27,6 +27,7 @@ SOA_TALK_SWITCHES=(
 )
 
 # Pairs that cannot both be on.
+# When both are on, the first loses (the quieter choice wins).
 SOA_TALK_OPPOSITES=('detail|summary' 'detail|short')
 
 SOA_TALK_NOTE_MAX=200
@@ -75,7 +76,8 @@ _talk_clean_note() {
 }
 
 # TALK_ON = the shipped ids that appear among the words given, in shipped
-# order, each once. Unknown words are dropped.
+# order, each once. Unknown words are dropped, and of two opposites only the
+# quieter one stays (so a clash never reaches a brief or a saved file).
 _talk_set_from() {
     local id w
     TALK_ON=()
@@ -84,6 +86,25 @@ _talk_set_from() {
             [ "$w" = "$id" ] && { TALK_ON+=("$id"); break; }
         done
     done < <(talk_ids)
+    _talk_drop_clashes
+}
+
+_talk_is_on() {
+    local i
+    for ((i = 0; i < ${#TALK_ON[@]}; i++)); do [ "${TALK_ON[i]}" = "$1" ] && return 0; done
+    return 1
+}
+
+_talk_drop_clashes() {
+    local pair a b i
+    local -a keep
+    for pair in "${SOA_TALK_OPPOSITES[@]}"; do
+        IFS='|' read -r a b <<<"$pair"
+        if ! _talk_is_on "$a" || ! _talk_is_on "$b"; then continue; fi
+        keep=()
+        for ((i = 0; i < ${#TALK_ON[@]}; i++)); do [ "${TALK_ON[i]}" = "$a" ] || keep+=("${TALK_ON[i]}"); done
+        TALK_ON=("${keep[@]}")
+    done
 }
 
 # The brain's own setting, read as plain text. A brain.conf that is a link is
@@ -219,29 +240,29 @@ _talk_save_ready() {
 # line, comment and line ending is copied as it was. Missing lines are added
 # at the end; an empty note is only written where a note line already exists.
 _talk_rewrite() {
-    local conf="$1" out="$2" ids="$3" note="$4" line nl cr seen_t=0 seen_n=0 lastnl=1
-    {
-        if [ -f "$conf" ]; then
-            while :; do
-                if IFS= read -r line; then nl=$'\n'
-                else [ -n "$line" ] || break; nl=''; fi
-                cr=''
-                [[ "$line" == *$'\r' ]] && cr=$'\r'
-                if [ "$seen_t" = 0 ] && [[ "$line" == TALK=* ]]; then
-                    seen_t=1; line="TALK=$ids$cr"
-                elif [ "$seen_n" = 0 ] && [[ "$line" == TALK_NOTE=* ]]; then
-                    seen_n=1; line="TALK_NOTE=$note$cr"
-                fi
-                printf '%s%s' "$line" "$nl"
-                [ -n "$nl" ] && lastnl=1 || lastnl=0
-            done <"$conf"
-        fi
-        if [ "$seen_t" = 0 ] || { [ "$seen_n" = 0 ] && [ -n "$note" ]; }; then
-            [ "$lastnl" = 1 ] || printf '\n'
-        fi
-        [ "$seen_t" = 1 ] || printf 'TALK=%s\n' "$ids"
-        if [ "$seen_n" = 0 ] && [ -n "$note" ]; then printf 'TALK_NOTE=%s\n' "$note"; fi
-    } >"$out"
+    local conf="$1" out="$2" ids="$3" note="$4" line nl cr seen_t=0 seen_n=0 lastnl=1 buf=''
+    if [ -f "$conf" ]; then
+        while :; do
+            if IFS= read -r line; then nl=$'\n'
+            else [ -n "$line" ] || break; nl=''; fi
+            cr=''
+            [[ "$line" == *$'\r' ]] && cr=$'\r'
+            if [ "$seen_t" = 0 ] && [[ "$line" == TALK=* ]]; then
+                seen_t=1; line="TALK=$ids$cr"
+            elif [ "$seen_n" = 0 ] && [[ "$line" == TALK_NOTE=* ]]; then
+                seen_n=1; line="TALK_NOTE=$note$cr"
+            fi
+            buf+="$line$nl"
+            if [ -n "$nl" ]; then lastnl=1; else lastnl=0; fi
+        done <"$conf"
+    fi
+    if [ "$seen_t" = 0 ] || { [ "$seen_n" = 0 ] && [ -n "$note" ]; }; then
+        [ "$lastnl" = 1 ] || buf+=$'\n'
+    fi
+    [ "$seen_t" = 1 ] || buf+="TALK=$ids"$'\n'
+    if [ "$seen_n" = 0 ] && [ -n "$note" ]; then buf+="TALK_NOTE=$note"$'\n'; fi
+    # One write, and its status is the answer: a cut-short file never goes on.
+    printf '%s' "$buf" >"$out" || return 1
 }
 
 # Commit only brain.conf, hooks off, the same way Save my notes does. A file
@@ -270,7 +291,7 @@ _talk_save_locked() {
     note="$(_talk_clean_note "$1")"
     shift
     _talk_set_from "$@"
-    dir="$(brain_dir)"
+    dir="$(brain_canonical)" || { _talk_refuse 'I cannot find your brain folder.'; return 1; }
     conf="$dir/brain.conf"
     _talk_save_ready "$dir" "$conf" || return 1
     tmp="$(mktemp "$dir/.brain.conf.XXXXXX")" || { _talk_refuse 'I could not make a working file.'; return 1; }

@@ -31,12 +31,6 @@ _talk_rows() {
     TALK_ROWS+=('0|Back|change nothing')
 }
 
-_talk_is_on() {
-    local i
-    for ((i = 0; i < ${#TALK_ON[@]}; i++)); do [ "${TALK_ON[i]}" = "$1" ] && return 0; done
-    return 1
-}
-
 # Which entry is KEY (1-based)? 0 = none.
 _talk_index_of_key() {
     local k="${1,,}" i
@@ -115,8 +109,8 @@ talk_setup_step() {
         ui_tick 'Your brain already knows how you like to be spoken to.'
         return 0
     fi
+    talk_read
     TALK_ON=(plain)
-    TALK_NOTE_TEXT=''
     talk_screen setup && return 0
     # Input that has ended is not an answer: skip, never "go back" (going back
     # would only land on this step again).

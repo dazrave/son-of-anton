@@ -808,6 +808,7 @@ Functions other code may call:
   `TALK_NOTE_TEXT` from the brain. `talk_has_choice`: status 0 when a `TALK=`
   line exists.
 - `talk_summary`: one short line for a menu row (`nothing chosen` when empty).
+- Opposites never reach a brief or a file together: on every read and save, if `summary` or `short` is on then `detail` is dropped (the quieter choice wins); reading never rewrites the file.
 - `talk_flip ID`: change `TALK_ON` (new list); turning one on turns its
   opposites off (`SOA_TALK_OPPOSITES`) and says so in one line.
 - `talk_save NOTE [ID...]`: under the `brain` lock, rewrite only the `TALK=`
