@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=@NAME@
+Comment=Open Son of Anton: a calm menu for your AI helpers
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-SonOfAnton=true
