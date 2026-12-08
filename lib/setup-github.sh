@@ -236,6 +236,7 @@ _brain_address_ok() {
 _brain_adopt() {
     local dir="$1" name="$2"
     brains_adopt "$dir" "$(_brain_pretty_name "$name")" || return 1
+    brains_mark_linked
     ui_tick "Your brain is linked: $dir"
     brain_check_folders
     return 0
@@ -357,6 +358,7 @@ _brain_make_in_locked() {
         ui_warn 'I could not finish making your brain.'
         return 1
     fi
+    brains_mark_linked
     ui_tick "Made your brain: $dir"
     [ "$BRAIN_SKIPPED" -gt 0 ] && ui_warn "$BRAIN_SKIPPED starter file(s) could not be added."
     if git -C "$dir" --literal-pathspecs add -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1 \
@@ -383,6 +385,8 @@ _brain_make_in() {
 _brain_say_made_copy() {
     local priv
     priv="$(cd "$1" && run_limited 30 gh repo view --json isPrivate --jq .isPrivate 2>/dev/null)"
+    # Keep the online address with the brain so a deleted folder can come back.
+    if [ -n "${SOA_WIN_ID:-}" ] && ( brains_row "$SOA_WIN_ID" ) >/dev/null; then brains_record_origin "$SOA_WIN_ID" "$1"; fi
     if [ "$priv" = true ]; then ui_tick 'Made an empty private copy on GitHub.'
     else ui_tick 'Made an empty copy on GitHub. I could not confirm it is private, so please check on github.com.'; fi
 }
@@ -457,12 +461,62 @@ brain_make_online_copy() {
     _brain_create_online "$dir" "$name"
 }
 
-# A folder name that is already a brain on the list is never a dead end: offer
-# to use that brain. 0 = it was used (this window and the usual brain moved to it).
-# Status 0 = used it; 1 = not on the list, or the person said no; 2 = it is on
-# the list but its folder is gone (said plainly; the caller asks again).
-# Inside "Add another brain" (a pending brain) using one ENDS the add with
-# nothing added: BRAINS_ADD_USED names the brain the window is in now.
+# Bring a deleted brain folder back from its online copy.
+_brain_restore_copy() {
+    local url="$1" dest="$2" name="$3"
+    ui_say 'Bringing your notes back...'
+    if ! run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "$url" "$dest" >/dev/null 2>&1; then
+        rmdir -- "$dest" 2>/dev/null
+        return 1
+    fi
+    _brain_checkout_if_unborn "$dest"
+    ui_tick 'Downloaded.'
+    BRAINS_CHOSEN_NAME="$name" _brain_adopt "$dest" "$name"
+}
+
+# A copy whose default branch has another name than the one holding the notes
+# downloads with nothing checked out: check out the branch that has them.
+_brain_checkout_if_unborn() {
+    local -a refs
+    git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1 && return 0
+    mapfile -t refs < <(git -C "$1" for-each-ref --format='%(refname:short)' refs/remotes/origin 2>/dev/null)
+    local r pick=''
+    for r in "${refs[@]}"; do
+        case "$r" in origin/HEAD | origin) continue ;; esac
+        [ -n "$pick" ] || pick="$r"
+        [ "$r" = origin/main ] && pick="$r"
+    done
+    [ -z "$pick" ] || git -C "$1" checkout -q -B "${pick#origin/}" "$pick" >/dev/null 2>&1
+    return 0
+}
+
+# A listed brain whose folder was deleted is REMADE at its own folder: the same
+# list entry (same id), the notes brought back from its online copy when one is
+# recorded, otherwise a fresh brain. A fresh brain is never sent over an online
+# copy: that copy is left alone.
+_brain_remake_listed() {
+    local id="$1" name="$2" dest="$3" url
+    brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
+    url="$(brains_origin_of "$id")" || url=''
+    if [ -n "$url" ]; then
+        if ui_confirm "That brain's folder was gone. Bring your notes back from your online copy?" y; then
+            _brain_restore_copy "$url" "$dest" "$name" && return 0
+            ui_warn 'I could not bring them back, so I will make a fresh brain instead.'
+        elif [ "$UI_EOF" = 1 ]; then
+            return 1
+        fi
+    fi
+    ui_warn "That brain's folder was gone, so I made a fresh one there. Notes that were only in the old folder are not in it."
+    BRAINS_CHOSEN_NAME="$name" _brain_make_in "$dest" "$name" || return 1
+    if [ -n "$url" ]; then ui_note 'Your online copy was left alone.'; else _brain_offer_github "$dest" "${dest##*/}"; fi
+    return 0
+}
+
+# A folder name that is already a brain on the list is never a dead end. Status
+# 0 = used (or remade) it; 1 = not on the list, or the person said no; 2 = could
+# not be remade (the caller asks again). Inside "Add another brain" (a pending
+# brain) it ENDS the add with nothing added: BRAINS_ADD_USED names the brain the
+# window is in now.
 _brain_use_listed() {
     local dest i id name
     [ -n "$1" ] || return 1
@@ -472,12 +526,12 @@ _brain_use_listed() {
         _brains_same_dir "${BRAINS_DIR[i]}" "$dest" || continue
         id="${BRAINS_ID[i]}" name="${BRAINS_NAME[i]}"
         if [ ! -d "$dest" ]; then
-            ui_warn "That brain is on your list, but its folder is gone: $name"
-            return 2
+            _brain_remake_listed "$id" "$name" "$dest" || return 2
+        else
+            ui_say "That is a brain you already have: $name"
+            ui_confirm 'Use it?' y || return 1
+            brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
         fi
-        ui_say "That is a brain you already have: $name"
-        ui_confirm 'Use it?' y || return 1
-        brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
         BRAINS_ADD_USED="$name"
         return 0
     done

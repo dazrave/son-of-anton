@@ -1189,6 +1189,13 @@ the add with nothing added (`BRAINS_ADD_USED`). End of input returns 1 and leave
 `UI_EOF` set; only Escape and Back return `SOA_BACK`. `brain-linked` in the config
 folder records that setup ever made or linked a brain, so a deleted brain is mentioned
 but the untouched first-start default is not.
+A listed brain whose folder was deleted is REMADE at its own folder when the person asks
+for that name (same list entry and id; never a second entry): the notes come back from
+the online address recorded for the brain (`config/brains/ID/origin`, plain addresses
+only) when there is one, else a fresh brain is made and the screen says the old folder
+was gone. A fresh brain is never offered a send over a recorded online copy. The
+`brain-linked` record is written only after the brain exists. The first-version trust
+compares each saved file's content with the template's.
 
 For the branch that adds `soa save` (and any later early-exit command): put
 `brains_settle_strict || exit 1` before any use of a brain, and add the command to the

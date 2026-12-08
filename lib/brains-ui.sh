@@ -79,7 +79,8 @@ _brains_switch_and_say() {
 # ---- setup: resume, never start the brain step over ------------------------------
 
 # True when the brain has exactly one save and every file in it is one of the
-# starter files (the fixed list in the template), whatever the save is called.
+# starter files (the fixed list in the template) holding the template's own
+# content, whatever the save is called.
 _brains_only_starter_files() {
     local dir="$1" tdir f
     local -A starter=()
@@ -89,6 +90,7 @@ _brains_only_starter_files() {
     while IFS= read -r -d '' f; do starter["${f#"$tdir"/}"]=1; done < <(find "$tdir" -type f -print0)
     while IFS= read -r f; do
         [ -n "${starter[$f]:-}" ] || return 1
+        cmp -s <(git -C "$dir" cat-file blob "HEAD:$f" 2>/dev/null) "$tdir/$f" || return 1
     done < <(git -C "$dir" ls-tree -r --name-only HEAD 2>/dev/null)
     return 0
 }
@@ -246,6 +248,8 @@ _brains_add_abort() {
 _brains_add_commit() {
     local id="$1" dir="$SOA_PENDING_DIR" name="$SOA_PENDING_NAME"
     brains_add_row "$id" "$dir" "$name" || return 1
+    brains_record_origin "$id" "$dir"
+    brains_mark_linked
     SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     brains_set_default "$id" || { brains_drop_row "$id"; return 1; }
 }

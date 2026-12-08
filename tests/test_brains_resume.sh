@@ -191,17 +191,17 @@ start '\n0\n'
 t_case 'deleted brain made by "Not now" at the default folder: still mentioned (decided by the record, not the folder name)'
 assert_contains "$T_OUT" 'I cannot find your brain folder'
 
-# ---- a listed brain whose folder is gone: said plainly, nothing made at that path --
+# ---- a listed brain whose folder is gone is remade at its own folder (see test_brains_remake.sh)
 fresh; made_first
 brains_settle >/dev/null 2>&1
 rm -rf "${HOME:?}/Work/my-brain"
-printf '2\nmy-brain\n0' >"$T_TMP/k"
+printf '2\nn\n\n' >"$T_TMP/k"
 brain_link_step <"$T_TMP/k" >"$T_TMP/out" 2>&1
 out="$(strip <"$T_TMP/out")"
-t_case 'gone listed brain: it says its folder is gone and shows the choices again'
-assert_contains "$out" 'its folder is gone'
-t_case 'gone listed brain: no empty folder was left at that path'
-assert_eq "$([ -e "$HOME/Work/my-brain" ] && echo left)" ''
+t_case 'gone listed brain: it says the folder was gone and a fresh brain was made there'
+assert_contains "$out" 'folder was gone, so I made a fresh one there'
+t_case 'gone listed brain: one entry, and a real brain at that folder'
+assert_eq "$(brains_count)|$(_brains_looks_like_brain "$HOME/Work/my-brain" && echo real)" '1|real'
 
 # ---- first-version trust is about the files, not the save's name ----------------
 fresh; made_first
