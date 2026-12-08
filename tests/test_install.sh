@@ -49,7 +49,7 @@ mk_pm() {
 #!/usr/bin/env bash
 echo "$name \$*" >>"\$PM_LOG"
 [ -n "\${STDIN_DUMP:-}" ] && cat >>"\$STDIN_DUMP"
-[ "\$1" = --version ] && { echo "\${PM_VERSION:-}"; exit 0; }
+[ "\$1" = --version ] && { echo "\${PM_VERSION:-}"; [ -n "\${PM_VERSION_MORE:-}" ] && { sleep 0.3; echo "\$PM_VERSION_MORE"; }; exit 0; }
 case " \$* " in *" repolist "*|*" lr "*) echo "\${PM_REPOLIST:-}"; exit 0 ;; esac
 [ "\$1" = --prefix ] && { echo "\$BREW_PREFIX"; exit 0; }
 case " \$* " in *" install "*|*" -S "*)
@@ -985,6 +985,21 @@ sudo dnf config-manager addrepo --from-repofile=$RPMURL
 dnf config-manager addrepo --from-repofile=$RPMURL
 sudo dnf install gh
 dnf install gh"
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+# dnf5 prints several lines for --version, and the installer looks only at the
+# first. A reader that stops after one line must not make it answer "not dnf5"
+# (found on Fedora 45: the installer set up the dnf4 plugins and then
+# "config-manager --add-repo" did not exist). The stub writes its second line
+# late, so a reader that has already left it gets a broken pipe.
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_VERSION='dnf5 version 5.4.6' PM_VERSION_MORE='dnf5 plugin API version 2.0')
+answers y
+run_install --no-start
+t_case 'dnf5 with a multi-line --version: still treated as dnf5 (addrepo, not --add-repo)'
+assert_contains "$(cat "$PM_LOG")" "sudo dnf config-manager addrepo --from-repofile=$RPMURL"
+assert_not_contains "$(cat "$PM_LOG")" '--add-repo'
 EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 

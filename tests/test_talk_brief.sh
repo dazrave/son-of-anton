@@ -342,13 +342,15 @@ t_case 'wizard: the step sits right after the name step, which follows the brain
 assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | sed -n 3,5p | cut -d'|' -f1 | tr '\n' ' ')" 'brain_setup_step name_setup_step talk_setup_step '
 
 # Input that ends while the step is showing must not trap the wizard in a loop.
-t_stub_wizard_steps name_setup_step talk_setup_step
+# Every other step is stubbed (the name step too: end of input there would stop the wizard first).
+t_stub_wizard_steps talk_setup_step
 config_set BRAIN_DIR "$BR"
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
-t_case 'wizard: input that ends on this step does not loop (it finishes)'
-assert_rc "$rc" 0
-t_case 'wizard: and it shows this step once, then carries on'
+t_case 'wizard: input that ends on this step does not loop (it stops: exit 1, the stopped line)'
+assert_rc "$rc" 1
+assert_contains "$out" 'Setup was stopped before it finished.'
+t_case 'wizard: and it shows this step once'
 assert_eq "$(printf '%s' "$out" | grep -c 'How your AI talks')" '1'
 t_case 'wizard: nothing was written for the brain'
 assert_eq "$(dump)" "$(printf 'A=1\n<end>')"

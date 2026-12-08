@@ -306,9 +306,12 @@ _codex_chat_id_in() {
 }
 
 _codex_chat_title() {
-    head -n 60 "$1" 2>/dev/null | jq -Rrn 'first(inputs | fromjson? | .payload? // empty
+    local head60
+    head60="$(head -n 60 "$1" 2>/dev/null | tr -d '\0')"   # NULs stripped: bash warns about them in $( )
+    # jq stops at the first match: fed from a variable, never a pipe it can close early.
+    jq -Rrn 'first(inputs | fromjson? | .payload? // empty
         | select(type == "object" and .role == "user") | .content[]? | .text? // empty
-        | select(type == "string" and length > 0 and (startswith("<") | not))) // ""' 2>/dev/null
+        | select(type == "string" and length > 0 and (startswith("<") | not))) // ""' <<<"$head60" 2>/dev/null
 }
 
 # prov_codex_list_chats DIR -> "id<TAB>epoch<TAB>title", newest first.

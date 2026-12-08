@@ -30,7 +30,7 @@ setup_wizard_ai_step() {
     setup_ai_first_run
 }
 
-# 0 = every step was shown; 1 = stopped because input ended on step one.
+# 0 = every step was shown; 1 = stopped because input ended on any step.
 setup_wizard() {
     local i=0 total="${#SOA_WIZARD_STEPS[@]}" fn label rc
     ui_say 'Welcome. A few quick steps and you are ready.'
@@ -41,11 +41,13 @@ setup_wizard() {
         UI_EOF=0
         "$fn"
         rc=$?
+        # Input that has ended stops setup at any step: never "All set.", never marked done.
+        if [ "$UI_EOF" = 1 ]; then
+            ui_note 'Setup was stopped before it finished.'
+            return 1
+        fi
         if [ "$rc" -eq "$SOA_BACK" ]; then
-            if [ "$i" -gt 0 ]; then i=$((i - 1)); elif [ "$UI_EOF" = 1 ]; then
-                ui_note 'Setup was stopped before it finished.'
-                return 1
-            fi
+            [ "$i" -gt 0 ] && i=$((i - 1))
             continue
         fi
         [ "$rc" -ne 0 ] && ui_note 'Skipped for now. You can do this later in Settings.'
