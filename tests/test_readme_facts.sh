@@ -103,14 +103,6 @@ t_case 'README drift: a step added in the code is caught'
 ! steps_ok "$first_time" "$step_count" "$step_labels"$'\n''A new step' && t_ok || t_bad 'not caught'
 t_case 'README: does not claim that every setup step can be skipped'
 assert_not_contains "$first_time" 'Each one can be skipped'
-t_case 'README: states the real controls of each step (read from the step code)'
-ok=1
-grep -q 'return "\$SOA_BACK"' "$SOA_ROOT/lib/talk-ui.sh" || ok=0   # 0 on the tone step goes back
-grep -q "'2|Not now|" "$SOA_ROOT/lib/setup-github.sh" || ok=0          # GitHub and brain: Not now
-grep -q "'3|Not now|" "$SOA_ROOT/lib/setup-github.sh" || ok=0
-grep -q 'Esc = back' "$SOA_ROOT/lib/ui-input.sh" || ok=0
-has_all "$first_time" 'Esc skips it' '`Not now`' 'Enter saves what is shown and carries on' 'It has no skip choice' 'press `0` to say not now' 'Enter says yes' || ok=0
-[ "$ok" = 1 ] && t_ok || t_bad 'README controls and code differ'
 claims_all_skippable() { [[ "$1" == *'Each one can be skipped'* || "$1" == *'Every step can be skipped'* ]]; }
 t_case 'README drift: a README that says every step can be skipped is caught'
 claims_all_skippable "${first_time/Most can be skipped/Each one can be skipped}" && ! claims_all_skippable "$first_time" && t_ok || t_bad 'not caught'
@@ -323,5 +315,110 @@ heads="$(grep -E '^## ' <<<"$text" | sed 's/^## //' | grep -vE '^(Contents|For d
 [ "$toc" = "$heads" ] && t_ok || t_bad "contents: [$(tr '\n' ',' <<<"$toc")] sections: [$(tr '\n' ',' <<<"$heads")]"
 t_case 'README: the promise about deleting is stated once'
 assert_eq "$(grep -c 'only thing Son of Anton ever deletes' "$README")" 1
+
+# ---- the setup controls, driven for real -------------------------------------------
+# Each README control is typed into the real step function and the result the
+# README claims is checked: 0 = carried on, 10 = went back, 1 = skipped.
+ui_init
+unset SOA_PROVIDERS_DIR; export SOA_PROVIDERS_DIR="$SOA_ROOT/providers"
+BR="$HOME/Work/brain"
+new_brain() {
+    rm -rf "$BR"; mkdir -p "$BR"
+    git init -q -b main "$BR"
+    printf 'A=1\n' >"$BR/brain.conf"
+    git -C "$BR" add -A && git -C "$BR" commit -q -m first
+    config_set BRAIN_DIR "$BR"
+}
+# drive FUNCTION KEYS: run it with typed input; sets DRIVE_RC.
+drive() { local fn="$1" keys="$2"; printf '%b' "$keys" | "$fn" >/dev/null 2>&1; DRIVE_RC=$?; }
+# drive_here: the same, but in this shell so its side effects (config, git) show.
+drive_here() { local fn="$1" keys="$2"; "$fn" >/dev/null 2>&1 < <(printf '%b' "$keys"); DRIVE_RC=$?; }
+
+t_case 'setup controls: Your name: Enter takes the name shown and carries on'
+rm -f "$GIT_CONFIG_GLOBAL"; : >"$GIT_CONFIG_GLOBAL"
+drive_here setup_git_name_step '\n\n'
+[ "$DRIVE_RC" = 0 ] && [ -n "$(git config --global user.name)" ] && t_ok || t_bad "rc=$DRIVE_RC name=[$(git config --global user.name)]"
+t_case 'setup controls: Your name: Esc skips it and saves no name'
+: >"$GIT_CONFIG_GLOBAL"
+drive_here setup_git_name_step '\033'
+[ "$DRIVE_RC" = 1 ] && [ -z "$(git config --global user.name)" ] && t_ok || t_bad "rc=$DRIVE_RC"
+
+t_case 'setup controls: GitHub: Not now skips the step'
+drive setup_github_step '2'; assert_rc "$DRIVE_RC" 1
+t_case 'setup controls: GitHub: 0 goes back to the previous step'
+drive setup_github_step '0'; assert_rc "$DRIVE_RC" 10
+
+t_case 'setup controls: Your brain: 0 goes back to the previous step'
+drive brain_link_step '0'; assert_rc "$DRIVE_RC" 10
+t_case 'setup controls: Your brain: Not now carries on and makes a brain on this computer'
+config_set PROJECTS_HOME "$HOME/Work/projects"
+drive_here brain_link_step '3'
+[ "$DRIVE_RC" = 0 ] && [ -d "$HOME/Work/projects/brain/.git" ] && t_ok || t_bad "rc=$DRIVE_RC"
+
+new_brain
+t_case 'setup controls: How your AI talks: Enter saves what is shown (Plain English) and carries on'
+drive_here talk_setup_step '\n'
+[ "$DRIVE_RC" = 0 ] && grep -qx 'TALK=plain' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC conf=$(cat "$BR/brain.conf")"
+new_brain
+t_case 'setup controls: How your AI talks: 0 goes back to the previous step and saves nothing'
+drive_here talk_setup_step '0'
+[ "$DRIVE_RC" = 10 ] && ! grep -q '^TALK=' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC"
+t_case 'setup controls: How your AI talks: it waits (skips by itself) when there is no brain yet'
+config_set BRAIN_DIR "$T_TMP/no-brain-here"
+drive talk_setup_step '\n'; assert_rc "$DRIVE_RC" 1
+config_set BRAIN_DIR "$BR"
+
+t_case 'setup controls: Your first AI: 0 says not now (skipped)'
+t_only_stubs none-wanted
+drive setup_wizard_ai_step '0'; assert_rc "$DRIVE_RC" 1
+
+t_case 'setup controls: A shortcut: Enter says yes and makes it'
+printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
+drive_here setup_shortcut_step '\n'
+[ "$DRIVE_RC" = 0 ] && [ -f "$XDG_DATA_HOME/applications/son-of-anton.desktop" ] && t_ok || t_bad "rc=$DRIVE_RC"
+t_case 'setup controls: A shortcut: n says no, skips, and makes nothing'
+rm -f "$XDG_DATA_HOME/applications/son-of-anton.desktop"
+drive_here setup_shortcut_step 'n\n'
+[ "$DRIVE_RC" = 1 ] && [ ! -e "$XDG_DATA_HOME/applications/son-of-anton.desktop" ] && t_ok || t_bad "rc=$DRIVE_RC"
+unset SOA_PLATFORM SOA_TERMINAL_LIST
+
+t_case 'setup controls (static check of the README wording): the sentences match the controls driven above'
+has_all "$first_time" 'Esc skips it' '`Not now` to skip it' 'Enter saves what is shown and carries on' 'It has no skip choice' 'press `0` to say not now' 'Enter says yes, `n` says no' && t_ok || t_bad 'README wording differs'
+
+# ---- what each menu item asks (anchored to chats.sh, projects.sh, pair.sh) ----------
+fn_body() { sed -n "/^$2() {/,/^}/p" "$SOA_ROOT/lib/$1"; }
+t_case 'README: item 1 New chat asks the AI and the model'
+b="$(fn_body chats.sh chat_new)"; [[ "$b" == *'choose_ai new'* && "$b" == *choose_model* ]] && t_ok || t_bad 'differs'
+t_case 'README: item 2 Carry on asks no model, and no AI when there is a last chat'
+b="$(fn_body chats.sh chat_carry_on)"; [[ "$b" != *choose_model* ]] && [[ "$b" == *"Open it?"* ]] && t_ok || t_bad 'differs'
+t_case 'README: item 3 Older chats asks the AI and which chat, never a model'
+b="$(fn_body chats.sh chat_older)"; [[ "$b" == *'choose_ai older_chats'* && "$b" == *'Which chat?'* && "$b" != *choose_model* ]] && t_ok || t_bad 'differs'
+t_case 'README: item 4 Work on a project asks the AI and model; item 5 Pair up asks both AIs and the main model'
+{ grep -q 'choose_ai new' "$SOA_ROOT/lib/projects.sh" && grep -q 'choose_model "\$SOA_AI"' "$SOA_ROOT/lib/projects.sh" && grep -q 'choose_ai second_opinion' "$SOA_ROOT/lib/pair.sh" && grep -q 'choose_model "\$PAIR_MAIN"' "$SOA_ROOT/lib/pair.sh"; } && t_ok || t_bad 'differs'
+t_case 'README: says what each item asks, in the words of the code'
+has_all "$text" '**2 Carry on:** neither' '**3 Older chats:** which AI' 'It does not ask for a model' && t_ok || t_bad 'README wording differs'
+t_case 'README drift: a README saying every item asks for a model is caught'
+! has_all "${text/It does not ask for a model/It asks for a model}" 'It does not ask for a model' && t_ok || t_bad 'not caught'
+
+# ---- the download check: the end marker --------------------------------------------
+t_case 'installer: the last line of install.sh passes the end marker to main, and main refuses without it'
+marker="$(sed -nE "s/^END_MARK='(.*)'$/\1/p" "$SOA_ROOT/install.sh")"
+last="$(tail -n 1 "$SOA_ROOT/install.sh")"
+[ -n "$marker" ] && [ "$last" = 'main "$@" "$END_MARK"' ] && grep -q 'check_complete "\$@"' "$SOA_ROOT/install.sh" && t_ok || t_bad "marker=[$marker] last=[$last]"
+t_case 'installer: install.sh whose last line lost its end marker does nothing and says it looks cut off'
+sed '$ s/ "\$END_MARK"//' "$SOA_ROOT/install.sh" >"$T_TMP/cut.sh"
+out="$(bash "$T_TMP/cut.sh" --yes 2>&1)"; rc=$?
+[ "$rc" = 1 ] && [[ "$out" == *'looks cut off'* ]] && [ ! -e "$HOME/.local/share/son-of-anton" ] && t_ok || t_bad "rc=$rc [$out]"
+t_case 'installer: the intact install.sh does not say it looks cut off (so the check above is not a false alarm)'
+out="$(bash "$SOA_ROOT/install.sh" --help 2>&1)"
+assert_not_contains "$out" 'looks cut off'
+t_case 'installer: the Windows setup refuses an install.sh that does not end with the marker'
+grep -q "EndsWith('\"\$END_MARK\"')" "$SOA_ROOT/install-windows.ps1" && grep -q 'looks cut off' "$SOA_ROOT/install-windows.ps1" && t_ok || t_bad 'check not found'
+t_case 'README: says the end marker check, and that the Windows one-line check only reads the file'
+has_all "$text" 'its last line, an end marker' 'cannot tell if the last few lines are missing' 'must end with its end marker' && t_ok || t_bad 'README wording differs'
+t_case 'README drift: a README that says the download is "checked for completeness" is caught'
+! has_all "${text//checks that the file reads properly/checks it is complete}" 'checks that the file reads properly' && t_ok || t_bad 'not caught'
+
 
 t_finish

@@ -404,6 +404,19 @@ WRITE_KB=100 run_chat
 out="$(SOA_SCRATCH_BIG_KB=64 scratch_chat_ended <<<y 2>&1)"
 if [ -f "$(first_ws)/big.bin" ]; then assert_not_contains "$out" 'Clear them now'; else t_bad 'files were cleared'; fi
 clear_ws
+t_case 'chat end: with TIDY=off a folder with files is kept and still gets its ended stamp'
+config_set TIDY off
+WRITE_KB=2 run_chat
+scratch_chat_ended
+ws="$(first_ws)"
+if [ -f "$ws/big.bin" ] && grep -q '^ended=[0-9]' "$ws/.soa-ended"; then t_ok; else t_bad "kept=$([ -f "$ws/big.bin" ] && echo y || echo n) stamp=$(cat "$ws/.soa-ended" 2>&1)"; fi
+clear_ws
+t_case 'chat end: with TIDY=auto a big folder still asks (only Off stops the question)'
+config_set TIDY auto
+WRITE_KB=100 run_chat
+out="$(SOA_SCRATCH_BIG_KB=64 scratch_chat_ended <<<n 2>&1)"
+assert_contains "$out" 'Clear them now?'
+clear_ws
 t_case 'chat end: with TIDY=ask a big folder still asks'
 config_set TIDY ask
 WRITE_KB=100 run_chat

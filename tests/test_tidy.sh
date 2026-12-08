@@ -83,6 +83,31 @@ out="$(tidy_clear_all 2>&1 <<<n)"
 assert_contains "$out" 'Left alone: 20250101-000009-9 (is a link or not a folder)'
 rm -f "$root/20250101-000009-9"
 
+# "Clear old test folders" says so when an old folder was skipped by a check.
+wipe_ws() { release_holders; find "$root" -mindepth 1 -maxdepth 1 -name '2*' -exec rm -rf --one-file-system -- {} +; rm -f "$root"/.locks/*.lock; }
+wipe_ws
+t_case 'clear old: an old folder held by a chat shows the reason and not "Nothing is old enough"'
+mkws $A 30
+hold_lock $A
+out="$(tidy_clear_old 2>&1 <<<y)"
+case "$out" in *'Nothing could be cleared just now.'*'1 left alone: still in use by a chat'*) [[ "$out" != *'Nothing is old enough'* ]] && t_ok || t_bad "$out" ;; *) t_bad "$out" ;; esac
+t_case 'clear old: a mix of one cleared and one skipped shows both'
+mkws $C 40
+out="$(tidy_clear_old 2>&1 <<<y)"
+case "$out" in *'Cleared 1 test folders'*'1 left alone: still in use by a chat'*) t_ok ;; *) t_bad "$out" ;; esac
+t_case 'clear old: the skipped folder is still there, the cleared one is gone'
+[ -d "$root/$A" ] && [ ! -d "$root/$C" ] && t_ok || t_bad 'wrong folders'
+wipe_ws
+t_case 'clear old: no old folders still says "Nothing is old enough to clear."'
+mkws $B 1
+out="$(tidy_clear_old 2>&1)"
+assert_contains "$out" 'Nothing is old enough to clear.'
+t_case 'clear old: a recent folder held by a chat is not reported as skipped'
+hold_lock $B
+out="$(tidy_clear_old 2>&1)"
+assert_not_contains "$out" 'left alone'
+wipe_ws
+
 # The three-way choice: Ask me first / Do it for me / Off (nothing is cleared).
 raw_tidy() { grep -E '^TIDY=' "$(config_file)" | tail -n 1; }
 ws_names() { find "$root" -mindepth 1 -maxdepth 1 -name '2*' -printf '%f\n' | sort; }

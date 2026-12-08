@@ -73,15 +73,54 @@ _tidy_finish() {
     for line in "${SPACE_LEFT_ALONE[@]}"; do ui_note "  Left alone: $line"; done
 }
 
+# TIDY_SKIPPED = one "N left alone: reason" line per distinct reason, for test
+# folders that ended over a week ago but fail a safety check right now.
+_tidy_old_skipped() {
+    local ws ended cutoff reason i
+    local -a reasons=() counts=()
+    TIDY_SKIPPED=()
+    cutoff=$(( $(_scratch_now) - SPACE_OLD_DAYS * 86400 ))
+    scratch_list
+    scratch_scan_begin
+    for ws in "${SCRATCH_PATHS[@]}"; do
+        ended="$(scratch_ended_epoch "$ws")" || continue
+        [ "$ended" -lt "$cutoff" ] || continue
+        scratch_check "$ws" && continue
+        reason="$SCRATCH_WHY"
+        for i in "${!reasons[@]}"; do
+            [ "${reasons[i]}" = "$reason" ] && { counts[i]=$((counts[i] + 1)); continue 2; }
+        done
+        reasons+=("$reason")
+        counts+=(1)
+    done
+    scratch_scan_end
+    for i in "${!reasons[@]}"; do TIDY_SKIPPED+=("${counts[i]} left alone: ${reasons[i]}"); done
+}
+
+_tidy_say_skipped() {
+    local line
+    for line in "${TIDY_SKIPPED[@]}"; do ui_note "  $line"; done
+}
+
 tidy_clear_old() {
     local -a todo
     space_plan
     todo=("${SPACE_PLAN[@]}")
-    if [ "${#todo[@]}" -eq 0 ]; then ui_note 'Nothing is old enough to clear.'; return 0; fi
+    _tidy_old_skipped
+    if [ "${#todo[@]}" -eq 0 ]; then
+        if [ "${#TIDY_SKIPPED[@]}" -gt 0 ]; then
+            ui_note 'Nothing could be cleared just now.'
+            _tidy_say_skipped
+        else
+            ui_note 'Nothing is old enough to clear.'
+        fi
+        return 0
+    fi
     ui_say 'These test folders are old enough to clear:'
     _tidy_list "${todo[@]}"
-    ui_confirm "Clear these ${#todo[@]}?" n || { ui_note 'Nothing was cleared.'; return 0; }
+    ui_confirm "Clear these ${#todo[@]}?" n || { ui_note 'Nothing was cleared.'; _tidy_say_skipped; return 0; }
     _tidy_finish "${todo[@]}"
+    _tidy_say_skipped
 }
 
 tidy_clear_all() {

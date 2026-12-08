@@ -66,7 +66,7 @@ You should see a window with a blinking cursor. Do not choose "Run as administra
 $f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
 ```
 
-It downloads the setup to a fresh file, checks it is complete, and only then runs it. If the download fails you see `Setup could not start` and nothing runs.
+It downloads the setup to a fresh file and checks that the file reads properly before it runs it. That check cannot tell if the last few lines are missing. Later, the Linux installer it fetches must end with its end marker, or the setup stops and says "The installer file looks cut off". If the download fails you see `Setup could not start` and nothing runs.
 
 You should see `Son of Anton: setup for Windows` and `Step 1 of 6`, with green `[ok]` lines as each part finishes.
 
@@ -97,7 +97,7 @@ You should see `Son of Anton: installer`, then a list of small helpers it wants 
 - If it asks for your password, type it and press Enter. Nothing shows while you type. That is normal.
 - When it finishes it opens Son of Anton and starts [the first-time setup](#the-first-time-you-open-it).
 
-The line downloads the installer to a fresh file, checks it is complete, and only then runs it.
+The line downloads the installer to a fresh file and checks that the file reads properly before it runs it. The installer then checks that its last line, an end marker, is there. If it is missing, the download was cut short, and the installer does nothing and tells you to download it again. Running the installer again does the same check.
 
 If `curl` is not found, run `sudo apt install curl` (or the same with your system's installer) and try Step 2 again.
 
@@ -129,7 +129,8 @@ Son of Anton sometimes says "Please run the Son of Anton installer again." This 
 Six short steps, shown as `Step 1 of 6` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
 
 - **Your name:** Enter takes the name shown. Esc skips it.
-- **GitHub and Your brain:** choose `Not now` to skip, or `0` to go back to the previous step.
+- **GitHub:** choose `Not now` to skip it, or `0` to go back to the previous step.
+- **Your brain:** `Not now` keeps your notes on this computer only. It still makes a brain here, so the next steps can work. `0` goes back to the previous step.
 - **How your AI talks:** Enter saves what is shown and carries on. `0` goes back to the previous step. It has no skip choice, but it waits by itself if you have no brain yet.
 - **Your first AI:** pick one, or press `0` to say not now.
 - **A shortcut:** Enter says yes, `n` says no.
@@ -156,7 +157,16 @@ You only do this once.
 | `S` | Settings | Add an AI, GitHub sign-in, brain, careful mode and more. |
 | `0` | Close | Leaves the menu. |
 
-After 1 to 5 it asks which AI (skipped if you only have one) and which model. Press Enter to take the suggestion. Every question can be backed out of with `0` or Esc.
+What each item asks you first:
+
+- **1 New chat:** which AI (skipped if only one can do it), then which model (skipped if the AI offers only one).
+- **2 Carry on:** neither. It names the last chat and reopens it with the AI and model it used, once you say yes to "Open it?". Only if there is no record of a last chat does it ask which AI.
+- **3 Older chats:** which AI (skipped if only one can do it), then which chat. It does not ask for a model.
+- **4 Work on a project:** which project, then which AI and model.
+- **5 Pair up:** your main AI and a second AI, then the model for the main one.
+- **6 Helpers:** see [Helpers and messages](#helpers-and-messages).
+
+Press Enter to take the suggestion. Every question can be backed out of with `0` or Esc.
 
 **Settings** (press `S`) has these rows:
 
@@ -305,7 +315,7 @@ AIs like to try things out. They download code, make test copies and build trial
 **Ask, automatic and off.** The setting starts on ask. Automatic clears the same things for you when you open Son of Anton, and tells you what it cleared. It goes for folders that ended over a week ago first, and only goes further if the total is over the limit. With Off it never asks and never clears a test folder that has anything in it. An empty one is still removed when its chat ends, and you can still clear folders yourself in Tidy up. The low space warning still shows. You choose between them on the Tidy up screen (Clear automatically): Ask me first is ask, Do it for me is automatic, and Off (nothing is cleared) is off.
 
 **The Tidy up screen.** Press `S`, then `T`. It shows the free space and how many test folders there are. Its rows:
-- **Clear old test folders.** Clears chats that ended over 7 days ago, and the next oldest if the total is still over the limit. The screen says "a week old, or over the limit". It shows what it would clear and asks first.
+- **Clear old test folders.** Clears chats that ended over 7 days ago, and the next oldest if the total is still over the limit. The screen says "a week old, or over the limit". It shows what it would clear and asks first. If an old folder fails a safety check, it says so afterwards, with a count for each reason, such as "1 left alone: still in use by a chat".
 - **Clear everything not in use.** Includes recent ones. It asks first and the answer starts as No.
 - **Clear automatically.** Opens a choice of three: Ask me first, Do it for me and Off (nothing is cleared). The current one is marked, Enter keeps it and `0` goes back.
 - **What else is using space.** Only shows, never clears. It lists extra work folders that git keeps for your projects, your own items over 7 days old in `/tmp` (the computer's temporary folder), and the summary from Docker (a tool some projects use to run software in its own box) if Docker is installed. Son of Anton never deletes any of these.
@@ -463,7 +473,7 @@ Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubuserconte
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e.Count
 powershell -NoProfile -ExecutionPolicy Bypass -File $f -DryRun
 ```
-Stop if the download errors, or if the number printed on the third line is not `0` (the file is cut off or damaged). Keep the same PowerShell window so `$f` still names the file. After a restart or in a new window `$f` no longer exists: repeat this download step first.
+Stop if the download errors, or if the number printed on the third line is not `0` (the file does not read properly). Keep the same PowerShell window so `$f` still names the file. After a restart or in a new window `$f` no longer exists: repeat this download step first.
 Expect `DRY RUN:` lines, six steps (`Step 6 of 6`), and `That was a dry run. Nothing was changed.` A dry run changes nothing and reports what it found (Windows build, whether WSL and Ubuntu are present, which Linux user Ubuntu starts as).
 
 **2. Run it for real.**
