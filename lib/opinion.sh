@@ -43,7 +43,7 @@ _opinion_word() {
 _opinion_folder() {
     OP_SLUG='' OP_NAME=brain
     case "$OP_PROJECT" in
-        '') OP_DIR="$(brain_dir)" ;;
+        '') OP_DIR="$(brain_root)" || { brain_gone_say >&2; return 2; } ;;
         /*) OP_DIR="$OP_PROJECT"; OP_NAME="$(_opinion_word "${OP_PROJECT##*/}")" ;;
         *)
             slug_ok "$OP_PROJECT" || { printf 'Project names use small letters, digits and dashes.\n' >&2; return 2; }
@@ -89,7 +89,7 @@ _opinion_dest_ok() {
     local root real
     [ -e "$OP_OUT" ] || [ -L "$OP_OUT" ] || return 0
     [ -f "$OP_OUT" ] || return 1
-    root="$(resolve_path "$(brain_dir)")" || return 1
+    root="$(brain_canonical)" || return 1
     real="$(resolve_path "$OP_OUT")" || return 1
     path_inside "$real" "$root"
 }
@@ -97,13 +97,15 @@ _opinion_dest_ok() {
 # Under lock "brain": check the folder and the answer path, make the
 # temporary answer file, and record this opinion as activity in the brain.
 _opinion_prepare() {
+    local root
     OP_HANDOFF="$(brain_subdir_check handoff)" || return 2
     mkdir -p "$OP_HANDOFF" || return 2
     OP_HANDOFF="$(brain_subdir_check handoff)" || return 2
     OP_OUT="$OP_HANDOFF/OPINION-$OP_NAME.md"
     _opinion_dest_ok || return 3
     OP_TMP="$(mktemp "$OP_HANDOFF/.opinion.XXXXXX")" || return 2
-    chat_register "$BASHPID" "$(brain_dir)" "$OP_AI" || return 2
+    root="$(brain_root)" || return 2
+    chat_register "$BASHPID" "$root" "$OP_AI" || return 2
 }
 
 # Move FROM onto TO as a file, never into a folder. GNU mv has -T; where it

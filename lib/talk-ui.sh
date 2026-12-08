@@ -73,6 +73,7 @@ talk_screen() {
         [ "$mode" = settings ] && ui_note 'A change shows in your next new chat. A chat you carry on keeps what it had.'
         _talk_rows "$mode"
         UI_MENU_DEFAULT=D UI_MENU_BACK=0 ui_menu 'How should your AI talk to you?' "${TALK_ROWS[@]}"
+        [ "$UI_CHOICE" = 0 ] || brains_window_guard || return 1
         case "$UI_CHOICE" in
             0) ui_note 'Nothing was changed.'; return 1 ;;
             D) _talk_done; return $? ;;
@@ -89,7 +90,8 @@ talk_screen() {
 # Settings, "How your AI talks".
 talk_settings() {
     local dir
-    dir="$(brain_dir)"
+    brains_window_guard || return 0
+    dir="$(brain_root)" || { brain_gone_say; return 0; }
     if [ ! -d "$dir" ]; then
         ui_warn 'Your brain is not set up yet. Choose Brain in Settings first.'
         return 0
@@ -101,7 +103,7 @@ talk_settings() {
 
 # Wizard step, right after the brain is linked or made.
 talk_setup_step() {
-    if [ ! -d "$(brain_dir)" ]; then
+    if [ ! -d "$(brain_root)" ]; then
         ui_note 'Your brain is not set up yet, so this has to wait.'
         return 1
     fi

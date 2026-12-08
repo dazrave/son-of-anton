@@ -14,7 +14,7 @@ _helper_brief() {
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
-        "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" \
+        "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" \
         "AI_NAME=$(provider_call "$2" label)" "TODAY=$(date +%Y-%m-%d)"
 }
 

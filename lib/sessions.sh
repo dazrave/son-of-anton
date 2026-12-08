@@ -15,7 +15,12 @@ SOA_BRAIN_LOCK_WAIT="${SOA_BRAIN_LOCK_WAIT:-30}"
 history_file() { printf '%s/history.tsv\n' "$(state_dir)"; }
 
 # The current brain as stored in history (links resolved).
-brain_canonical() { resolve_path "$(brain_dir)"; }
+# Fails (no output) when this window has no brain folder: never "here".
+brain_canonical() {
+    local d
+    d="$(brain_root)" || return 1
+    resolve_path "$d"
+}
 
 _role_ok() {
     local r
@@ -127,13 +132,14 @@ brief_render() {
 # is added; with no message of its own a short generic line is shown. Callers
 # just return when this fails.
 session_build() {
-    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" careful rc errfile
+    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" careful rc errfile cwd
     shift 5
     careful="$(config_get CAREFUL)"
+    cwd="$(brain_root)" || { brain_gone_say; return 1; }
     SOA_EXTRA_OPTS=()
     remote_args_for "$ai" && SOA_EXTRA_OPTS=("${SOA_ARGS[@]}")
     errfile="$(mktemp "${TMPDIR:-/tmp}/soa-build.XXXXXX")" || errfile=/dev/null
-    provider_call "$ai" command "$action" "$careful" "$model" "$(brain_dir)" "$chat_id" "$prompt" "$@" 2>"$errfile"
+    provider_call "$ai" command "$action" "$careful" "$model" "$cwd" "$chat_id" "$prompt" "$@" 2>"$errfile"
     rc=$?
     SOA_EXTRA_OPTS=()
     _session_build_say "$rc" "$errfile"
@@ -222,13 +228,15 @@ changed_files_since() {
 # session_after AI ENTRY_ID STARTED CHAT_ID: save an id found afterwards
 # (only when exactly one chat fits), then print a one-line summary.
 session_after() {
-    local ai="$1" entry="$2" started="$3" chat_id="$4" n label
-    if [ -z "$chat_id" ] && [ -n "$entry" ]; then
-        chat_id="$(provider_call "$ai" chat_since "$(brain_dir)" "$started" 2>/dev/null)"
+    local ai="$1" entry="$2" started="$3" chat_id="$4" n label dir
+    dir="$(brain_root)" || dir=''
+    if [ -z "$chat_id" ] && [ -n "$entry" ] && [ -n "$dir" ]; then
+        chat_id="$(provider_call "$ai" chat_since "$dir" "$started" 2>/dev/null)"
         [ -n "$chat_id" ] && history_set_chat_id "$entry" "$chat_id"
     fi
     label="$(provider_call "$ai" label)"
-    n="$(changed_files_since "$(brain_dir)" "$started")"
+    n=0
+    [ -z "$dir" ] || n="$(changed_files_since "$dir" "$started")"
     case "$n" in
         0) ui_say "Back from $label." ;;
         1) ui_tick "Nice work. 1 note changed in your brain." ;;

@@ -10,7 +10,7 @@ remote_args_for() {
     SOA_ARGS=()
     remote_enabled || return 1
     provider_can "$ai" remote && provider_has "$ai" remote_args || return 1
-    name="$(config_get BRAIN_NAME) $(date '+%d %b %H:%M')"
+    name="$(brain_name) $(date '+%d %b %H:%M')"
     provider_call "$ai" remote_args "$name"
 }
 

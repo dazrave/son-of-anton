@@ -1,0 +1,23 @@
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║                            My Notes                            ║
+  ╚════════════════════════════════════════════════════════════════╝
+                             son of anton
+
+  Good morning, Sam.
+
+  ╔════════════════════════════════════════════════════════════════╗
+  ║  What would you like to do?                                    ║
+  ╠════════════════════════════════════════════════════════════════╣
+  ║   [1]  New chat                start fresh                     ║
+  ║   [2]  Carry on                pick up the last chat           ║
+  ║   [3]  Older chats             open any earlier chat           ║
+  ║   [4]  Work on a project       the AI reads up first           ║
+  ║   [5]  Pair up                 a second AI checks the work     ║
+  ║   [6]  Helpers                 AIs that wait for your messages ║
+  ║                                                                ║
+  ║   [S]  Settings                                                ║
+  ║   [0]  Close                                                   ║
+  ╚════════════════════════════════════════════════════════════════╝
+
+  > 0

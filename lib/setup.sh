@@ -64,6 +64,7 @@ setup_wizard() {
 settings_menu() {
     local -a rows
     while :; do
+        brains_window_guard || return 0
         printf '\n'
         rows=()
         # Only shown when the keys lane is installed.
@@ -83,6 +84,7 @@ settings_menu() {
             '8|Update now|launcher and AIs' \
             "${rows[@]}" \
             '' '0|Back|' || return 0
+        [ "$UI_CHOICE" = 0 ] || brains_window_guard || return 0
         case "$UI_CHOICE" in
             1) setup_ai_add ;;
             2) setup_github_settings ;;
@@ -111,7 +113,20 @@ settings_projects_home() {
     ui_ask 'Where should projects be kept?' "$(config_get PROJECTS_HOME)" || return 0
     dir="${UI_ANSWER/#\~/$HOME}"
     case "$dir" in /*) ;; *) ui_warn 'Please give a full folder path, starting with /'; return 0 ;; esac
-    config_set PROJECTS_HOME "$dir" && ui_tick "Projects will be kept in $dir"
+    config_set PROJECTS_HOME "$dir" || return 0
+    ui_tick "Projects will be kept in $dir"
+    _projects_home_brain_note "$dir"
+}
+
+# "Your brain stays where it is" only when it is news: more than one brain, or
+# the brain's folder is not inside the new Projects folder. A person with one
+# brain inside it sees nothing new.
+_projects_home_brain_note() {
+    local home="$1" bdir
+    bdir="$(brain_root)" || return 0
+    [ -n "$bdir" ] || return 0
+    if [ "$(brains_count)" -lt 2 ] && path_inside "$bdir" "$home"; then return 0; fi
+    ui_note "Your brain stays where it is: $bdir"
 }
 
 # What each ready AI may do without asking in MODE, in chats and as a second opinion.

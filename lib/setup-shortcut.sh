@@ -90,7 +90,7 @@ setup_shortcut_step() {
         ui_note 'You can still open any terminal window and type soa.'
         return 1
     fi
-    name="$(config_get BRAIN_NAME)"
+    name="$(brain_name)"
     ui_confirm "Make a shortcut called \"$name\" in your apps menu?" y || {
         ui_note 'No shortcut made. Open a terminal and type soa whenever you like.'
         return 1

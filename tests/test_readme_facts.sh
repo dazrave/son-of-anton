@@ -704,7 +704,7 @@ shortcut_label_check() {   # prints the Name= line of the shortcut the real step
     # shellcheck disable=SC2030
     ( export SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm
       if [ -n "${1:-}" ]; then
-          sed 's/name="\$(config_get BRAIN_NAME)"/name="$(soa_name)"/' "$SOA_ROOT/lib/setup-shortcut.sh" >"$T_TMP/shortcut-copy.sh"
+          sed 's/name="\$(brain_name)"/name="$(soa_name)"/' "$SOA_ROOT/lib/setup-shortcut.sh" >"$T_TMP/shortcut-copy.sh"
           # shellcheck source=/dev/null
           source "$T_TMP/shortcut-copy.sh"
       fi
