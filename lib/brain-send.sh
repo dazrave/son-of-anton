@@ -284,7 +284,7 @@ _brain_review_all() {
     for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
         _brain_review_commit "$dir" "${BRAIN_OUT_COMMITS[i]}"
     done
-    if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop; return 1; fi
+    if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop send; return 1; fi
     _brain_show_outgoing "$dir" "$saved"
     if [ "${#BRAIN_OUT_PRIVATE[@]}" -gt 0 ]; then
         ui_warn 'Something waiting to be sent looks private (a password or key), so nothing was sent:'
@@ -335,7 +335,12 @@ _brain_push_checked() {
         ui_warn 'An AI started working in your brain while you were deciding, so nothing was sent. Please try again when it has finished.'
         return 1
     fi
-    if ! _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE" || [ "$BRAIN_DEST_RAW" != "$BRAIN_APPROVED_RAW" ]; then
+    if ! _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE"; then
+        if [ "$BRAIN_DEST_WHY" = concrete ]; then _brain_explain_no_dest; return 1; fi
+        ui_warn 'The GitHub address changed while you were deciding, so nothing was sent. Please try again.'
+        return 1
+    fi
+    if [ "$BRAIN_DEST_RAW" != "$BRAIN_APPROVED_RAW" ]; then
         ui_warn 'The GitHub address changed while you were deciding, so nothing was sent. Please try again.'
         return 1
     fi

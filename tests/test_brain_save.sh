@@ -738,17 +738,20 @@ assert_eq "$(_brain_addr_concrete "$BR" https://github.com/o/n.git && echo ok)$(
 new_world
 git init -q --bare "$T_TMP/swap.git"
 printf 'x\n' >"$BR/notes/daily/late.md"
-swap_calls=0
-swap_addr() {
-    swap_calls=$((swap_calls + 1))
-    [ "$swap_calls" -eq 2 ] || return 0
-    git -C "$BR" remote add swap "$T_TMP/swap.git"
-    git -C "$BR" config remote.origin.url swap
-}
-t_case 'name: swapping the address for a link name while deciding sends nothing'
-out="$(save_hooked swap_addr 'yy')"
-assert_contains "$out" 'changed while you were deciding'
+# Under the lock, with the approved address string unchanged, a link whose
+# NAME is that same string appears (git would then use that link's addresses).
+# An absolute folder cannot be a link name, so a web address is used here and
+# the check at the lock is called directly.
+SAME='https://example.invalid/x.git'
+git -C "$BR" config remote.origin.url "$SAME"
+git -C "$BR" config "remote.$SAME.url" "$T_TMP/swap.git"
+BRAIN_DEST_REMOTE=origin BRAIN_APPROVED_RAW="$SAME"
+out="$(_brain_push_checked "$BR" "$(git -C "$BR" rev-parse HEAD)" 2>&1)"
+t_case 'name: a link named like the approved address, added while deciding, sends nothing'
 assert_eq "$(git -C "$T_TMP/swap.git" rev-parse --verify -q main >/dev/null && echo got)" ''
+t_case 'name: and it was the full-address check that stopped it, not the changed-address guard'
+assert_contains "$out" 'not a full address'
+assert_not_contains "$out" 'changed while you were deciding'
 
 # ---- Git LFS is not supported ----
 LFS_PTR='version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n'
@@ -758,6 +761,8 @@ before="$(count)"
 out="$(save 'yy')"
 t_case 'lfs: a pointer file in todays notes is stopped with the plain message'
 assert_contains "$out" 'keeps some large files in a separate store'
+t_case 'lfs: at save time it says nothing was saved or sent'
+assert_contains "$out" 'Nothing was saved or sent.'
 t_case 'lfs: nothing was committed'
 assert_eq "$(count)" "$before"
 t_case 'lfs: nothing was sent'
@@ -779,6 +784,9 @@ printf 'plain\n' >"$BR/notes/daily/ok.md"
 out="$(save 'yy')"
 t_case 'lfs: a pointer in an earlier unsent save stops the send'
 assert_contains "$out" 'keeps some large files in a separate store'
+t_case 'lfs: at send time it says todays notes are saved but nothing was sent'
+assert_contains "$out" "Today's notes are saved on this computer, but nothing was sent."
+assert_not_contains "$out" 'Nothing was saved or sent.'
 t_case 'lfs: and nothing reached the other place'
 assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$OTHER" rev-parse HEAD)"
 
@@ -789,24 +797,55 @@ t_case 'lfs: an ordinary brain is not affected'
 assert_not_contains "$out" 'separate store'
 assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
 
+# CRLF and legacy pointers, in todays notes and in an earlier unsent save.
+OID='oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393'
+for kind in crlf legacy; do
+    if [ "$kind" = crlf ]; then ptr="version https://git-lfs.github.com/spec/v1\r\n$OID\r\nsize 9\r\n"
+    else ptr="version https://hawser.github.com/spec/v1\n$OID\nsize 9\n"; fi
+    new_world
+    printf '%b' "$ptr" >"$BR/notes/daily/big.md"
+    before="$(count)"
+    out="$(save 'yy')"
+    t_case "lfs: a $kind pointer in todays notes is stopped"
+    assert_contains "$out" 'keeps some large files in a separate store'
+    assert_eq "$(count)" "$before"
+    new_world
+    printf '%b' "$ptr" >"$BR/notes/daily/big.md"
+    git -C "$BR" add notes/daily/big.md && git -C "$BR" -c core.hooksPath=/dev/null commit -q --no-verify -m earlier
+    printf 'plain\n' >"$BR/notes/daily/ok.md"
+    out="$(save 'yy')"
+    t_case "lfs: a $kind pointer in an earlier unsent save is stopped"
+    assert_contains "$out" 'keeps some large files in a separate store'
+    assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$OTHER" rev-parse HEAD)"
+done
+new_world
+printf 'The pointer line is: version https://git-lfs.github.com/spec/v1\nnothing else\n' >"$BR/notes/daily/about.md"
+printf 'version https://git-lfs.github.com/spec/v1\njust a note that starts like one\n' >"$BR/notes/daily/starts.md"
+out="$(save 'yy')"
+t_case 'lfs: a note that merely mentions the pointer line is not stopped'
+assert_not_contains "$out" 'separate store'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+
 # ---- Brain settings shows the same destination the send would use ----
+settings_out() { printf '0\n' | brain_settings 2>&1; }
+config_set BRAIN_NAME 'test brain'
 new_world
 git -C "$BR" remote rename origin backup >/dev/null 2>&1
 git -C "$BR" branch --unset-upstream 2>/dev/null
-t_case 'status: a brain whose only link is another name shows that address'
-assert_contains "$(_brain_dest_line "$BR")" "$ORIGIN"
+t_case 'status: settings shows the address of a brain whose only link has another name'
+assert_contains "$(settings_out)" "Set to send to: $ORIGIN"
 new_world
 git -C "$BR" remote add second "$T_TMP/second.git"
 git -C "$BR" branch --unset-upstream 2>/dev/null
-t_case 'status: with several links and no default it says it will ask'
-assert_contains "$(_brain_dest_line "$BR")" 'ask you which one'
+t_case 'status: settings, with several links and no default, says it will ask'
+assert_contains "$(settings_out)" 'Set to send to: more than one place is saved, so I will ask you which one'
 new_world
 git -C "$BR" config remote.origin.url somewhere
-t_case 'status: a link that is not a full address is not shown as fine'
-assert_contains "$(_brain_dest_line "$BR")" 'not sure'
+t_case 'status: settings does not show a link that is not a full address as fine'
+assert_contains "$(settings_out)" 'Set to send to: not sure'
 new_world
 git -C "$BR" remote remove origin
-t_case 'status: no link at all says nowhere'
-assert_contains "$(_brain_dest_line "$BR")" 'nowhere'
+t_case 'status: settings with no link at all says nowhere'
+assert_contains "$(settings_out)" 'Set to send to: nowhere'
 
 t_finish

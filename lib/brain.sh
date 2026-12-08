@@ -478,29 +478,55 @@ _brain_save_ready() {
 
 # Large files kept in a separate store (Git LFS) cannot be saved or sent here:
 # hooks are off, so the store would never be filled and the send would break
-# the brain for everyone else.
+# the brain for everyone else. MODE is save (nothing happened yet) or send
+# (today's notes were already saved here).
 _brain_lfs_stop() {
-    ui_warn 'This brain keeps some large files in a separate store, which Save my notes cannot send. Nothing was saved or sent. Use your usual git tool for this brain.'
+    local tail_msg='Nothing was saved or sent.'
+    [ "${1:-save}" = send ] && tail_msg="Today's notes are saved on this computer, but nothing was sent."
+    ui_warn "This brain keeps some large files in a separate store, which Save my notes cannot send. $tail_msg Use your usual git tool for this brain."
 }
 
-# 0 = this blob is an LFS pointer (a tiny file starting with the LFS line).
+# 0 = the text on stdin is an LFS pointer: the first line (a trailing carriage
+# return ignored) is the current or the older version line, and a line starting
+# "oid sha256:" follows. The caller has already checked the size.
+_brain_lfs_pointer_stream() {
+    local line first=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        if [ "$first" = 1 ]; then
+            first=0
+            case "$line" in
+                'version https://git-lfs.github.com/spec/v1' | 'version https://hawser.github.com/spec/v1') ;;
+                *) return 1 ;;
+            esac
+        elif [[ "$line" == 'oid sha256:'* ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# 0 = this saved blob is an LFS pointer (a tiny file of that shape).
 _brain_blob_is_lfs() {
-    local dir="$1" id="$2" first=''
-    [ "$(git -C "$dir" cat-file -s "$id" 2>/dev/null || echo 99999)" -le 1024 ] || return 1
-    IFS= read -r first < <(git -C "$dir" cat-file -p "$id" 2>/dev/null)
-    [ "$first" = 'version https://git-lfs.github.com/spec/v1' ]
+    local dir="$1" id="$2"
+    [ "$(git -C "$dir" cat-file -s "$id" 2>/dev/null || echo 99999)" -lt 1024 ] || return 1
+    git -C "$dir" cat-file -p "$id" 2>/dev/null | _brain_lfs_pointer_stream
+}
+
+# 0 = this file on disk is an LFS pointer.
+_brain_file_is_lfs() {
+    local f="$1"
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    [ "$(wc -c <"$f" 2>/dev/null || echo 99999)" -lt 1024 ] || return 1
+    _brain_lfs_pointer_stream <"$f"
 }
 
 # 0 = one of the files about to be saved is an LFS pointer or has an LFS rule.
 _brain_save_has_lfs() {
-    local dir="$1" i p first attr val
+    local dir="$1" i p attr val
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
         p="${BRAIN_SAVE_FILES[i]}"
-        if [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ]; then
-            first=''
-            IFS= read -r first <"$dir/$p" 2>/dev/null
-            [ "$first" = 'version https://git-lfs.github.com/spec/v1' ] && return 0
-        fi
+        _brain_file_is_lfs "$dir/$p" && return 0
         val="$(git -C "$dir" check-attr filter -- "$p" 2>/dev/null)"
         attr="${val##*: }"
         [ "$attr" = lfs ] && return 0
