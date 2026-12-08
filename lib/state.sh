@@ -4,12 +4,29 @@
 
 state_dir() { printf '%s\n' "${SOA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/son-of-anton}"; }
 
+# soa_num VALUE MIN MAX DEFAULT: prints VALUE when it is plain digits (1 to 9,
+# checked with a pattern BEFORE any arithmetic) and lies within MIN..MAX,
+# otherwise DEFAULT. Text such as 'a[$(command)]' never reaches arithmetic.
+# MIN, MAX and DEFAULT are the caller's own numbers, never outside text.
+soa_num() {
+    local v="$1"
+    if [[ $v =~ ^[0-9]{1,9}$ ]]; then
+        v=$((10#$v))
+        if [ "$v" -ge "$2" ] && [ "$v" -le "$3" ]; then printf '%s' "$v"; return 0; fi
+    fi
+    printf '%s' "$4"
+}
+
+# _soa_lock_wait VALUE: a lock wait in seconds: 0 to 999999, else 30.
+_soa_lock_wait() { soa_num "$1" 0 999999 30; }
+
 # soa_with_lock NAME WAIT_SECONDS COMMAND [ARGS...]
 # Runs COMMAND while holding the named lock. Returns 75 if the lock stayed busy.
 # Nothing COMMAND starts inherits the lock: a helper that lives on after it
 # (a git credential cache, a background tidy-up) can never keep it.
 soa_with_lock() {
-    local name="$1" wait_s="$2" dir lockfile
+    local name="$1" wait_s dir lockfile
+    wait_s="$(_soa_lock_wait "$2")"
     shift 2
     dir="$(state_dir)/locks"
     mkdir -p "$dir" || return 1
@@ -29,7 +46,8 @@ soa_with_lock() {
 # in SOA_LOCK_KEEPERS while the command runs (newest last).
 SOA_LOCK_KEEPERS=()
 _soa_flock_run() {
-    local lockfile="$1" wait_s="$2" me="$BASHPID" rfd keeper rc
+    local lockfile="$1" wait_s me="$BASHPID" rfd keeper rc
+    wait_s="$(_soa_lock_wait "$2")"
     local -a how=(-w "$wait_s")
     shift 2
     [ "$wait_s" = 0 ] && how=(-n)
@@ -59,24 +77,41 @@ _soa_flock_run() {
 # holder is written in that same step.
 
 # _soa_proc_start PID: when that process started, as one line, or nothing when
-# it is gone (or this cannot be told).
+# it is gone (or this cannot be told). Where /proc exists, field 22 of
+# /proc/PID/stat (read after the last ")", so a command name with spaces or ")"
+# cannot shift the fields): it is exact and the same on every read. Otherwise
+# ps -o lstart= normalised (runs of spaces squeezed to one, ends trimmed). ps
+# is only the fallback because its lstart is worked out from the clock and
+# can differ by a second or two between two reads of the same process.
+# keep identical to _soa_proc_start in install.sh
 _soa_proc_start() {
-    local out
+    local out stat IFS=' '
     local -a parts
-    out="$(ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+    case "$1" in '' | *[!0-9]*) return 0 ;; esac
+    if { read -r stat <"/proc/$1/stat"; } 2>/dev/null; then
+        read -r -a parts <<<"${stat##*) }"
+        if [ -n "${parts[19]:-}" ]; then printf '%s' "${parts[19]}"; return 0; fi
+    fi
+    out="$(ps -o lstart= -p "$1" 2>/dev/null)" || out=''
     read -r -a parts <<<"$out"
     printf '%s' "${parts[*]}"
+    return 0
 }
 
 # Is the holder named by OWNER certainly gone? Anything unclear counts as alive.
+# With a start time: gone when the process now has another start, or none and
+# cannot be signalled. With no start time recorded (none could be read): gone
+# when the process cannot be signalled.
 _soa_lock_owner_gone() {
     local pid="${1%% *}" start now
     start="${1#"$pid"}"
     start="${start# }"
-    [[ "$pid" =~ ^[0-9]+$ ]] && [ -n "$start" ] || return 1
-    command -v ps >/dev/null 2>&1 || return 1
-    now="$(_soa_proc_start "$pid")"
-    [ "$now" != "$start" ]
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    if [ -n "$start" ]; then
+        now="$(_soa_proc_start "$pid")"
+        if [ -n "$now" ]; then [ "$now" != "$start" ]; return; fi
+    fi
+    ! kill -0 "$pid" 2>/dev/null
 }
 
 # Take over LOCK from a holder that is gone. Only one waiter may do it for a
@@ -89,7 +124,7 @@ _soa_lock_take_over() {
     if ! mkdir "$mark" 2>/dev/null; then
         # A waiter killed half way through leaves its folder behind: after a
         # minute it is cleared (taking over takes a moment, never a minute).
-        [ -n "$(find "$mark" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$mark" 2>/dev/null
+        [ -n "$(find "$mark" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$mark" 2>/dev/null && return 0
         return 1
     fi
     [ "$(readlink "$lock" 2>/dev/null)" = "$owner" ] && rm -f "$lock"
@@ -98,9 +133,11 @@ _soa_lock_take_over() {
 }
 
 _soa_mkdir_lock() {
-    local lock="$1" wait_s="$2" tries me owner rc takeovers=0
+    local lock="$1" wait_s tries me owner rc takeovers=0 self="$BASHPID"
+    wait_s="$(_soa_lock_wait "$2")"
     shift 2
-    me="$BASHPID $(_soa_proc_start "$BASHPID")"
+    # (self is read here: inside $(...) BASHPID would be the substitution's own process)
+    me="$self $(_soa_proc_start "$self")"
     tries=$((wait_s * 10))
     # A real folder here is a lock left by an older version: wait for it as before.
     until { [ ! -d "$lock" ] || [ -L "$lock" ]; } && ln -sn "$me" "$lock" 2>/dev/null; do
@@ -182,7 +219,8 @@ ai_active_in() {
 # keyboard; on time-out the whole group gets TERM, then KILL after 2 s.
 # Returns the command's status, or 124 when the time ran out.
 run_limited() {
-    local secs="$1" pid watcher rc flag had_m=0
+    local secs pid watcher rc flag had_m=0
+    secs="$(soa_num "$1" 1 86400 20)"
     shift
     flag="$(mktemp)" && rm -f "$flag"
     [[ "$-" == *m* ]] && had_m=1

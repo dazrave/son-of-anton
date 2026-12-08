@@ -114,4 +114,153 @@ assert_eq "$(cat "$T_TMP/wins" 2>/dev/null)|$((r1 + r2))" 'x|75'
 t_case 'no flock: the status of the command comes back'
 nf soa_with_lock brain 1 sh -c 'exit 7'; assert_rc $? 7
 
+# ---- wait values are never used in arithmetic as text -----------------------
+t_case 'wait: a wait argument that is code runs nothing (no flock)'
+rm -f "$T_TMP/X"
+nf soa_with_lock brain 'a[$(touch "$T_TMP/X")]' true; rc=$?
+[ ! -e "$T_TMP/X" ] && assert_rc "$rc" 0 || t_bad 'the wait text was run'
+
+t_case 'wait: SOA_BRAIN_LOCK_WAIT that is code runs nothing (no flock)'
+rm -f "$T_TMP/X"
+SOA_BRAIN_LOCK_WAIT='a[$(touch "$T_TMP/X")]'
+nf soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" true; rc=$?
+[ ! -e "$T_TMP/X" ] && assert_rc "$rc" 0 || t_bad 'the wait text was run'
+SOA_BRAIN_LOCK_WAIT=30
+
+t_case 'wait: code as the wait runs nothing (flock, if present)'
+rm -f "$T_TMP/X"
+soa_with_lock brain 'a[$(touch "$T_TMP/X")]' true; rc=$?
+[ ! -e "$T_TMP/X" ] && assert_rc "$rc" 0 || t_bad 'the wait text was run'
+
+t_case 'wait: 08 and 007 are plain numbers (not octal)'
+nf soa_with_lock brain 08 true; rc=$?
+nf soa_with_lock brain 007 true; assert_rc "$((rc + $?))" 0
+
+t_case 'soa_num: plain numbers in range stay, everything else is the default'
+assert_eq "$(soa_num 5 0 10 7)|$(soa_num 0 0 10 7)|$(soa_num 11 0 10 7)|$(soa_num -1 0 10 7)|$(soa_num '' 0 10 7)|$(soa_num 1.5 0 10 7)|$(soa_num 000000009 0 99 7)|$(soa_num 1234567890 0 9999999999 7)|$(soa_num 'a[$(touch "$T_TMP/X")]' 0 10 7)" '5|0|7|7|7|7|9|7|7'
+
+t_case 'wait: hostile text through each caller variable and directly runs nothing, flock hidden and present'
+rm -f "$T_TMP/X"
+hostile="a[\$(touch $T_TMP/X)]"
+SOA_BRAIN_LOCK_WAIT="$hostile" SOA_OPINION_WAIT="$hostile" SOA_TIDY_WAIT="$hostile"
+bad=''
+for w in "$SOA_BRAIN_LOCK_WAIT" "$SOA_OPINION_WAIT" "$SOA_TIDY_WAIT" "$hostile"; do
+    nf soa_with_lock brain "$w" true || bad="$bad nf"
+    soa_with_lock brain "$w" true || bad="$bad fl"
+    nf _soa_mkdir_lock "$(state_dir)/locks/brain.lock.d" "$w" true || bad="$bad mk"
+done
+[ ! -e "$T_TMP/X" ] && [ -z "$bad" ] && t_ok || t_bad "X made: $([ -e "$T_TMP/X" ] && echo yes || echo no), failures:$bad"
+SOA_BRAIN_LOCK_WAIT=30 SOA_OPINION_WAIT=30 SOA_TIDY_WAIT=10
+
+t_case 'run_limited: a hostile time runs nothing, uses 20 s and the command runs'
+rm -f "$T_TMP/X"
+run_limited "a[\$(touch $T_TMP/X)]" true; rc=$?
+[ ! -e "$T_TMP/X" ] && assert_rc "$rc" 0 || t_bad 'the time text was run'
+
+t_case 'wait: a bad wait becomes 30 s, plain numbers stay'
+assert_eq "$(_soa_lock_wait '1;2')|$(_soa_lock_wait '')|$(_soa_lock_wait 1234567)|$(_soa_lock_wait 12)" '30|30|30|12'
+
+# ---- start times without ps lstart (busybox) --------------------------------
+NOPS="$T_TMP/nops"; mkdir -p "$NOPS"
+t_mirror_tools "$NOPS" flock ps
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$NOPS" ps
+t_stub_in "$NOPS" holdsleep <<'EOS'
+#!/bin/sh
+echo "$$" >"$HOLD_PID"
+exec sleep "$1"
+EOS
+export HOLD_PID="$T_TMP/hold.pid"
+
+t_case 'start: with no ps start time, the /proc start is used (field 22)'
+sleep 30 >/dev/null 2>&1 & other=$!
+want="$(sed 's/.*) //' "/proc/$other/stat" | cut -d' ' -f20)"
+assert_eq "$(PATH="$NOPS" _soa_proc_start "$other")" "$want"
+
+t_case 'start: a command name with spaces and ")" does not shift the field'
+t_stub_in "$NOPS" 'a) b (c' <<'EOS'
+#!/bin/sh
+sleep 30 &
+wait
+EOS
+"$NOPS/a) b (c" >/dev/null 2>&1 & odd=$!
+t_wait_for grep -q '^[0-9]* (a) b (c)' "/proc/$odd/stat"
+want="$(sed 's/.*) //' "/proc/$odd/stat" | cut -d' ' -f20)"
+got="$(PATH="$NOPS" _soa_proc_start "$odd")"
+[[ "$got" =~ ^[0-9]+$ ]] && assert_eq "$got" "$want" || t_bad "got [$got] want [$want]"
+kill "$odd" 2>/dev/null; pkill -P "$odd" 2>/dev/null; wait "$odd" 2>/dev/null
+
+t_case 'start: no ps start time, holder killed with KILL: the next lock is not 75'
+rm -f "$HOLD_PID"
+( PATH="$NOPS"; soa_with_lock brain 5 holdsleep 30 >/dev/null 2>&1 ) & bg=$!
+t_wait_for test -L "$(state_dir)/locks/brain.lock.d"
+t_wait_for test -s "$HOLD_PID"
+kill -KILL "$bg"; wait "$bg" 2>/dev/null
+PATH="$NOPS" soa_with_lock brain 2 true; assert_rc $? 0
+kill "$(cat "$HOLD_PID")" 2>/dev/null
+
+t_case 'start: no ps start time, the holder records its /proc start in the link'
+( PATH="$NOPS"; soa_with_lock brain 5 holdsleep 30 >/dev/null 2>&1 ) & bg=$!
+t_wait_for test -L "$(state_dir)/locks/brain.lock.d"
+t_wait_for test -s "$HOLD_PID"
+link="$(readlink "$(state_dir)/locks/brain.lock.d")"
+[[ "$link" =~ ^$bg\ [0-9]+$ ]] && t_ok || t_bad "link is [$link]"
+PATH="$NOPS" soa_with_lock brain 1 true; rc=$?
+kill "$bg" 2>/dev/null; kill "$(cat "$HOLD_PID")" 2>/dev/null; wait "$bg" 2>/dev/null
+rm -f "$(state_dir)/locks/brain.lock.d"
+t_case 'start: ... and a live holder is not taken over'
+assert_rc "$rc" 75
+
+t_case 'start: no ps start time, reused pid (live pid, wrong start) is taken over'
+ln -s "$other 1 not-its-start" "$(state_dir)/locks/brain.lock.d"
+PATH="$NOPS" soa_with_lock brain 2 true; assert_rc $? 0
+
+t_case 'start: no start recorded at all and the pid is gone: taken over'
+ln -s "999999999 " "$(state_dir)/locks/brain.lock.d"
+nf soa_with_lock brain 2 true; assert_rc $? 0
+
+t_case 'start: no start recorded at all and the pid is alive: not taken over'
+ln -s "$other " "$(state_dir)/locks/brain.lock.d"
+nf soa_with_lock brain 1 true; rc=$?
+rm -f "$(state_dir)/locks/brain.lock.d"
+assert_rc "$rc" 75
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+
+# ---- the launcher closed (HUP) while it holds the lock, no flock -------------
+t_case 'no flock: a holder that gets HUP leaves a lock the next caller takes'
+rm -f "$HOLD_PID"
+( PATH="$NOFLOCK"; soa_with_lock brain 5 sleep 30 >/dev/null 2>&1 ) & bg=$!
+t_wait_for test -L "$(state_dir)/locks/brain.lock.d"
+kill -HUP "$bg"; wait "$bg" 2>/dev/null
+nf soa_with_lock brain 2 true; assert_rc $? 0
+
+# ---- the "same holder" guard on removal ---------------------------------------
+t_case 'take over: a link that now names a different, live holder is NOT removed'
+lockl="$(state_dir)/locks/brain.lock.d"
+live="$$ $(_soa_proc_start "$$")"
+rm -f "$lockl"; ln -s "$live" "$lockl"
+# We checked the stale owner "999999999 x", but a fresh live holder took over meanwhile.
+_soa_lock_take_over "$lockl" "999999999 x"
+assert_eq "$(readlink "$lockl")" "$live"
+rm -f "$lockl"
+
+t_case 'take over: a link that still names the stale holder is removed'
+ln -s "999999999 x" "$lockl"
+_soa_lock_take_over "$lockl" "999999999 x"
+[ ! -e "$lockl" ] && [ ! -L "$lockl" ] && t_ok || t_bad 'the link is still there'
+
+# ---- a marker folder left by a killed waiter -----------------------------------
+t_case 'take over: an old marker folder does not block takeovers for ever'
+rm -f "$lockl"; ln -s "999999999 x" "$lockl"
+mark="$lockl.gone-$(printf '%s' '999999999 x' | cksum | cut -d' ' -f1)"
+mkdir "$mark"; touch -d '5 minutes ago' "$mark"
+nf soa_with_lock brain 0 true; assert_rc $? 0
+
+t_case 'take over: a fresh marker folder is respected (another waiter is at it)'
+rm -f "$lockl"; ln -s "999999999 x" "$lockl"
+mkdir "$mark"
+nf soa_with_lock brain 0 true; rc=$?
+rmdir "$mark"; rm -f "$lockl"
+assert_rc "$rc" 75
+
+
 t_finish
