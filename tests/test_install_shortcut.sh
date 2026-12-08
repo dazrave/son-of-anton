@@ -87,4 +87,26 @@ t_case 'end of input counts as no'
 setup_shortcut_step </dev/null >/dev/null 2>&1
 [ $? -eq 1 ] && [ ! -e "$entry" ] && t_ok || t_bad 'made one'
 
+# ---- never clobber (review item 6) ----
+rm -rf "$apps" "$HOME/Desktop"; mkdir -p "$HOME/Desktop"
+printf 'someone elses\n' >"$HOME/Desktop/son-of-anton.desktop"
+printf 'yn' | setup_shortcut_step >/dev/null 2>&1
+t_case 'a Desktop file we did not make is kept when you say no'
+assert_eq "$(cat "$HOME/Desktop/son-of-anton.desktop")" 'someone elses'
+t_case 'the apps-menu entry is still made'
+assert_file "$entry"
+printf 'yy' | setup_shortcut_step >/dev/null 2>&1
+t_case 'it is replaced only when you say yes'
+assert_contains "$(cat "$HOME/Desktop/son-of-anton.desktop")" 'X-SonOfAnton=true'
+
+rm -rf "$apps" "$HOME/Desktop"; mkdir -p "$apps" "$HOME/elsewhere"
+printf 'precious\n' >"$HOME/elsewhere/target"
+ln -s "$HOME/elsewhere/target" "$entry"
+out="$(printf 'y' | setup_shortcut_step 2>&1)"
+rc=$?
+t_case 'a link at the destination is refused and its target untouched'
+assert_eq "$(cat "$HOME/elsewhere/target")" 'precious'
+t_case 'the refusal says so and the step is skipped'
+[ "$rc" -eq 1 ] && [[ "$out" == *'is a link'* ]] && t_ok || t_bad "rc=$rc $out"
+
 t_finish

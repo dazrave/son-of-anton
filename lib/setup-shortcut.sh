@@ -48,15 +48,24 @@ shortcut_render() {
     done <"$SOA_ROOT/linux/son-of-anton.desktop.in"
 }
 
-# Write FILE only when its content would change; make it runnable.
+# Write FILE only when its content would change; make it runnable. Never
+# writes through a link, and never replaces a file this setup did not make
+# unless the person says yes.
 shortcut_write() {
-    local file="$1" content="$2" dir
-    dir="$(dirname "$file")"
+    local file="$1" content="$2"
+    if [ -L "$file" ]; then
+        ui_warn "$file is a link, so I left it alone."
+        return 1
+    fi
     if [ -f "$file" ] && [ "$(cat "$file")" = "$content" ]; then
         [ -x "$file" ] || chmod +x "$file"
         return 0
     fi
-    mkdir -p "$dir" && printf '%s\n' "$content" >"$file" && chmod +x "$file" || return 1
+    if [ -e "$file" ] && ! grep -q '^X-SonOfAnton=true' "$file" 2>/dev/null; then
+        ui_warn "A file called $file is already there, and Son of Anton did not make it."
+        ui_confirm 'Replace it?' n || { ui_note 'OK, I left it as it is.'; return 1; }
+    fi
+    mkdir -p "$(dirname "$file")" && printf '%s\n' "$content" >"$file" && chmod +x "$file" || return 1
     command -v gio >/dev/null 2>&1 && gio set "$file" metadata::trusted true >/dev/null 2>&1
     return 0
 }
@@ -90,9 +99,10 @@ setup_shortcut_step() {
     content="$(shortcut_render "$name" "$term${flag:+ $flag} bash -lic \"exec soa\"" "$SOA_ROOT/linux/son-of-anton.png")"
     apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     shortcut_write "$apps/son-of-anton.desktop" "$content" || { ui_warn 'The shortcut could not be saved.'; return 1; }
-    desk="$(shortcut_desktop_dir)"
-    [ -d "$desk" ] && shortcut_write "$desk/son-of-anton.desktop" "$content"
     ui_tick "Shortcut \"$name\" is in your apps menu."
-    [ -d "$desk" ] && ui_tick 'A copy is on your Desktop too.'
+    desk="$(shortcut_desktop_dir)"
+    if [ -d "$desk" ] && shortcut_write "$desk/son-of-anton.desktop" "$content"; then
+        ui_tick 'A copy is on your Desktop too.'
+    fi
     return 0
 }

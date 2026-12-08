@@ -8,3 +8,4 @@ Icon=@ICON@
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+X-SonOfAnton=true
