@@ -32,6 +32,9 @@ Usage: soa [option]
 
   msg              used by AIs to pass messages to each other (text on
                    standard input): soa msg send|wait|check|take|reply|list|tidy
+
+  save             used by AIs to save and send the brain's notes:
+                   soa save "what changed" | soa save --join [--stop]
 EOF
 }
 
@@ -53,6 +56,13 @@ ui_init
 if [ "${1:-}" = second-opinion ]; then
     shift
     soa_opinion_main "$@"
+    exit $?
+fi
+
+# `soa save`, like `soa msg`, starts early: no update check, no menu.
+if [ "${1:-}" = save ] && declare -F soa_save_main >/dev/null; then
+    shift
+    soa_save_main "$@"
     exit $?
 fi
 

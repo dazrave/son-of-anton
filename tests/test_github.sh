@@ -491,10 +491,10 @@ start_ai() { case "$1" in Send*|Review*) chat_register "$holder" "$BRN" claude ;
 CONFIRM_HOOK=start_ai
 out="$(keys '\ny' | brain_make_online_copy)"
 CONFIRM_HOOK=''
-t_case 'online: an AI starting while the person decides stops the upload'
-assert_contains "$out" 'An AI started working in your brain'
-t_case 'online: and the copy stays empty'
-assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+t_case 'online: an AI starting while the person decides does not stop the reviewed upload (A22)'
+assert_contains "$out" 'Sent to'
+t_case 'online: and exactly the reviewed first version is in the copy'
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 1
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$(state_dir)/running"
 
 t_case 'status: an address that is set up but empty is not called a copy'

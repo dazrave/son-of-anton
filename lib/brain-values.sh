@@ -8,10 +8,10 @@
 #  - brain.conf is parsed, never sourced; a value is plain text and is never
 #    treated as a path, a command or a format
 #  - a change rewrites only the lines for the keys given, under the brain
-#    lock, on the brain folder resolved once at the start, through a
-#    temporary file beside brain.conf and one mv, and is committed at once as
-#    that one file with hooks off. If the commit fails the file is put back
-#    exactly as it was.
+#    lock, on the brain folder resolved once at the start. The save holds
+#    ONLY that change (built from the last saved brain.conf), never another
+#    unsaved edit; the working file gets the same change through a temporary
+#    file beside it and one mv. If the save fails nothing is changed.
 #  - a brain.conf that is a link, is not an ordinary file, or cannot be
 #    written is refused with a plain line and nothing is changed
 #  - nothing here pushes anything
@@ -122,29 +122,99 @@ _bvalues_missing() {
     BV_TAIL="$lead$add"
 }
 
-# Commit only brain.conf, hooks off, the same way Save my notes does. A file
-# the brain has never held is added first (and taken out again by the caller
-# if the commit fails).
-_bvalues_commit() {
-    local dir="$1" msg="$2"
-    if ! git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- brain.conf >/dev/null 2>&1; then
-        git -C "$dir" --literal-pathspecs add -- brain.conf >/dev/null 2>&1 || return 1
-    fi
-    git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet \
-        -m "$msg" -- brain.conf >/dev/null 2>&1
+# The saved version is built from the LAST SAVED brain.conf plus the key
+# change, in a private temporary index (as msg-store.sh does), so any other
+# unsaved edit in the working file is never saved with it; the same key
+# change is then made to the index entry and to the working file, and every
+# other line there stays as it was (and stays unsaved).
+
+# _bvalues_blob_of DIR SPEC OUT: write the blob SPEC (e.g. HEAD:brain.conf)
+# to OUT. Status 1 when there is none; BV_MODE = its mode (100644 or 100755).
+_bvalues_blob_of() {
+    local dir="$1" spec="$2" out="$3" meta
+    meta="$(brain_git -C "$dir" ls-tree "${spec%%:*}" -- "${spec#*:}" 2>/dev/null)"
+    [ -n "$meta" ] || return 1
+    BV_MODE="${meta%% *}"
+    case "$BV_MODE" in 100644|100755) ;; *) return 2 ;; esac
+    brain_git -C "$dir" cat-file blob "$spec" >"$out" 2>/dev/null
 }
 
-# Put brain.conf back as it was: BAK is a copy of it, or empty when there was none.
-_bvalues_put_back() {
-    local dir="$1" conf="$2" bak="$3" was_tracked="$4"
-    if [ -n "$bak" ]; then mv -f -- "$bak" "$conf"; else rm -f -- "$conf"; fi
-    [ "$was_tracked" = 1 ] || git -C "$dir" --literal-pathspecs rm --cached --force -q -- brain.conf >/dev/null 2>&1
+# The index entry for brain.conf (when it differs from HEAD's) into OUT.
+_bvalues_staged_of() {
+    local dir="$1" out="$2" head_id="$3" meta id
+    meta="$(brain_git -C "$dir" ls-files -s -- brain.conf 2>/dev/null)"
+    [ -n "$meta" ] || return 1
+    id="${meta#* }"
+    id="${id%% *}"
+    [ "$id" != "$head_id" ] || return 1
+    brain_git -C "$dir" cat-file blob "$id" >"$out" 2>/dev/null
+}
+
+# A new save of SAVED (a file) as brain.conf on top of HEAD, made with a
+# private index; then HEAD is moved to it only if HEAD is still what it was.
+_bvalues_commit_file() {
+    local dir="$1" saved="$2" tmpd="$3" msg="$4" head="$5" blob tree new
+    local -a parent=()
+    blob="$(brain_git -C "$dir" hash-object -w --no-filters -- "$saved" 2>/dev/null)" || return 1
+    BV_BLOB="$blob"
+    if [ -n "$head" ]; then
+        GIT_INDEX_FILE="$tmpd/index" brain_git -C "$dir" read-tree "$head" >/dev/null 2>&1 || return 1
+        parent=(-p "$head")
+    else
+        GIT_INDEX_FILE="$tmpd/index" brain_git -C "$dir" read-tree --empty >/dev/null 2>&1 || return 1
+    fi
+    GIT_INDEX_FILE="$tmpd/index" brain_git -C "$dir" update-index --add --cacheinfo "$BV_MODE,$blob,brain.conf" >/dev/null 2>&1 || return 1
+    tree="$(GIT_INDEX_FILE="$tmpd/index" brain_git -C "$dir" write-tree 2>/dev/null)" || return 1
+    new="$(brain_git -C "$dir" commit-tree "$tree" "${parent[@]}" -m "$msg" 2>/dev/null)" || return 1
+    brain_git -C "$dir" update-ref -m "$msg" HEAD "$new" "${head:-0000000000000000000000000000000000000000}" >/dev/null 2>&1
+}
+
+# Put the key change into the index entry: a staged version gets the change
+# too; otherwise the entry becomes the new saved version (nothing lined up).
+_bvalues_index() {
+    local dir="$1" tmpd="$2" head_id="$3" blob="$BV_BLOB"
+    if _bvalues_staged_of "$dir" "$tmpd/staged" "$head_id"; then
+        _bvalues_rewrite "$tmpd/staged" "$tmpd/staged.new" || return 1
+        blob="$(brain_git -C "$dir" hash-object -w --no-filters -- "$tmpd/staged.new" 2>/dev/null)" || return 1
+    fi
+    brain_git -C "$dir" update-index --add --cacheinfo "$BV_MODE,$blob,brain.conf" >/dev/null 2>&1
+}
+
+# The whole change, in TMPD (a private folder the caller removes).
+_bvalues_change() {
+    local dir="$1" conf="$2" tmpd="$3" msg="$4" head head_id='' work rc
+    BV_MODE=100644
+    head="$(brain_git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)"
+    if [ -n "$head" ]; then
+        _bvalues_blob_of "$dir" "$head:brain.conf" "$tmpd/base"
+        rc=$?
+        [ "$rc" -ne 2 ] || { _bvalues_refuse 'Your saved brain settings file is not an ordinary file.'; return 1; }
+        [ "$rc" -eq 0 ] && head_id="$(brain_git -C "$dir" rev-parse -q --verify "$head:brain.conf" 2>/dev/null)"
+    fi
+    _bvalues_rewrite "$tmpd/base" "$tmpd/saved" || { _bvalues_refuse 'I could not write the new settings.'; return 1; }
+    if _brain_stream_secret <"$tmpd/saved"; then
+        _bvalues_refuse 'That would save something that looks like a password or key in your brain settings.'
+        return 1
+    fi
+    work="$(mktemp "$dir/.brain.conf.XXXXXX")" || { _bvalues_refuse 'I could not make a working file.'; return 1; }
+    [ -f "$conf" ] && { cp -p -- "$conf" "$work" || { rm -f -- "$work"; return 1; }; }
+    _bvalues_rewrite "$conf" "$work" || { rm -f -- "$work"; _bvalues_refuse 'I could not write the new settings.'; return 1; }
+    if [ -f "$tmpd/base" ] && cmp -s -- "$tmpd/base" "$tmpd/saved"; then
+        BV_BLOB="$head_id"
+    elif ! _bvalues_commit_file "$dir" "$tmpd/saved" "$tmpd" "$msg" "$head"; then
+        rm -f -- "$work"
+        ui_warn 'I could not save that change in your brain. Nothing was changed.'
+        return 1
+    fi
+    _bvalues_index "$dir" "$tmpd" "$head_id" || ui_warn 'The change is saved, but git may show brain.conf as changed until the next save.'
+    if [ -f "$conf" ] && cmp -s -- "$conf" "$work"; then rm -f -- "$work"; return 0; fi
+    mv -f -- "$work" "$conf" || { rm -f -- "$work"; ui_warn 'The change is saved, but I could not update the settings file on this computer.'; return 1; }
     return 0
 }
 
 # Under the brain lock. MESSAGE then the pairs (see _bvalues_parse).
 _bvalues_put_locked() {
-    local msg="$1" dir conf tmp bak='' tracked=1
+    local msg="$1" dir conf tmpd rc
     local -a BV_KEYS
     local -A BV_VALS BV_OPTIONAL
     shift
@@ -152,22 +222,17 @@ _bvalues_put_locked() {
     dir="$(brain_canonical)" || { _bvalues_refuse 'I cannot find your brain folder.'; return 1; }
     conf="$dir/brain.conf"
     _bvalues_ready "$dir" "$conf" || return 1
-    tmp="$(mktemp "$dir/.brain.conf.XXXXXX")" || { _bvalues_refuse 'I could not make a working file.'; return 1; }
-    [ -f "$conf" ] && { cp -p -- "$conf" "$tmp" || { rm -f -- "$tmp"; return 1; }; }
-    if ! _bvalues_rewrite "$conf" "$tmp"; then
-        rm -f -- "$tmp"; _bvalues_refuse 'I could not write the new settings.'; return 1
+    if _brain_midway "$dir"; then _bvalues_refuse 'Your brain is part way through being brought together.'; return 1; fi
+    # The private index lives in the brain's own git folder: a chat may point
+    # TMPDIR at a test folder that is gone by now.
+    if ! tmpd="$(brain_git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || ! tmpd="$(mktemp -d "$tmpd/soa-conf.XXXXXX")"; then
+        _bvalues_refuse 'I could not make a working file.'
+        return 1
     fi
-    if [ -f "$conf" ] && cmp -s -- "$conf" "$tmp"; then rm -f -- "$tmp"; return 0; fi
-    git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- brain.conf >/dev/null 2>&1 || tracked=0
-    if [ -f "$conf" ]; then
-        bak="$(mktemp "$dir/.brain.conf.XXXXXX")" || { rm -f -- "$tmp"; return 1; }
-        cp -p -- "$conf" "$bak" || { rm -f -- "$tmp" "$bak"; return 1; }
-    fi
-    mv -f -- "$tmp" "$conf" || { rm -f -- "$tmp" "$bak"; _bvalues_refuse 'I could not write the new settings.'; return 1; }
-    if _bvalues_commit "$dir" "$msg"; then rm -f -- "$bak"; return 0; fi
-    _bvalues_put_back "$dir" "$conf" "$bak" "$tracked"
-    ui_warn 'I could not save that change in your brain. Nothing was changed.'
-    return 1
+    _bvalues_change "$dir" "$conf" "$tmpd" "$msg"
+    rc=$?
+    rm -rf -- "$tmpd"
+    return "$rc"
 }
 
 # brain_conf_put MESSAGE KEY=VALUE [?KEY=VALUE...]: make brain.conf hold

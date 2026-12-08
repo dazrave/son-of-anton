@@ -162,7 +162,7 @@ brain_check_folders() {
 # Is DIR the top folder of its own git repository?
 _brain_is_repo() {
     local top
-    top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+    top="$(brain_git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
     [ "$(resolve_path "$top")" = "$(resolve_path "$1")" ]
 }
 
@@ -170,7 +170,7 @@ _brain_is_repo() {
 _brain_midway() {
     local p x
     for p in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
-        x="$(git -C "$1" rev-parse --git-path "$p" 2>/dev/null)"
+        x="$(brain_git -C "$1" rev-parse --git-path "$p" 2>/dev/null)"
         case "$x" in /*) ;; *) x="$1/$x" ;; esac
         [ -e "$x" ] && return 0
     done
@@ -211,75 +211,94 @@ _brain_changed_paths() {
     # --no-renames: a move shows as its two halves, and both are kept.
     while IFS= read -r -d '' rec; do
         BRAIN_CHANGED+=("${rec:3}")
-    done < <(git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_NOTE_RELS[@]}" 2>/dev/null)
+    done < <(brain_git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_NOTE_RELS[@]}" 2>/dev/null)
 }
 
 # Text safe to show: control characters become "?".
 _brain_show() { printf '%s' "${1//[[:cntrl:]]/?}"; }
 
 # ---- launch update ---------------------------------------------------------
+# The download (objects only, from the checked address) happens without the
+# lock; the lock is held across the "is an AI working here" check and the
+# change itself, so a chat can never start in between. See brain-join.sh.
 
-_brain_fetch() {
-    local dir="$1" branch="$2" remote
-    remote="$(git -C "$dir" config "branch.$branch.remote" 2>/dev/null)"
-    [ -n "$remote" ] && [ "$remote" != . ] || return 0
-    run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet -- "$remote" >/dev/null 2>&1
-    return 0
+# Does the branch follow a saved place (the start-up update only runs then)?
+_brain_has_upstream() {
+    local branch remote
+    branch="$(brain_git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)" || return 1
+    remote="$(brain_git -C "$1" config "branch.$branch.remote" 2>/dev/null)"
+    [ -n "$remote" ] && [ "$remote" != . ] && [ -n "$(brain_git -C "$1" config "branch.$branch.merge" 2>/dev/null)" ]
 }
 
-# Fast-forward when nothing could be lost. 1 = a warning was already shown.
-_brain_try_pull() {
-    local dir="$1" behind
-    behind="$(git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null)" || return 0
-    [ "${behind:-0}" -gt 0 ] || return 0
-    if ai_active_in "$dir"; then
-        ui_warn 'An AI is working in your brain, so I have not downloaded the latest notes yet.'
-        return 1
-    fi
-    if git -C "$dir" merge --ff-only --no-overwrite-ignore --quiet '@{u}' >/dev/null 2>&1; then
-        ui_tick "Brain brought up to date ($behind new update(s) from GitHub)."
+# BRAIN_BEHIND / BRAIN_AHEAD against the newest online save when it is known
+# (ONLINE = 1), otherwise against what this computer last knew.
+_brain_counts() {
+    local dir="$1" online="$2"
+    BRAIN_BEHIND=0 BRAIN_AHEAD=0
+    if [ "$online" = 1 ] && [ -n "${BRAIN_JOIN_TIP:-}" ]; then
+        BRAIN_BEHIND="$(brain_git -C "$dir" rev-list --count "HEAD..$BRAIN_JOIN_TIP" 2>/dev/null)" || BRAIN_BEHIND=0
+        BRAIN_AHEAD="$(brain_git -C "$dir" rev-list --count "$BRAIN_JOIN_TIP..HEAD" 2>/dev/null)" || BRAIN_AHEAD=0
         return 0
     fi
-    ui_warn 'GitHub has newer notes, but I could not add them safely. Your files are untouched. Ask your AI to help.'
-    return 1
+    BRAIN_BEHIND="$(brain_git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null)" || BRAIN_BEHIND=0
+    BRAIN_AHEAD="$(brain_git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null)" || BRAIN_AHEAD=0
 }
 
 _brain_report() {
-    local dir="$1" behind ahead unsaved
-    behind="$(git -C "$dir" rev-list --count 'HEAD..@{u}' 2>/dev/null)" || behind=0
-    ahead="$(git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null)" || ahead=0
-    [ "${behind:-0}" -gt 0 ] && [ -z "${BRAIN_WARNED:-}" ] && ui_warn "Your brain is $behind update(s) behind GitHub."
+    local dir="$1" online="$2" unsaved
+    _brain_counts "$dir" "$online"
+    [ "${BRAIN_BEHIND:-0}" -gt 0 ] && [ -z "${BRAIN_WARNED:-}" ] && ui_warn "Your brain is $BRAIN_BEHIND update(s) behind GitHub."
     _brain_plan_files "$dir"
     unsaved="${#BRAIN_SAVE_FILES[@]}"
     [ "$unsaved" -gt 0 ] && ui_warn "$unsaved note file(s) have not been saved yet. Use Settings, then Save my notes now."
-    [ "${ahead:-0}" -gt 0 ] && ui_warn "$ahead saved update(s) have not been sent to GitHub yet."
+    [ "${BRAIN_AHEAD:-0}" -gt 0 ] && ui_warn "$BRAIN_AHEAD saved update(s) have not been sent to GitHub yet."
     return 0
+}
+
+# A join that is waiting (or half done), said plainly. 0 = one was there.
+_brain_say_midway() {
+    if brain_join_chat_open "$1"; then brain_join_say 6; return 0; fi
+    if _brain_midway "$1"; then brain_join_say 7; return 0; fi
+    return 1
 }
 
 _brain_update_locked() {
-    local dir="$1" branch
+    local dir="$1" online="$2" rc
     BRAIN_WARNED=''
-    git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 0
-    branch="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)" || return 0
-    git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 || return 0
-    _brain_fetch "$dir" "$branch"
-    if _brain_midway "$dir"; then
-        ui_warn 'An update to your brain was never finished. Nothing was downloaded. Ask your AI to help finish it.'
-        BRAIN_WARNED=1
+    brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 0
+    brain_git -C "$dir" symbolic-ref -q HEAD >/dev/null 2>&1 || return 0
+    if ai_active_in "$dir"; then
+        # Nothing in the folder is changed while an AI works in it.
+        if _brain_say_midway "$dir"; then BRAIN_WARNED=1
+        elif [ "$online" = 1 ] && [ -n "${BRAIN_JOIN_TIP:-}" ] \
+            && ! brain_git -C "$dir" merge-base --is-ancestor "$BRAIN_JOIN_TIP" HEAD 2>/dev/null; then
+            _bjoin_note_tip "$dir" "$BRAIN_JOIN_TIP"
+            ui_warn 'An AI is working in your brain, so I have not downloaded the latest notes yet.'
+            BRAIN_WARNED=1
+        fi
     else
-        _brain_try_pull "$dir" || BRAIN_WARNED=1
+        [ "$online" = 1 ] || BRAIN_JOIN_TIP=''
+        brain_join_locked "$dir"
+        rc=$?
+        brain_join_say "$rc"
+        [ "$rc" -eq 0 ] || BRAIN_WARNED=1
     fi
-    _brain_report "$dir"
+    _brain_report "$dir" "$online"
     return 0
 }
 
-# Always returns 0 and prints only warnings. Never saves anything itself.
+# Always returns 0 and prints only what happened and warnings. Never saves
+# anything itself (a join of two saved histories is not a save of new notes).
 brain_update_at_launch() {
-    local dir
+    local dir online=0
     dir="$(brain_dir)"
     [ -d "$dir" ] || return 0
     _brain_is_repo "$dir" || return 0
-    soa_with_lock brain 3 _brain_update_locked "$dir"
+    _brain_has_upstream "$dir" || return 0
+    BRAIN_JOIN_TIP=''
+    if brain_join_target "$dir" && brain_join_fetch "$dir"; then online=1; fi
+    soa_with_lock brain 3 _brain_update_locked "$dir" "$online"
+    brain_join_after_signal
     return 0
 }
 
@@ -412,7 +431,7 @@ _brain_plan_files() {
     _brain_changed_paths "$dir"
     for ((i = 0; i < ${#BRAIN_CHANGED[@]}; i++)); do
         p="${BRAIN_CHANGED[i]}"
-        git -C "$dir" check-ignore -q --no-index -- "$p" 2>/dev/null && continue
+        brain_git -C "$dir" check-ignore -q --no-index -- "$p" 2>/dev/null && continue
         if _brain_secret_name "$p" || { [ -f "$dir/$p" ] && _brain_looks_secret "$dir/$p"; }; then
             BRAIN_LEFT_OUT+=("$p")
         else
@@ -429,7 +448,7 @@ _brain_plan_sig() {
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
         p="${BRAIN_SAVE_FILES[i]}"
         if [ -L "$dir/$p" ]; then h="link:$(readlink "$dir/$p")"
-        elif [ -f "$dir/$p" ]; then h="$(git -C "$dir" hash-object --no-filters -- "$p" 2>/dev/null)"
+        elif [ -f "$dir/$p" ]; then h="$(brain_git -C "$dir" hash-object --no-filters -- "$p" 2>/dev/null)"
         else h=gone; fi
         BRAIN_PLAN_SIG+="$p"$'\t'"$h"$'\n'
     done
@@ -441,7 +460,7 @@ _brain_staged_outside() {
     BRAIN_STAGED_OUT=()
     while IFS= read -r -d '' p; do
         _brain_in_notes "$p" || BRAIN_STAGED_OUT+=("$p")
-    done < <(git -C "$1" diff --cached --name-only --no-renames -z 2>/dev/null)
+    done < <(brain_git -C "$1" diff --cached --name-only --no-renames -z 2>/dev/null)
     [ "${#BRAIN_STAGED_OUT[@]}" -gt 0 ]
 }
 
@@ -455,10 +474,16 @@ _brain_refuse_staged() {
 
 # Everything that must be true before anything is saved. Checked again under
 # the lock right before saving, because time passes while a person decides.
+# An AI may be working in the brain: saving only reads its files, and a
+# join never overwrites a file with unsaved changes (see brain-join.sh).
 _brain_save_ready() {
     local dir="$1" key
-    if ai_active_in "$dir"; then
-        ui_warn 'An AI is working in your brain right now. Please try again when it has finished.'
+    BRAIN_JOIN_RECOVERED=''
+    brain_join_recover "$dir"
+    [ -z "$BRAIN_JOIN_RECOVERED" ] || ui_note 'An earlier try at bringing your notes together was cut short. I put everything back as it was.'
+    if brain_join_chat_open "$dir"; then
+        ui_warn 'Your notes are part way through being brought together in a chat, so I cannot save here yet.'
+        ui_note 'Start a chat and say: finish bringing my notes together. Or say: stop bringing my notes together.'
         return 1
     fi
     if _brain_midway "$dir"; then
@@ -514,8 +539,8 @@ _brain_lfs_pointer_stream() {
 # 0 = this saved blob is an LFS pointer (a tiny file of that shape).
 _brain_blob_is_lfs() {
     local dir="$1" id="$2"
-    [ "$(git -C "$dir" cat-file -s "$id" 2>/dev/null || echo 99999)" -lt 1024 ] || return 1
-    git -C "$dir" cat-file -p "$id" 2>/dev/null | _brain_lfs_pointer_stream
+    [ "$(brain_git -C "$dir" cat-file -s "$id" 2>/dev/null || echo 99999)" -lt 1024 ] || return 1
+    brain_git -C "$dir" cat-file -p "$id" 2>/dev/null | _brain_lfs_pointer_stream
 }
 
 # 0 = this file on disk is an LFS pointer.
@@ -532,7 +557,7 @@ _brain_save_has_lfs() {
     for ((i = 0; i < ${#BRAIN_SAVE_FILES[@]}; i++)); do
         p="${BRAIN_SAVE_FILES[i]}"
         _brain_file_is_lfs "$dir/$p" && return 0
-        val="$(git -C "$dir" check-attr filter -- "$p" 2>/dev/null)"
+        val="$(brain_git -C "$dir" check-attr filter -- "$p" 2>/dev/null)"
         attr="${val##*: }"
         [ "$attr" = lfs ] && return 0
     done
@@ -573,7 +598,7 @@ _brain_stage_existing() {
         { [ -e "$dir/$p" ] || [ -L "$dir/$p" ]; } && present+=("$p")
     done
     [ "${#present[@]}" -eq 0 ] && return 0
-    git -C "$dir" --literal-pathspecs add -- "${present[@]}" >/dev/null 2>&1
+    brain_git -C "$dir" --literal-pathspecs add -- "${present[@]}" >/dev/null 2>&1
 }
 
 # Under the lock: check again, and save exactly what was approved.
@@ -587,8 +612,8 @@ _brain_save_commit() {
     if _brain_save_has_lfs "$dir"; then _brain_lfs_stop; return 4; fi
     msg="Save notes $(date +%Y-%m-%d) (${#BRAIN_SAVE_FILES[@]} files)"
     _brain_stage_existing "$dir" || return 1
-    git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1
-    BRAIN_SAVED_SHA="$(git -C "$dir" rev-parse --verify -q HEAD)"
+    brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${BRAIN_SAVE_FILES[@]}" >/dev/null 2>&1 || return 1
+    BRAIN_SAVED_SHA="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
 }
 
 # One round: plan, ask, save. 0 = saved, 2 = nothing to save, 3 = changed
@@ -633,5 +658,36 @@ brain_save_notes() {
         3) ui_warn 'Your notes kept changing, so nothing was saved. Please try again.'; return 1 ;;
         *) return 1 ;;
     esac
+    BRAIN_DEST_READY='' BRAIN_JOIN_MADE=''
+    if ! _brain_dest_resolve "$dir"; then
+        _brain_explain_no_dest
+        [ "$BRAIN_DEST_WHY" = link ] || [ "$BRAIN_DEST_WHY" = branch ]
+        return $?
+    fi
+    _brain_save_bring_together "$dir" || return 1
+    BRAIN_DEST_READY=1
     _brain_offer_send "$dir" "$BRAIN_SAVED_SHA"
+    local rc2=$?
+    BRAIN_DEST_READY=''
+    return "$rc2"
+}
+
+# After saving, before sending: if the online copy has moved on, bring it
+# together with this computer's saves first. 0 = go on and offer the send
+# (also when GitHub could not be reached: the send then says so).
+_brain_save_bring_together() {
+    local dir="$1" rc
+    BRAIN_JOIN_TIP=''
+    brain_join_fetch "$dir" || return 0
+    [ -n "$BRAIN_JOIN_TIP" ] || return 0
+    soa_with_lock brain 10 brain_join_locked "$dir"
+    rc=$?
+    if [ "$rc" -eq 75 ]; then ui_warn 'Your brain is busy right now, so nothing was sent. Please try again in a moment.'; return 1; fi
+    brain_join_say "$rc"
+    brain_join_after_signal
+    [ "$rc" -eq 0 ] || return 1
+    if [ "${BRAIN_JOIN_DID:-none}" != none ] && ai_active_in "$dir"; then
+        ui_note 'An AI is working in your brain. If it has one of these notes open, ask it to read them again.'
+    fi
+    return 0
 }

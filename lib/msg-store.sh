@@ -17,12 +17,13 @@
 # folder inside it). Set by msg_sync: MSG_TIP. By msg_load: MSG_FILE (name
 # -> blob), MSG_IDS (sorted message ids), MSG_REC ("id|kind|who" -> blob).
 
-# Every git call in this lane goes through here: replacement objects are off,
-# so what is checked is exactly what is sent, and git never stops to ask for a
-# password.
+# Every git call in this lane goes through here, and so through the brain's
+# one git wrapper (lib/brain-git.sh): replacement objects are off, so what is
+# checked is exactly what is sent; git never stops to ask for a password; no
+# hook, submodule or background tidy-up runs.
 msg_git() {
     local -x GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
-    git "$@"
+    brain_git "$@"
 }
 
 msg_err() { printf '%s\n' "$1" >&2; }

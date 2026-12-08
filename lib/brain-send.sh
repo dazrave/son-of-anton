@@ -38,7 +38,7 @@ _brain_url_redirected() {
     while IFS= read -r -d '' rec; do
         prefix="${rec#*$'\n'}"
         [[ "$address" == "$prefix"* ]] && return 0
-    done < <(git -C "$dir" config -z --get-regexp '^url\..*\.(instead|pushinstead)of$' 2>/dev/null)
+    done < <(brain_git -C "$dir" config -z --get-regexp '^url\..*\.(instead|pushinstead)of$' 2>/dev/null)
     return 1
 }
 
@@ -53,7 +53,7 @@ _brain_addr_concrete() {
     esac
     while IFS= read -r r; do
         [ "$u" = "$r" ] && return 1
-    done < <(git -C "$dir" remote 2>/dev/null)
+    done < <(brain_git -C "$dir" remote 2>/dev/null)
     return 0
 }
 
@@ -63,8 +63,8 @@ _brain_single_push_url() {
     local dir="$1" remote="$2" u
     local -a urls=()
     # The addresses as written in the settings, before any rewrite rule.
-    mapfile -t urls < <(git -C "$dir" config --get-all "remote.$remote.pushurl" 2>/dev/null)
-    [ "${#urls[@]}" -gt 0 ] || mapfile -t urls < <(git -C "$dir" config --get-all "remote.$remote.url" 2>/dev/null)
+    mapfile -t urls < <(brain_git -C "$dir" config --get-all "remote.$remote.pushurl" 2>/dev/null)
+    [ "${#urls[@]}" -gt 0 ] || mapfile -t urls < <(brain_git -C "$dir" config --get-all "remote.$remote.url" 2>/dev/null)
     if [ "${#urls[@]}" -ne 1 ] || [ -z "${urls[0]}" ]; then
         BRAIN_DEST_WHY=multi
         return 1
@@ -85,14 +85,14 @@ _brain_dest_choose() {
     local dir="$1" merge
     BRAIN_DEST_WHY='link'
     BRAIN_DEST_REMOTES=()
-    BRAIN_DEST_LOCAL="$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)" || { BRAIN_DEST_WHY=branch; return 1; }
-    BRAIN_DEST_REMOTE="$(git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.remote" 2>/dev/null)"
-    merge="$(git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.merge" 2>/dev/null)"
+    BRAIN_DEST_LOCAL="$(brain_git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null)" || { BRAIN_DEST_WHY=branch; return 1; }
+    BRAIN_DEST_REMOTE="$(brain_git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.remote" 2>/dev/null)"
+    merge="$(brain_git -C "$dir" config "branch.$BRAIN_DEST_LOCAL.merge" 2>/dev/null)"
     if [ -n "$BRAIN_DEST_REMOTE" ] && [ "$BRAIN_DEST_REMOTE" != . ] && [ -n "$merge" ]; then
         BRAIN_DEST_BRANCH="${merge#refs/heads/}"
         return 0
     fi
-    mapfile -t BRAIN_DEST_REMOTES < <(git -C "$dir" remote 2>/dev/null)
+    mapfile -t BRAIN_DEST_REMOTES < <(brain_git -C "$dir" remote 2>/dev/null)
     [ "${#BRAIN_DEST_REMOTES[@]}" -gt 0 ] || return 1
     BRAIN_DEST_REMOTE="${BRAIN_DEST_REMOTES[0]}"
     BRAIN_DEST_BRANCH="$BRAIN_DEST_LOCAL"
@@ -108,13 +108,14 @@ _brain_dest_resolve() {
     rc=$?
     [ "$rc" -ne 1 ] || return 1
     if [ "$rc" -eq 2 ]; then
-        ui_pick 'Which GitHub copy should the notes go to?' 1 "${BRAIN_DEST_REMOTES[@]}" || return 1
-        [ "$UI_CHOICE" -ge 1 ] 2>/dev/null || return 1
+        # Back (0, Esc or end of input) is not "not linked": it says nothing.
+        ui_pick 'Which GitHub copy should the notes go to?' 1 "${BRAIN_DEST_REMOTES[@]}" || { BRAIN_DEST_WHY=back; return 1; }
+        [ "$UI_CHOICE" -ge 1 ] 2>/dev/null || { BRAIN_DEST_WHY=back; return 1; }
         i=$((UI_CHOICE - 1))
         BRAIN_DEST_REMOTE="${BRAIN_DEST_REMOTES[i]}"
     fi
     case "$BRAIN_DEST_REMOTE" in -*) return 1 ;; esac
-    git check-ref-format "refs/heads/$BRAIN_DEST_BRANCH" 2>/dev/null || return 1
+    brain_git check-ref-format "refs/heads/$BRAIN_DEST_BRANCH" 2>/dev/null || return 1
     _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE"
 }
 
@@ -139,6 +140,7 @@ _brain_dest_line() {
 
 _brain_explain_no_dest() {
     case "$BRAIN_DEST_WHY" in
+        back) ;;
         branch) ui_note 'Your brain is not on a normal branch, so nothing can be sent.' ;;
         multi) ui_warn 'This GitHub link has more than one place to send to, and I will not choose for you. Nothing was sent. Ask your AI to leave just one.' ;;
         redirect) ui_warn 'This computer is set to redirect that GitHub address to somewhere else, so nothing was sent. Ask your AI to look at the "url" settings in your git setup.' ;;
@@ -154,7 +156,7 @@ _brain_explain_no_dest() {
 # Status 1 = could not find out, or the answer was inconsistent.
 _brain_remote_tip() {
     local dir="$1" want="refs/heads/$BRAIN_DEST_BRANCH" out line id name found=0 tip=''
-    out="$(run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$dir" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
+    out="$(run_limited "${SOA_NET_TIMEOUT:-20}" brain_git -C "$dir" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         id="${line%%[[:space:]]*}"
@@ -171,13 +173,13 @@ _brain_remote_tip() {
 
 # Make sure commit TIP is here. Nothing is stored: no ref, no FETCH_HEAD.
 _brain_have_commit() {
-    git -C "$1" cat-file -e "$2^{commit}" >/dev/null 2>&1
+    brain_git -C "$1" cat-file -e "$2^{commit}" >/dev/null 2>&1
 }
 
 _brain_fetch_tip() {
     local dir="$1" tip="$2"
     _brain_have_commit "$dir" "$tip" && return 0
-    run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
+    run_limited "${SOA_NET_TIMEOUT:-20}" brain_git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags --no-recurse-submodules --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
     _brain_have_commit "$dir" "$tip"
 }
 
@@ -198,9 +200,9 @@ _brain_dest_state() {
         tip=''
     done
     [ -n "$tip" ] || return 0
-    if [ "$tip" = "$sha" ] || git -C "$dir" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; then
+    if [ "$tip" = "$sha" ] || brain_git -C "$dir" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null; then
         BRAIN_DEST_STATE=same
-    elif git -C "$dir" merge-base --is-ancestor "$tip" "$sha" 2>/dev/null; then
+    elif brain_git -C "$dir" merge-base --is-ancestor "$tip" "$sha" 2>/dev/null; then
         BRAIN_DEST_STATE=behind
         BRAIN_OUT_ARGS=("$tip..$sha")
     else
@@ -208,10 +210,46 @@ _brain_dest_state() {
     fi
 }
 
-# Every path (and new content) a save touches, merges against every parent.
-# Prints "newsha<TAB>path" lines, NUL separated pairs.
-_brain_commit_changes() {
-    git -C "$1" diff-tree -m --no-commit-id --raw -r -z --no-renames --root "$2" 2>/dev/null
+# BRAIN_BASES = the parents save C is compared with. A join is compared only
+# with its parents that are already at the destination (BRAIN_OUT_SET holds
+# the saves that would travel): what the join brings there, and not the other
+# side's notes, which are there already. If every parent travels too, all of
+# them. Any other save: its one parent, or none for a first save.
+_brain_commit_bases() {
+    local dir="$1" c="$2" p
+    local -a parts=() parents=()
+    BRAIN_BASES=()
+    read -r -a parts < <(brain_git -C "$dir" rev-list --parents -n 1 "$c" -- 2>/dev/null)
+    parents=("${parts[@]:1}")
+    if [ "${#parents[@]}" -le 1 ]; then BRAIN_BASES=("${parents[@]}"); return 0; fi
+    for p in "${parents[@]}"; do [ -n "${BRAIN_OUT_SET[$p]+x}" ] || BRAIN_BASES+=("$p"); done
+    [ "${#BRAIN_BASES[@]}" -gt 0 ] || BRAIN_BASES=("${parents[@]}")
+}
+
+# _brain_commit_diff DIR C DIFF-TREE-OPTIONS...: what save C changes against
+# each of its BRAIN_BASES (or everything, for a first save).
+_brain_commit_diff() {
+    local dir="$1" c="$2" b
+    shift 2
+    _brain_commit_bases "$dir" "$c"
+    if [ "${#BRAIN_BASES[@]}" -eq 0 ]; then
+        brain_git -C "$dir" diff-tree --no-commit-id -r -z --no-renames --root "$@" "$c" 2>/dev/null
+        return 0
+    fi
+    for b in "${BRAIN_BASES[@]}"; do
+        brain_git -C "$dir" diff-tree --no-commit-id -r -z --no-renames "$@" "$b" "$c" 2>/dev/null
+    done
+}
+
+# Every path (and new content) a save touches. NUL separated "meta", "path".
+_brain_commit_changes() { _brain_commit_diff "$1" "$2" --raw; }
+
+# BRAIN_OUT_SET from BRAIN_OUT_COMMITS.
+_brain_out_set() {
+    local c
+    declare -gA BRAIN_OUT_SET=()
+    BRAIN_OUT_SET=()
+    for c in "${BRAIN_OUT_COMMITS[@]}"; do BRAIN_OUT_SET["$c"]=1; done
 }
 
 # Review one save: note folders only? anything private-looking, even if it
@@ -220,12 +258,12 @@ _brain_review_commit() {
     local dir="$1" c="$2" meta path new
     while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
         read -r _ _ _ new _ <<<"$meta"
-        _brain_in_notes "$path" || BRAIN_OUT_OUTSIDE=1
+        _brain_in_notes "$path" || { BRAIN_OUT_OUTSIDE=1; BRAIN_OUT_OUTSIDE_PATHS+=("$path"); }
         if [ "${new//0/}" != "" ] && _brain_blob_is_lfs "$dir" "$new"; then BRAIN_OUT_LFS=1; fi
         if _brain_secret_name "$path"; then BRAIN_OUT_PRIVATE+=("$path"); continue; fi
         [ "${new//0/}" = "" ] && continue
-        if [ "$(git -C "$dir" cat-file -s "$new" 2>/dev/null || echo 0)" -gt "$_BRAIN_MAX_CHECK" ] \
-            || git -C "$dir" cat-file -p "$new" 2>/dev/null | _brain_stream_secret; then
+        if [ "$(brain_git -C "$dir" cat-file -s "$new" 2>/dev/null || echo 0)" -gt "$_BRAIN_MAX_CHECK" ] \
+            || brain_git -C "$dir" cat-file -p "$new" 2>/dev/null | _brain_stream_secret; then
             BRAIN_OUT_PRIVATE+=("$path")
         fi
     done < <(_brain_commit_changes "$dir" "$c")
@@ -249,13 +287,13 @@ _brain_collect_paths() {
         dup=0
         for ((i = 0; i < ${#BRAIN_LIST_PATHS[@]}; i++)); do [ "${BRAIN_LIST_PATHS[i]}" = "$path" ] && dup=1; done
         [ "$dup" -eq 1 ] || BRAIN_LIST_PATHS+=("$path")
-    done < <(git -C "$dir" diff-tree -m --no-commit-id --name-only -r -z --no-renames --root "$c" 2>/dev/null)
+    done < <(_brain_commit_diff "$dir" "$c" --name-only)
 }
 
 _brain_list_commit() {
     local dir="$1" c="$2" i
     _brain_collect_paths "$dir" "$c"
-    _brain_page_note "  $(_brain_show "$(git -C "$dir" log -1 --format='%ad  %s' --date=short "$c")")"
+    _brain_page_note "  $(_brain_show "$(brain_git -C "$dir" log -1 --format='%ad  %s' --date=short "$c")")"
     for ((i = 0; i < ${#BRAIN_LIST_PATHS[@]}; i++)); do
         _brain_page_note "      $(_brain_show "${BRAIN_LIST_PATHS[i]}")"
     done
@@ -268,22 +306,32 @@ _brain_show_outgoing() {
     for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
         c="${BRAIN_OUT_COMMITS[i]}"
         if [ "$c" = "$saved" ]; then ui_say 'Today'"'"'s save:'
+        elif [ -n "$saved" ] && [ "$c" = "${BRAIN_JOIN_MADE:-}" ]; then ui_say 'Brought together just now with the notes on GitHub:'
         elif [ "$earlier" -eq 0 ]; then earlier=1; ui_say 'These earlier saves will be sent too:'; fi
         _brain_list_commit "$dir" "$c"
-        [ "$c" = "$saved" ] || BRAIN_OUT_EARLIER=1
+        [ "$c" = "$saved" ] || { [ -n "$saved" ] && [ "$c" = "${BRAIN_JOIN_MADE:-}" ]; } || BRAIN_OUT_EARLIER=1
+    done
+}
+
+# Look through every save that would travel (nothing is shown). Sets
+# BRAIN_OUT_OUTSIDE (and _PATHS), BRAIN_OUT_PRIVATE, BRAIN_OUT_LFS.
+_brain_review_scan() {
+    local dir="$1" i
+    BRAIN_OUT_OUTSIDE=0
+    BRAIN_OUT_EARLIER=0
+    BRAIN_OUT_PRIVATE=()
+    BRAIN_OUT_LFS=0
+    BRAIN_OUT_OUTSIDE_PATHS=()
+    _brain_out_set
+    _brain_note_rels "$dir" || return 1
+    for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
+        _brain_review_commit "$dir" "${BRAIN_OUT_COMMITS[i]}"
     done
 }
 
 _brain_review_all() {
     local dir="$1" saved="$2" i
-    BRAIN_OUT_OUTSIDE=0
-    BRAIN_OUT_EARLIER=0
-    BRAIN_OUT_PRIVATE=()
-    BRAIN_OUT_LFS=0
-    _brain_note_rels "$dir" || return 1
-    for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
-        _brain_review_commit "$dir" "${BRAIN_OUT_COMMITS[i]}"
-    done
+    _brain_review_scan "$dir" || return 1
     if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop send "$saved"; return 1; fi
     _brain_show_outgoing "$dir" "$saved"
     if [ "${#BRAIN_OUT_PRIVATE[@]}" -gt 0 ]; then
@@ -295,46 +343,49 @@ _brain_review_all() {
     return 0
 }
 
-# Send exactly SHA to the address RAW (branch BRANCH). Not forced; nothing
-# else goes along. Run under the brain lock. 0 = sent (BRAIN_SENT=1).
-# Hooks are switched off (core.hooksPath, --no-verify): a pre-push hook in the
-# brain is code that could send somewhere else after the person approved one
-# address, and the review above replaces it.
-_brain_push_exact() {
-    local dir="$1" raw="$2" branch="$3" sha="$4" remote="$5" local_branch="$6" out rc fetch tracking
-    out="$(mktemp)" || return 1
-    run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) env GIT_TERMINAL_PROMPT=0 \
-        git -C "$dir" -c core.hooksPath=/dev/null -c push.followTags=false \
-        push --quiet --no-verify --no-follow-tags -- "$raw" "$sha:refs/heads/$branch" >"$out" 2>&1
+# Send exactly SHA to the address RAW (branch BRANCH). Not forced (so only a
+# fast-forward is accepted), nothing else goes along, no submodule. Runs
+# WITHOUT the brain lock: it sends a save that is already made and changes
+# nothing in the folder, so a chat can start in another window meanwhile.
+# Hooks are off (brain_git, --no-verify): a pre-push hook in the brain is code
+# that could send somewhere else after the person approved one address.
+# 0 = sent, 1 = refused because GitHub moved on (BRAIN_PUSH_WHY=moved) or
+# could not reach it (BRAIN_PUSH_WHY=offline).
+_brain_push_send() {
+    local dir="$1" raw="$2" branch="$3" sha="$4" out rc
+    BRAIN_PUSH_WHY=''
+    out="$(mktemp)" || { BRAIN_PUSH_WHY=offline; return 1; }
+    run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) brain_git -C "$dir" -c push.followTags=false \
+        push --quiet --no-verify --no-follow-tags --no-recurse-submodules -- "$raw" "$sha:refs/heads/$branch" >"$out" 2>&1
     rc=$?
-    if [ "$rc" -eq 0 ]; then
-        BRAIN_SENT=1
-        tracking="refs/remotes/$remote/$branch"
-        fetch="$(git -C "$dir" config --get "remote.$remote.url" 2>/dev/null)"
-        # Keep what we know in step, as git itself would (never through a link).
-        if [ "$fetch" = "$raw" ] && git check-ref-format "$tracking" 2>/dev/null; then
-            git -C "$dir" update-ref --no-deref "$tracking" "$sha" >/dev/null 2>&1
-            git -C "$dir" rev-parse -q --verify "$local_branch@{u}" >/dev/null 2>&1 \
-                || git -C "$dir" branch --quiet --set-upstream-to="$remote/$branch" "$local_branch" >/dev/null 2>&1
-        fi
-        ui_tick "Sent to $(_brain_plain_url "$raw")"
-    elif grep -qaiE 'rejected|non-fast-forward|fetch first' "$out"; then
-        ui_warn "The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open $(soa_name) again to download them, then save again."
-    else
-        ui_warn 'I could not reach that address just now (no internet, or you are not signed in). Your notes are safe on this computer.'
+    if [ "$rc" -ne 0 ]; then
+        BRAIN_PUSH_WHY=offline
+        grep -qaiE 'rejected|non-fast-forward|fetch first' "$out" && BRAIN_PUSH_WHY=moved
     fi
     rm -f "$out"
     return "$rc"
 }
 
-# Under the lock, immediately before every send: no AI at work in the brain,
-# and still exactly the one address that was shown.
-_brain_push_checked() {
-    local dir="$1" sha="$2"
-    if ai_active_in "$dir"; then
-        ui_warn 'An AI started working in your brain while you were deciding, so nothing was sent. Please try again when it has finished.'
-        return 1
+# After a send, briefly under the brain lock: keep what this computer knows
+# in step, as git itself would (never through a link), and remember that the
+# person sent this brain to this address (see brain_place_remember).
+_brain_push_record() {
+    local dir="$1" raw="$2" branch="$3" sha="$4" remote="$5" local_branch="$6" approved="${7:-}" fetch tracking
+    tracking="refs/remotes/$remote/$branch"
+    fetch="$(brain_git -C "$dir" config --get "remote.$remote.url" 2>/dev/null)"
+    if [ "$fetch" = "$raw" ] && brain_git check-ref-format "$tracking" 2>/dev/null; then
+        brain_git -C "$dir" update-ref --no-deref "$tracking" "$sha" >/dev/null 2>&1
+        brain_git -C "$dir" rev-parse -q --verify "$local_branch@{u}" >/dev/null 2>&1 \
+            || brain_git -C "$dir" branch --quiet --set-upstream-to="$remote/$branch" "$local_branch" >/dev/null 2>&1
     fi
+    [ "$approved" != 1 ] || brain_place_remember "$dir" "$local_branch" "$raw" "$branch"
+    return 0
+}
+
+# Immediately before every send the person approved: still exactly the one
+# address that was shown. Then send, then record.
+_brain_push_checked() {
+    local dir="$1" sha="$2" rc
     if ! _brain_single_push_url "$dir" "$BRAIN_DEST_REMOTE"; then
         if [ "$BRAIN_DEST_WHY" = concrete ]; then _brain_explain_no_dest; return 1; fi
         ui_warn 'The GitHub address changed while you were deciding, so nothing was sent. Please try again.'
@@ -344,7 +395,68 @@ _brain_push_checked() {
         ui_warn 'The GitHub address changed while you were deciding, so nothing was sent. Please try again.'
         return 1
     fi
-    _brain_push_exact "$dir" "$BRAIN_DEST_RAW" "$BRAIN_DEST_BRANCH" "$sha" "$BRAIN_DEST_REMOTE" "$BRAIN_DEST_LOCAL"
+    if ! _brain_push_send "$dir" "$BRAIN_DEST_RAW" "$BRAIN_DEST_BRANCH" "$sha"; then
+        if [ "$BRAIN_PUSH_WHY" = moved ]; then
+            ui_warn 'GitHub got newer notes while you were deciding, so nothing was sent. Choose Save my notes now again: it will bring them together and then send.'
+        else
+            ui_warn 'I could not reach that address just now (no internet, or you are not signed in). Your notes are safe on this computer.'
+        fi
+        return 1
+    fi
+    BRAIN_SENT=1
+    ui_tick "Sent to $(_brain_plain_url "$BRAIN_DEST_RAW")"
+    soa_with_lock brain 10 _brain_push_record "$dir" "$BRAIN_DEST_RAW" "$BRAIN_DEST_BRANCH" "$sha" \
+        "$BRAIN_DEST_REMOTE" "$BRAIN_DEST_LOCAL" 1
+    rc=$?
+    [ "$rc" -eq 0 ] || ui_note 'Sent, but I could not note that on this computer. The next start will catch up.'
+    return 0
+}
+
+# ---- the place this brain is sent to from this computer ----------------------
+# Kept outside the brain (in the launcher's state folder), one line per brain:
+# brain folder, local branch, address, branch there. Written only after a send
+# the person approved on screen; `soa save` sends only to a place found here.
+
+_brain_places_file() { printf '%s/send-places.tsv\n' "$(state_dir)"; }
+
+_brain_place_line_ok() { [[ "$1" != *[$'\t\n\r']* ]]; }
+
+# brain_place_remember DIR LOCAL_BRANCH ADDRESS BRANCH
+brain_place_remember() {
+    local dir key f
+    dir="$(resolve_path "$1")" || return 1
+    key="$dir"$'\t'"$2"
+    for f in "$dir" "$2" "$3" "$4"; do _brain_place_line_ok "$f" || return 1; done
+    soa_with_lock config 10 _brain_place_write "$key" "$3"$'\t'"$4"
+}
+
+_brain_place_write() {
+    local key="$1" val="$2" file tmp line
+    file="$(_brain_places_file)"
+    mkdir -p "$(dirname "$file")" || return 1
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    if [ -f "$file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in "$key"$'\t'*) ;; *) printf '%s\n' "$line" ;; esac
+        done <"$file" >"$tmp"
+    fi
+    if printf '%s\t%s\n' "$key" "$val" >>"$tmp" && mv -f -- "$tmp" "$file"; then return 0; fi
+    rm -f -- "$tmp"
+    return 1
+}
+
+# brain_place_confirmed DIR: 0 when the destination worked out now (the
+# BRAIN_DEST_* values) is the place the person approved for this brain.
+brain_place_confirmed() {
+    local dir file line want
+    dir="$(resolve_path "$1")" || return 1
+    file="$(_brain_places_file)"
+    [ -f "$file" ] || return 1
+    want="$dir"$'\t'"$BRAIN_DEST_LOCAL"$'\t'"$BRAIN_DEST_RAW"$'\t'"$BRAIN_DEST_BRANCH"
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "$line" = "$want" ] && return 0
+    done <"$file"
+    return 1
 }
 
 # Show what is at the destination, and say so when it cannot be known.
@@ -352,7 +464,7 @@ _brain_explain_state() {
     case "$BRAIN_DEST_STATE" in
         absent) ui_note "The branch $BRAIN_DEST_BRANCH is not there yet, so everything saved so far will go." ;;
         unknown) ui_warn 'I could not reach GitHub to see what is already there (or the answer did not make sense), so nothing was sent. Your notes are safe on this computer.' ;;
-        ahead) ui_warn "The place you send to has newer notes than this computer, so nothing was sent. Close your AIs, open $(soa_name) again to download them, then save again." ;;
+        ahead) ui_warn 'GitHub has newer notes than this computer, so nothing was sent. Choose Save my notes now: it will bring them together and then send.' ;;
         same) ui_tick "Everything is already at $BRAIN_DEST_URL" ;;
     esac
 }
@@ -361,10 +473,12 @@ _brain_explain_state() {
 # and send only the reviewed save after a yes. SAVED = the save just made
 # (empty when there was nothing new). 0 = sent or declined, 1 = stopped.
 _brain_offer_send() {
-    local dir="$1" saved="$2" trusted="${3:-}" sha def=y q rc
+    local dir="$1" saved="$2" trusted="${3:-}" sha def=y q
     BRAIN_SENT=0
-    sha="$(git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'Nothing is saved yet, so there is nothing to send.'; return 0; }
-    if ! _brain_dest_resolve "$dir"; then
+    sha="$(brain_git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'Nothing is saved yet, so there is nothing to send.'; return 0; }
+    # BRAIN_DEST_READY = the caller has just worked the destination out (and
+    # asked, if there were several), so it is not asked again.
+    if [ -z "${BRAIN_DEST_READY:-}" ] && ! _brain_dest_resolve "$dir"; then
         _brain_explain_no_dest
         [ "$BRAIN_DEST_WHY" = link ] || [ "$BRAIN_DEST_WHY" = branch ]
         return $?
@@ -373,7 +487,7 @@ _brain_offer_send() {
     _brain_dest_state "$dir" "$sha"
     _brain_explain_state
     case "$BRAIN_DEST_STATE" in same) return 0 ;; unknown|ahead) return 1 ;; esac
-    mapfile -t BRAIN_OUT_COMMITS < <(git -C "$dir" rev-list --reverse "${BRAIN_OUT_ARGS[@]}" 2>/dev/null)
+    mapfile -t BRAIN_OUT_COMMITS < <(brain_git -C "$dir" rev-list --reverse "${BRAIN_OUT_ARGS[@]}" 2>/dev/null)
     ui_say "Ready to send to: $BRAIN_DEST_URL (branch $BRAIN_DEST_BRANCH)"
     _brain_review_all "$dir" "$saved" || return 1
     q="Send ${#BRAIN_OUT_COMMITS[@]} save(s) to that address now?"
@@ -389,9 +503,6 @@ _brain_offer_send() {
         q="Send everything listed above (${#BRAIN_OUT_COMMITS[@]} save(s))?"
     fi
     ui_confirm "$q" "$def" || { ui_note 'Not sent. Your notes stay saved here and can go next time.'; return 0; }
-    soa_with_lock brain 10 _brain_push_checked "$dir" "$sha"
-    rc=$?
-    [ "$rc" -eq 75 ] && ui_warn 'Your brain is busy right now, so nothing was sent. Please try again.'
-    [ "$rc" -eq 0 ] || return 1
+    _brain_push_checked "$dir" "$sha" || return 1
     return 0
 }
