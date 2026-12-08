@@ -28,7 +28,7 @@
 #    (lib/keys.sh) and hands it over as ANTHROPIC_API_KEY only.
 #  - Claude's own settings files (user, project, local, managed) can also set
 #    keys, helpers and cloud switches. The launcher deliberately does NOT read
-#    or judge them (decided 8 Dec): it says so once when account or key is
+#    or judge them: it says so once when account or key is
 #    chosen, and "existing" is the way to use whatever they set.
 #  - NOT verified, so not relied on: what Claude does after a person declined
 #    the "use this key?" question earlier, a key saved by Claude's own /login,
