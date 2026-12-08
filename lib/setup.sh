@@ -23,17 +23,6 @@ setup_wizard_ai_step() {
     setup_ai_first_run
 }
 
-# True when standard input has ended (nothing more can ever be typed). A
-# key typed ahead while this looks is lost, which only matters when a step
-# has just sent the person back from the very first step.
-_input_ended() {
-    local probe rc
-    read -r -t 0 || return 1
-    IFS= read -rsn1 -t 0.05 probe
-    rc=$?
-    [ "$rc" -eq 1 ]
-}
-
 # 0 = every step was shown; 1 = stopped because input ended on step one.
 setup_wizard() {
     local i=0 total="${#SOA_WIZARD_STEPS[@]}" fn label rc
@@ -42,10 +31,11 @@ setup_wizard() {
         IFS='|' read -r fn label <<<"${SOA_WIZARD_STEPS[i]}"
         printf '\n'
         ui_progress $((i + 1)) "$total" "$label"
+        UI_EOF=0
         "$fn"
         rc=$?
         if [ "$rc" -eq "$SOA_BACK" ]; then
-            if [ "$i" -gt 0 ]; then i=$((i - 1)); elif _input_ended; then
+            if [ "$i" -gt 0 ]; then i=$((i - 1)); elif [ "$UI_EOF" = 1 ]; then
                 ui_note 'Setup was stopped before it finished.'
                 return 1
             fi
@@ -54,7 +44,10 @@ setup_wizard() {
         [ "$rc" -ne 0 ] && ui_note 'Skipped for now. You can do this later in Settings.'
         i=$((i + 1))
     done
-    config_set SETUP_DONE yes
+    if ! config_set SETUP_DONE yes; then
+        ui_warn 'Setup could not be saved, so it will ask again next time. Please check that your settings folder can be written to.'
+        return 1
+    fi
     printf '\n'
     ui_tick 'All set.'
 }

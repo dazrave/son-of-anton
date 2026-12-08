@@ -140,7 +140,6 @@ _opinion_locked() {
     esac
     started="$(date +%s)"
     SOA_EXTRA_OPTS=()
-    SOA_CMD_AI="$OP_AI"
     provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { _opinion_cleanup; return 2; }
     entry="$(history_add "$started" "$OP_AI" "$OP_SLUG" second '' "$OP_MODEL")" || entry=''
     session_run "$OP_ASK" "$OP_TMP"

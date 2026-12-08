@@ -109,6 +109,26 @@ _carry_unsure() {
     ui_note 'Choose Older chats to pick it yourself.'
 }
 
+# _carry_latest_ok AI SINCE: "continue the latest chat" cannot tell a second
+# opinion from a real chat. Status 1 (and a plain line) when one was asked
+# for this AI since SINCE. Used by every route that does not pick a chat id.
+_carry_latest_ok() {
+    [ -n "$(history_second_since "$1" "$2")" ] || return 0
+    ui_warn 'The last thing this AI did here was a second opinion, and it cannot reopen an earlier chat. Start a new chat instead.'
+    return 1
+}
+
+# _carry_latest AI MODEL SINCE LABEL AGO: reopen "the latest chat" (guarded).
+_carry_latest() {
+    local ai="$1" model="$2" since="$3" label="$4" ago="$5"
+    provider_can "$ai" carry_on || { ui_warn "Carry on is not available for $label."; return 0; }
+    _carry_latest_ok "$ai" "$since" || return 0
+    ui_say "This reopens the most recent $label chat in your brain${ago:+ ($ago)}."
+    ui_confirm 'Open it?' y || return 0
+    careful_ok "$ai" || return 0
+    _chat_go carry_on "$ai" "$model" '' ''
+}
+
 # 2  Carry on: reopen the chat the launcher last started in the brain,
 # naming it first. Never opens a different chat without saying so.
 chat_carry_on() {
@@ -118,33 +138,37 @@ chat_carry_on() {
         ui_note 'No chat has been started from here yet.'
         choose_ai carry_on || return 0
         label="$(provider_call "$SOA_AI" label)"
+        if ! provider_can "$SOA_AI" older_chats; then
+            _carry_latest "$SOA_AI" '' 0 "$label" ''
+            return 0
+        fi
         _carry_guard "$SOA_AI" 0 || { _carry_unsure "$SOA_AI"; return 0; }
         ui_confirm "Open the most recent $label chat in your brain?" y || return 0
         careful_ok "$SOA_AI" || return 0
-        if [ -n "$CARRY_ID" ] && provider_can "$SOA_AI" older_chats; then _chat_go resume "$SOA_AI" '' "$CARRY_ID" ''; else _chat_go carry_on "$SOA_AI" '' '' ''; fi
+        if [ -n "$CARRY_ID" ]; then _chat_go resume "$SOA_AI" '' "$CARRY_ID" ''; else _chat_go carry_on "$SOA_AI" '' '' ''; fi
         return 0
     fi
     tsv_split "$last"
     started="${TSV_FIELDS[1]}" ai="${TSV_FIELDS[3]}" chat_id="${TSV_FIELDS[6]}" model="${TSV_FIELDS[7]}"
     _ai_ready "$ai" || { ui_warn 'The AI from your last chat is not set up on this computer.'; return 0; }
     label="$(provider_call "$ai" label)"
+    # Reopen a named chat only with a saved id AND an AI that can resume one.
+    # Every other route is "the latest chat", which is guarded (see above).
+    if ! provider_can "$ai" older_chats; then
+        _carry_latest "$ai" "$model" "$started" "$label" "$(ui_ago "$started")"
+        return 0
+    fi
     if [ -z "$chat_id" ]; then
         _carry_guard "$ai" "$started" || { _carry_unsure "$ai"; return 0; }
         chat_id="$CARRY_ID"
     fi
-    # Reopen a named chat only with a saved id AND an AI that can resume one;
-    # otherwise fall back to "the latest chat", or explain it is not offered.
-    if [ -n "$chat_id" ] && provider_can "$ai" older_chats; then
+    if [ -n "$chat_id" ]; then
         ui_say "Carry on your $label chat from $(ui_ago "$started")."
         ui_confirm 'Open it?' y || return 0
         careful_ok "$ai" || return 0
         _chat_go resume "$ai" "$model" "$chat_id" ''
     else
-        provider_can "$ai" carry_on || { ui_warn "Carry on is not available for $label."; return 0; }
-        ui_say "This reopens the most recent $label chat in your brain ($(ui_ago "$started"))."
-        ui_confirm 'Open it?' y || return 0
-        careful_ok "$ai" || return 0
-        _chat_go carry_on "$ai" "$model" '' ''
+        _carry_latest "$ai" "$model" "$started" "$label" "$(ui_ago "$started")"
     fi
 }
 

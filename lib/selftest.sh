@@ -56,15 +56,18 @@ _selftest_all() {
 }
 
 soa_selftest() {
-    local home rc
-    home="$(mktemp -d)" || { _selftest_fail 'no temporary folder'; return 1; }
+    local rc
+    # A subshell with its own traps: the caller's environment and traps are
+    # untouched, and the throwaway home goes away however this ends.
     (
-        export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
+        home="$(mktemp -d)" || { _selftest_fail 'no temporary folder'; exit 1; }
+        trap 'rm -rf "$home"' EXIT
+        trap 'exit 143' INT TERM
+        export HOME="$home" TMPDIR="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
         unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR
         _selftest_all
     )
     rc=$?
-    rm -rf "$home"
     [ "$rc" -eq 0 ] || return 1
     printf 'Self-check passed.\n'
 }

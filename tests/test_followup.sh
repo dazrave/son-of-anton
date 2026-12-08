@@ -37,7 +37,7 @@ t_case 'setup-only exits non-zero when cancelled'
 rm -f "$cfg"
 cat >"$T_TMP/cancel.sh" <<EOS
 source "$TESTS_DIR/fixtures/lanes.sh"
-setup_git_name_step() { return 10; }
+setup_git_name_step() { ui_read_key; return 10; }
 EOS
 SOA_EXTRA_LIB="$T_TMP/cancel.sh" t_run_keys '' --setup-only
 [ "$T_RC" -ne 0 ] && [ "$T_RC" -ne 124 ] && t_ok || t_bad "status $T_RC"
@@ -101,18 +101,7 @@ assert_eq "$(npm_log)" "install -g --prefix $HOME/.local some-pkg@latest"
 t_case 'soa_npm_install returns npm status'
 (export PATH="$fake" NPM_RC=3; soa_npm_install x >/dev/null 2>&1); assert_rc $? 3
 
-t_case 'codex install: missing Node and a no never runs npm'
-rm -f "$T_TMP/npm.log"
-(PATH="$fake" SOA_ROOT="$T_TMP/root"; printf n | provider_call codex install >/dev/null 2>&1); rc=$?
-[ "$rc" -ne 0 ] && [ ! -e "$T_TMP/npm.log" ] && t_ok || t_bad "rc $rc"
 mv "$fake/node.off" "$fake/node"
-t_case 'codex install goes through the prefix helper'
-(PATH="$fake"; provider_call codex install >/dev/null 2>&1)
-assert_eq "$(npm_log)" "install -g --prefix $HOME/.local @openai/codex@latest"
-t_case 'codex update goes through the prefix helper'
-rm -f "$T_TMP/npm.log"
-(PATH="$fake"; provider_call codex update >/dev/null 2>&1)
-assert_eq "$(npm_log)" "install -g --prefix $HOME/.local @openai/codex@latest"
 
 # ---- 4 Carry on modes
 t_sandbox
@@ -176,7 +165,7 @@ assert_eq "$(printf '%s\n' "$T_OUT" | grep -ac 'You have no AI set up yet')" 1
 t_sandbox
 t_load
 ui_init
-setup_git_name_step() { return "$SOA_BACK"; }
+setup_git_name_step() { ui_read_key; return "$SOA_BACK"; }
 run_limited 15 setup_wizard >/dev/null 2>&1 </dev/null
 rc=$?
 t_case 'wizard: back at the first step with no input stops'

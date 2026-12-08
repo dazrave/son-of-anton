@@ -51,8 +51,11 @@ provider_available() {
 
 # provider_call ID FUNCTION [ARGS...]. Status 2 = unknown AI or function.
 provider_call() {
-    local id="$1" fn="$2"
+    local id="$1" fn="$2" rc
     shift 2
+    # SOA_CMD_AI always names the AI whose command is in SOA_CMD: set here,
+    # together with a successful build, and cleared on every failure.
+    [ "$fn" = command ] && SOA_CMD_AI=''
     provider_known "$id" || { printf 'Unknown AI: %s\n' "$id" >&2; return 2; }
     provider_has "$id" "$fn" || return 2
     if ! provider_available "$id"; then
@@ -63,6 +66,9 @@ provider_call() {
         fi
     fi
     "prov_${id}_${fn}" "$@"
+    rc=$?
+    [ "$fn" = command ] && [ "$rc" -eq 0 ] && SOA_CMD_AI="$id"
+    return "$rc"
 }
 
 # provider_can ID CAPABILITY: new carry_on older_chats second_opinion careful remote

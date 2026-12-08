@@ -97,6 +97,7 @@ brief_render() {
     text="$(cat "$file")" || return 1
     for pair in "$@"; do
         key="${pair%%=*}"
+        [[ "$key" =~ ^[A-Za-z0-9_]+$ ]] || continue
         [ -n "${values[$key]+x}" ] || values[$key]="${pair#*=}"
     done
     rest="$text"
@@ -104,7 +105,7 @@ brief_render() {
         out+="${rest%%'{{'*}"
         rest="${rest#*'{{'}"
         name="${rest%%'}}'*}"
-        if [[ "$rest" == *'}}'* ]] && [ -n "${values[$name]+x}" ]; then
+        if [[ "$rest" == *'}}'* ]] && [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] && [ -n "${values[$name]+x}" ]; then
             out+="${values[$name]}"
             rest="${rest#*'}}'}"
         else
@@ -122,7 +123,6 @@ session_build() {
     careful="$(config_get CAREFUL)"
     SOA_EXTRA_OPTS=()
     remote_args_for "$ai" && SOA_EXTRA_OPTS=("${SOA_ARGS[@]}")
-    SOA_CMD_AI="$ai"
     provider_call "$ai" command "$action" "$careful" "$model" "$(brain_dir)" "$chat_id" "$prompt" "$@"
     rc=$?
     SOA_EXTRA_OPTS=()
@@ -152,7 +152,7 @@ _session_child() {
 # foreground and return its status (75 = not started, the brain was busy).
 session_run() {
     local rc
-    mkdir -p "$SOA_CMD_CWD" || { ui_warn "Could not open the folder $SOA_CMD_CWD"; return 1; }
+    mkdir -p "$SOA_CMD_CWD" || { SOA_CMD_AI=''; ui_warn "Could not open the folder $SOA_CMD_CWD"; return 1; }
     trap ':' INT
     ( _session_child "${SOA_CMD[0]}" "${1:-}" "${2:-}" )
     rc=$?
