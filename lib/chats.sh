@@ -191,10 +191,14 @@ _update_run_marked() {
     update_mark_set "$id"
     [[ "$-" == *m* ]] && had_m=1
     set -m
-    ( provider_call "$id" update ) </dev/null >/dev/null 2>&1 &
+    # The update process names ITSELF in the marker as its very first act,
+    # before it replaces anything. Until then the marker names the updater, and
+    # nothing is being replaced yet. Nobody else removes or rewrites the marker
+    # of a running update: the updater's traps never clear it, and the marker of
+    # a dead updater is ignored. So at no moment is a running update unmarked.
+    ( update_mark_set "$id" && provider_call "$id" update ) </dev/null >/dev/null 2>&1 &
     pid=$!
     [ "$had_m" = 1 ] || set +m
-    update_mark_set "$id" "$pid"
     # The watcher ends with the update (so a stopped updater leaves nothing
     # behind, and the `tools` lock is let go when the update ends), or stops it
     # after 300 s.
