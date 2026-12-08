@@ -1,8 +1,9 @@
-# Son of Anton: contracts for every lane
+# Son of Anton: contracts
 
-Wave 1 ("Core") fixes the names below. Wave 2 lanes build against them and
-may not change them; if a contract is wrong, raise it with the planner rather
-than editing core files. Everything here is tested in `tests/`.
+This document lists the names and rules that the launcher's parts agree on:
+the functions, files and settings each part may rely on. A part is built
+against these names and does not change them on its own; if one is wrong,
+change it here and in the code together. Everything here is tested in `tests/`.
 
 ## 1. Ground rules (all code)
 
