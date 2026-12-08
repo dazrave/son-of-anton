@@ -121,17 +121,39 @@ brief_render() {
 }
 
 # session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]
-# Fills SOA_CMD and SOA_CMD_CWD for a chat in the brain folder.
+# Fills SOA_CMD and SOA_CMD_CWD for a chat in the brain folder. When the AI
+# refuses to start (for example its own settings disagree with the chosen
+# sign-in route) its plain message is shown as it is, once, and nothing else
+# is added; with no message of its own a short generic line is shown. Callers
+# just return when this fails.
 session_build() {
-    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" careful rc
+    local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" careful rc errfile
     shift 5
     careful="$(config_get CAREFUL)"
     SOA_EXTRA_OPTS=()
     remote_args_for "$ai" && SOA_EXTRA_OPTS=("${SOA_ARGS[@]}")
-    provider_call "$ai" command "$action" "$careful" "$model" "$(brain_dir)" "$chat_id" "$prompt" "$@"
+    errfile="$(mktemp "${TMPDIR:-/tmp}/soa-build.XXXXXX")" || errfile=/dev/null
+    provider_call "$ai" command "$action" "$careful" "$model" "$(brain_dir)" "$chat_id" "$prompt" "$@" 2>"$errfile"
     rc=$?
     SOA_EXTRA_OPTS=()
+    _session_build_say "$rc" "$errfile"
+    [ "$errfile" = /dev/null ] || rm -f "$errfile"
     return "$rc"
+}
+
+# _session_build_say STATUS FILE: show what the AI said about starting. On
+# failure the first line is a warning and any more lines follow as notes.
+_session_build_say() {
+    local rc="$1" file="$2" line first=1 any=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        any=1
+        if [ "$rc" -ne 0 ] && [ "$first" = 1 ]; then ui_warn "$line"
+        elif [ "$rc" -ne 0 ]; then ui_note "$line"
+        else printf '%s\n' "$line" >&2; fi
+        first=0
+    done <"$file"
+    [ "$rc" -eq 0 ] || [ "$any" = 1 ] || ui_warn 'Could not start that chat.'
 }
 
 # Inside the chat's own process: record it while holding the brain lock (so

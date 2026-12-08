@@ -481,7 +481,7 @@ _project_chat_go() {
     [ -z "$dir" ] || dirs=("$dir")
     started="$(date +%s)"
     chat_id="$(provider_call "$ai" new_chat_id)"
-    session_build new "$ai" "$model" "$chat_id" "$brief" "${dirs[@]}" || { ui_warn 'Could not start that chat.'; return 1; }
+    session_build new "$ai" "$model" "$chat_id" "$brief" "${dirs[@]}" || return 1
     entry="$(history_add "$started" "$ai" "$slug" "$role" "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."
     session_run
