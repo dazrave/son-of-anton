@@ -14,7 +14,7 @@ t_load
 ui_init
 
 ss() { T_OUT="$(on a soa_save_main "$@" 2>&1)"; T_RC=$?; }
-kept_root() { printf '%s' "$T_TMP/state/a/kept"; }
+kept_root() { printf '%s/kept' "$(on a brain_state_home "$BA")"; }
 
 # A and B change the same line of shared.md; A's change is saved, B's is online.
 clash_world() {
@@ -49,7 +49,7 @@ assert_eq "$(sed -n 2p "$BA/notes/topics/shared.md")" 'line two from A'
 clash_world
 ss --join
 printf 'resolved again\n' >"$BA/notes/topics/shared.md"
-mkdir -p "$T_TMP/state/a"; : >"$(kept_root)"
+mkdir -p "$(dirname "$(kept_root)")"; : >"$(kept_root)"
 before="$(snap_brain "$BA")"
 ss --join --stop
 t_case 'B1: when the copy cannot be made, nothing is stopped (1)'

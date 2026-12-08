@@ -20,6 +20,8 @@ Son of Anton: opens a calm menu to start an AI chat in your brain.
 Usage: soa [option]
 
   (no option)      open the menu
+  --brain NAME     open in that brain (one of your brains, by name); the
+                   brain that opens when you do not say stays as it is
   --no-update      skip the update check this time
   --selftest       check this copy works, then exit
   --setup-only     run the first-time setup, then exit (no menu)
@@ -55,6 +57,7 @@ ui_init
 
 if [ "${1:-}" = second-opinion ]; then
     shift
+    SOA_BRAIN_STRICT=1 brains_settle || exit 1
     soa_opinion_main "$@"
     exit $?
 fi
@@ -62,25 +65,33 @@ fi
 # `soa save`, like `soa msg`, starts early: no update check, no menu.
 if [ "${1:-}" = save ] && declare -F soa_save_main >/dev/null; then
     shift
+    SOA_BRAIN_STRICT=1 brains_settle || exit 1
     soa_save_main "$@"
     exit $?
 fi
 
 if [ "${1:-}" = msg ] && declare -F soa_msg_main >/dev/null; then
     shift
+    SOA_BRAIN_STRICT=1 brains_settle || exit 1
     soa_msg_main "$@"
     exit $?
 fi
 
 no_update=0
 setup_only=0
-for arg in "$@"; do
+brain_ref=''
+while [ "$#" -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
         -h|--help) soa_usage; exit 0 ;;
         --selftest) soa_selftest; exit $? ;;
         --version) printf 'son of anton %s\n' "$(soa_version)"; exit 0 ;;
         --no-update) no_update=1 ;;
         --setup-only) setup_only=1 ;;
+        --brain)
+            if [ "$#" -eq 0 ] || [ -z "$1" ]; then printf 'Please say which brain, for example: soa --brain Home\n' >&2; exit 2; fi
+            brain_ref="$1"; shift ;;
         *) printf 'Unknown option: %s\n\n' "$arg" >&2; soa_usage >&2; exit 2 ;;
     esac
 done
@@ -96,6 +107,8 @@ if [ -n "${SOA_UPDATED_FROM:-}" ]; then
     SOA_NOTICE="$(ui_tick "Updated to the newest version (now on $(soa_version)).")"
     unset SOA_UPDATED_FROM
 fi
+
+brains_settle "$brain_ref" || exit 1
 
 if ! [ -t 0 ] && [ "${SOA_INPUT:-}" != pipe ]; then
     [ -n "${SOA_NOTICE:-}" ] && printf '%s\n' "$SOA_NOTICE"

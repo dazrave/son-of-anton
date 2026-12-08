@@ -47,7 +47,7 @@ EOF
 # brain_save_notes, _bvalues_put_locked and _brain_make_in_locked read
 # brain_dir() themselves (docs/CONTRACTS.md section 23 has the list for the
 # change that makes them all follow SOA_BRAIN).
-_bsave_brain() { brain_dir; }
+_bsave_brain() { brain_root; }
 
 # One line, control characters taken out, at most SOA_SAVE_MAX_DESC characters.
 _bsave_clean_desc() {
@@ -217,7 +217,7 @@ _bsave_proven_online() {
     [ "${#BSAVE_NESTED[@]}" -eq 0 ] || return 1
     [ "${BSAVE_SAVED:-0}" -eq 0 ] || return 1
     [ -n "${BRAIN_JOIN_TIP:-}" ] || return 1
-    dir="$(_bsave_brain)"
+    dir="$(_bsave_brain)" || return 1
     sha="$(brain_git -C "$dir" rev-parse -q --verify HEAD)" || return 1
     brain_git -C "$dir" merge-base --is-ancestor "$sha" "$BRAIN_JOIN_TIP" 2>/dev/null
 }
@@ -297,7 +297,7 @@ soa_save_main() {
     done
     if [ "$stop" = 1 ] && [ "$join" = 0 ]; then _bsave_usage; return 2; fi
     if [ "$join" = 1 ] && [ -n "$desc" ]; then _bsave_usage; return 2; fi
-    dir="$(_bsave_brain)"
+    if ! dir="$(_bsave_brain)"; then brain_gone_say; return 1; fi
     if [ ! -d "$dir" ] || ! _brain_is_repo "$dir"; then
         _bsave_err 'This brain is not ready for saving yet. The person can set it up in Settings, Brain.'
         return 1

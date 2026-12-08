@@ -429,7 +429,9 @@ _brain_push_checked() {
 # brain folder, local branch, address, branch there. Written only after a send
 # the person approved on screen; `soa save` sends only to a place found here.
 
-_brain_places_file() { printf '%s/send-places.tsv\n' "$(state_dir)"; }
+# One file per brain, in that brain's own settings folder (brain_state_home),
+# so two brains never share a line and a brain taken off the list takes it along.
+_brain_places_file() { printf '%s/send-places.tsv\n' "$(brain_state_home "$1")"; }
 
 _brain_place_line_ok() { [[ "$1" != *[$'\t\n\r']* ]]; }
 
@@ -439,12 +441,12 @@ brain_place_remember() {
     dir="$(resolve_path "$1")" || return 1
     key="$dir"$'\t'"$2"
     for f in "$dir" "$2" "$3" "$4"; do _brain_place_line_ok "$f" || return 1; done
-    soa_with_lock config 10 _brain_place_write "$key" "$3"$'\t'"$4"
+    soa_with_lock config 10 _brain_place_write "$key" "$3"$'\t'"$4" "$dir"
 }
 
 _brain_place_write() {
     local key="$1" val="$2" file tmp line
-    file="$(_brain_places_file)"
+    file="$(_brain_places_file "$3")" || return 1
     mkdir -p "$(dirname "$file")" || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
     if [ -f "$file" ]; then
@@ -458,16 +460,19 @@ _brain_place_write() {
 }
 
 # brain_place_confirmed DIR: 0 when the destination worked out now (the
-# BRAIN_DEST_* values) is the place the person approved for this brain.
+# BRAIN_DEST_* values) is the place the person approved for this brain. An
+# approval given before the brain was on the list (the folder-keyed file in
+# the state folder) still counts: each line names its own brain folder.
 brain_place_confirmed() {
     local dir file line want
     dir="$(resolve_path "$1")" || return 1
-    file="$(_brain_places_file)"
-    [ -f "$file" ] || return 1
     want="$dir"$'\t'"$BRAIN_DEST_LOCAL"$'\t'"$BRAIN_DEST_RAW"$'\t'"$BRAIN_DEST_BRANCH"
-    while IFS= read -r line || [ -n "$line" ]; do
-        [ "$line" = "$want" ] && return 0
-    done <"$file"
+    for file in "$(_brain_places_file "$dir")" "$(state_dir)/brain/$(_bguard_key "$dir")/send-places.tsv"; do
+        [ -f "$file" ] || continue
+        while IFS= read -r line || [ -n "$line" ]; do
+            [ "$line" = "$want" ] && return 0
+        done <"$file"
+    done
     return 1
 }
 

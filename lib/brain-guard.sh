@@ -2,7 +2,7 @@
 # Two guards for notes a person or an AI wrote (A22 round 2):
 #  - kept copies: before anything the launcher does would replace text that is
 #    not saved anywhere, a copy goes to a kept folder OUTSIDE the brain:
-#      <state>/kept/<brain key>/<date-time>/<same relative path>   (mode 700)
+#      <brain_state_home>/kept/<date-time>/<same relative path>   (mode 700)
 #    Nothing here ever deletes a kept folder.
 #  - stale copies: each chat (SOA_CHAT_ID, set by _session_child to the chat's
 #    recorded process number) remembers the brain's newest save it started
@@ -30,7 +30,7 @@ brain_keep_copy() {
     BRAIN_KEPT_DIR='' BRAIN_KEPT_FILES=()
     for p in "$@"; do [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && BRAIN_KEPT_FILES+=("$p"); done
     [ "${#BRAIN_KEPT_FILES[@]}" -gt 0 ] || return 0
-    root="$(state_dir)/kept/$(_bguard_key "$dir")"
+    root="$(brain_state_home "$dir")/kept" || return 1
     ( umask 077; mkdir -p -- "$root" ) || return 1
     stamp="$(date +%Y%m%d-%H%M%S)"
     BRAIN_KEPT_DIR="$root/$stamp"
@@ -46,6 +46,26 @@ brain_keep_copy() {
         cmp -s -- "$dir/$p" "$dest" || return 1
     done
     return 0
+}
+
+# brain_state_home DIR: the folder for the launcher's own notes about brain
+# DIR (kept copies, approved send places). For a brain on the list it is that
+# brain's folder in the settings, <config>/brains/<id>/, keyed by the id the
+# brain list uses (so it moves with the brain to brains/.removed-<id>-<date>
+# when the brain is taken off the list). A folder not on the list (or no list
+# yet): <state>/brain/<brain key>/. Run it captured: it reads the list.
+brain_state_home() {
+    local dir="$1" i
+    if declare -F brains_read >/dev/null && brains_read 2>/dev/null; then
+        for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
+            [[ "${BRAINS_ID[i]}" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || continue
+            if _brains_same_dir "${BRAINS_DIR[i]}" "$dir"; then
+                printf '%s/brains/%s\n' "$(config_dir)" "${BRAINS_ID[i]}"
+                return 0
+            fi
+        done
+    fi
+    printf '%s/brain/%s\n' "$(state_dir)" "$(_bguard_key "$dir")"
 }
 
 # ---- stale copies ---------------------------------------------------------------
@@ -69,7 +89,7 @@ brain_seen_set() {
 brain_seen_start() {
     local dir
     export SOA_CHAT_ID="$1"
-    dir="$(brain_dir 2>/dev/null)" || return 0
+    dir="$(brain_root)" || return 0
     [ -d "$dir" ] && _brain_is_repo "$dir" 2>/dev/null || return 0
     brain_seen_set "$dir"
 }

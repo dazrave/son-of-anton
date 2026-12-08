@@ -258,6 +258,7 @@ _kill_group() {
 # of it does not exist yet (the existing part is resolved, the rest added).
 resolve_path() {
     local path="$1" rest='' dir
+    [ -n "$path" ] || return 1   # an empty path is never "here": it fails and prints nothing
     case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
     while [ ! -e "$path" ] && [ ! -L "$path" ] && [ "$path" != / ]; do
         rest="/${path##*/}$rest"

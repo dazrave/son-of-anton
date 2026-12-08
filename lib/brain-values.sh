@@ -20,8 +20,9 @@
 # brain.conf (a commented line is not a setting). Status 1 when there is no
 # such line, no brain.conf, or brain.conf is a link (a link is never read).
 brain_value_get() {
-    local conf
-    conf="$(brain_dir)/brain.conf"
+    local conf root
+    root="$(brain_root)" || return 1
+    conf="$root/brain.conf"
     [ -f "$conf" ] && [ ! -L "$conf" ] || return 1
     _brain_conf_raw "$1"
 }
