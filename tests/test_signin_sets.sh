@@ -142,7 +142,7 @@ mv "$root" "$T_TMP/real-sign-ins"; ln -s "$T_TMP/real-sign-ins" "$root"
 t_case 'a sign-ins folder that is a link: no new set is made through it'
 signin_set_create viaLink 'Via' >/dev/null 2>&1; assert_rc $? 1
 t_case '... and nothing was made behind the link'
-assert_eq "$(ls "$T_TMP/real-sign-ins" | grep -c vialink)" '0'
+assert_eq "$(find "$T_TMP/real-sign-ins" -mindepth 1 -maxdepth 1 -name 'vialink' | wc -l)" '0'
 rm -f "$root"; mv "$T_TMP/real-sign-ins" "$root"
 
 t_finish

@@ -326,4 +326,4 @@ prov_gemini_signin_start_warn() {
     f="$(_gemini_env_file_with_key "${1:-}")"
     [ -z "$f" ] || printf 'Gemini would also read a key from %s, so this set may not keep the sign-in apart from your other sign-ins.\n' "$f"
 }
-prov_gemini_signin_clear() { prov_gemini_ambient_key_env; printf '%s\n' GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION CLOUDSDK_CONFIG GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC; }
+prov_gemini_signin_clear() { prov_gemini_ambient_key_env; printf '%s\n' GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC; }

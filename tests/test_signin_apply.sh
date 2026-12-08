@@ -208,7 +208,7 @@ assert_eq "$(grep -c 'KEY-VALUE' "$STUB_LOG")" '0'
 declare -A pick=(
   [claude]='ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL'
   [codex]='OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL'
-  [gemini]='GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION CLOUDSDK_CONFIG GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC')
+  [gemini]='GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC')
 for ai in claude codex gemini; do
     for v in ${pick[$ai]}; do
         signin_set_select work
@@ -226,9 +226,9 @@ done
 signin_set_select work
 printf 'IN-THE-WORK-SET-12345678\n' | keys_set XAI_API_KEY >/dev/null 2>&1
 t_case 'keys files: the set and the default use different files'
-[ "$(keys_file)" != "$(SOA_SIGNIN_SET= keys_file)" ] && t_ok || t_bad 'the same file'
+[ "$(keys_file)" != "$(unset SOA_SIGNIN_SET; keys_file)" ] && t_ok || t_bad 'the same file'
 t_case 'keys files: the default does not list the key saved in the set'
-assert_eq "$(SOA_SIGNIN_SET= keys_list | grep -c XAI_API_KEY)" '0'
+assert_eq "$(unset SOA_SIGNIN_SET; keys_list | grep -c XAI_API_KEY)" '0'
 t_case 'keys files: the set does'
 assert_eq "$(keys_list | grep -c XAI_API_KEY)" '1'
 keys_remove XAI_API_KEY >/dev/null 2>&1

@@ -224,13 +224,25 @@ _keys_ambient_vars() {
 }
 
 # Every variable name AI declares as one of its own: its key, the variables
-# that could change its login, and its sign-in folder variables.
+# that could change its login, and its sign-in folder variables. NOT the names
+# a sign-in set clears inside the set (signin_clear): those are not "its own"
+# and must never be taken from another AI.
 _keys_own_vars() {
     local fn
-    for fn in key_env ambient_key_env signin_vars signin_clear; do
+    for fn in key_env ambient_key_env signin_vars; do
         provider_has "$1" "$fn" && provider_call "$1" "$fn" 2>/dev/null
     done
     return 0
+}
+
+# Names that belong to the person and to several tools at once (cloud accounts,
+# proxies, GitHub): never another AI's, whatever a provider lists.
+_keys_shared_name() {
+    case "$1" in
+        GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_*|CLOUDSDK_*|AWS_*|AZURE_*|GH_TOKEN|GITHUB_TOKEN) return 0 ;;
+        *PROXY*|*proxy*) return 0 ;;
+    esac
+    return 1
 }
 
 # _keys_foreign_vars AI: the names that belong to OTHER AIs only (a name AI
@@ -244,7 +256,7 @@ _keys_foreign_vars() {
     for id in "${PROVIDER_IDS[@]}"; do
         [ "$id" = "$1" ] && continue
         while IFS= read -r name; do
-            [ -n "$name" ] && keys_name_ok "$name" && [ -z "${own[$name]+x}" ] && printf '%s\n' "$name"
+            [ -n "$name" ] && keys_name_ok "$name" && [ -z "${own[$name]+x}" ] && ! _keys_shared_name "$name" && printf '%s\n' "$name"
         done < <(_keys_own_vars "$id")
     done | sort -u
 }

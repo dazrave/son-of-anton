@@ -16,10 +16,10 @@ signin_set_select work
 history_add 200 claude '' solo "$ID_WORK" '' >/dev/null
 signin_set_select default
 
-t_case 'the line has nine columns, the last one the set'
-assert_eq "$(fields)" '9 '
-t_case 'a default chat has an empty set column'
-assert_eq "$(awk -F '\t' '$7 == "'"$ID_DEF"'" { print "[" $9 "]" }' "$(history_file)")" '[]'
+t_case 'a default line has exactly eight columns (no trailing tab); a set line has nine'
+assert_eq "$(fields)" '8 9 '
+t_case 'a default chat has no set column'
+assert_eq "$(awk -F '\t' '$7 == "'"$ID_DEF"'" { print NF }' "$(history_file)")" '8'
 t_case 'a chat in a set records the set id'
 assert_eq "$(awk -F '\t' '$7 == "'"$ID_WORK"'" { print $9 }' "$(history_file)")" 'work'
 

@@ -9,7 +9,8 @@
 # a pair-up) or second (a second opinion);
 # chat_id and model may be empty (not known yet / the AI's usual model).
 # signin_set is the sign-in set the chat was started in (empty = this computer's
-# own sign-ins). Lines written before the field existed have 8 columns and
+# own sign-ins). The column is written ONLY when a set is in use: a line for
+# the default sign-ins has exactly 8 columns, as it always had. Lines without it
 # count as the default. Chats are only offered again in the set they came from.
 
 SOA_ROLES=(solo pair second)
@@ -48,7 +49,7 @@ history_add() {
     mkdir -p "$(state_dir)" || return 1
     id="$(new_uuid)"
     soa_with_lock history 10 _history_append \
-        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model" "$set")" || return 1
+        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model")${set:+$'\t'$set}" || return 1
     printf '%s\n' "$id"
 }
 

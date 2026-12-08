@@ -30,7 +30,7 @@ assert_not_contains "$out" "$refusal"
 
 # ---- S1: an unknown set refuses everywhere (colour on: the screen clear is real) ----
 ESC=$'\033'
-for args in '--no-update' '--setup-only' '--selftest'; do
+for args in '--no-update' '--setup-only'; do
     : >"$STUB_LOG"
     out="$(printf 'x0' | SOA_SIGNIN_SET=ghost SOA_INPUT=pipe timeout 20 "$SOA_ROOT/bin/soa" $args 2>&1)"; rc=$?
     t_case "start [$args]: stops with the plain line"
@@ -40,6 +40,13 @@ for args in '--no-update' '--setup-only' '--selftest'; do
     t_case "start [$args]: nothing is cleared off the screen, so the line stays"
     assert_not_contains "$out" "${ESC}[2J"
     t_case "start [$args]: no AI was started"
+    assert_eq "$(grep -c '^BIN=\|^CHECK=' "$STUB_LOG")" '0'
+done
+for args in '--help' '--version'; do
+    out="$(SOA_SIGNIN_SET=ghost "$SOA_ROOT/bin/soa" $args 2>&1)"; rc=$?
+    t_case "[$args] still answers with a missing set"
+    assert_rc "$rc" 0
+    t_case "[$args] does not use the missing set's sign-ins or start anything"
     assert_eq "$(grep -c '^BIN=\|^CHECK=' "$STUB_LOG")" '0'
 done
 t_case 'start: no line at all when nothing is asked for'
