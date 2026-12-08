@@ -4,6 +4,8 @@ Son of Anton is a friendly menu for AI helpers such as Claude and Codex. You pic
 
 You do not need to know how to use a terminal. This page walks you through it, one step at a time.
 
+**An early version.** This is an early first version of Son of Anton. It has automated tests, but most of them use stand-ins for the real AI tools and for Windows, so it has not yet been proven on many real computers or with every kind of account. It has not been tried on a Mac at all. If something breaks, please tell us on the [Issues page](https://github.com/dazrave/son-of-anton/issues).
+
 ```
   ╔════════════════════════════════════════════════════════════════╗
   ║                            My Notes                            ║
@@ -104,7 +106,7 @@ If `curl` is not found, run `sudo apt install curl` (or the same with your syste
 
 ### On a Mac
 
-The same one line as Linux works in the Terminal app. It needs [Homebrew](https://brew.sh) (the Mac app installer) and will add a newer `bash`, because the one that comes with a Mac is too old. This path has had less testing than Windows and Linux.
+The same one line as Linux works in the Terminal app. It needs [Homebrew](https://brew.sh) (the Mac app installer) and will add a newer `bash`, because the one that comes with a Mac is too old. It is meant to work on a Mac, but it has not been tested on one yet.
 
 ### What the installer does
 
@@ -423,7 +425,7 @@ Still stuck? Run `soa --selftest`. It checks this copy and says `Self-check pass
 
 All of these are explained in the sections above. Here they are in one place.
 
-- **A Mac has had less testing** than Windows and Linux. On a Mac no test folders are made or cleared.
+- **A Mac has not been tested at all.** The Mac steps are meant to work, but nobody has tried them on a Mac yet. On a Mac no test folders are made or cleared.
 - **Careful mode is not a lock.** It switches on the AI's own "ask before acting" setting, and Son of Anton cannot check what the AI does after that. Antigravity cannot do "ask first" at all.
 - **The password check cannot catch everything.** Never keep passwords or secret keys in your notes.
 - **A key or sign-in cannot be proved to work** until you start a chat.

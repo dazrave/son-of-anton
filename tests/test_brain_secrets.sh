@@ -27,7 +27,7 @@ expect_secret 'password=$X and token=realvalue99'
 expect_secret 'bearer: abcdef123456'
 expect_secret 'key sk-abcdxxxxEFGHijkl1234'
 expect_secret 'ghp_abcdefghijklxxxxxxxxabcdefgh'
-expect_secret 'AKIAABCDEFGH12345678'
+expect_secret 'AKIAIOSFODNN7EXAMPLE'
 expect_secret '-----BEGIN RSA PRIVATE KEY-----'
 expect_secret 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9'
 
