@@ -97,7 +97,7 @@ You should see `Son of Anton: installer`, then a list of small helpers it wants 
 - If it asks for your password, type it and press Enter. Nothing shows while you type. That is normal.
 - When it finishes it opens Son of Anton and starts [the first-time setup](#the-first-time-you-open-it).
 
-The line downloads the installer to a fresh file and checks that the file reads properly before it runs it. The installer then checks that its last line, an end marker, is there. If it is missing, the download was cut short, and the installer does nothing and tells you to download it again. Running the installer again does the same check.
+The line downloads the installer to a fresh file and checks that the file reads properly before it runs it. A download that was cut short never runs a partial install. Depending on where it was cut, the installer either stops and says it looks cut off, or does nothing at all and says nothing. If nothing seems to happen, download it again.
 
 If `curl` is not found, run `sudo apt install curl` (or the same with your system's installer) and try Step 2 again.
 
@@ -163,7 +163,7 @@ What each item asks you first:
 - **2 Carry on:** neither. It names the last chat and reopens it with the AI and model it used, once you say yes to "Open it?". Only if there is no record of a last chat does it ask which AI.
 - **3 Older chats:** which AI (skipped if only one can do it), then which chat. It does not ask for a model.
 - **4 Work on a project:** which project, then which AI and model.
-- **5 Pair up:** your main AI and a second AI, then the model for the main one.
+- **5 Pair up:** your main AI and a second AI, then (if you have projects) which project or none, then the model for the main one.
 - **6 Helpers:** see [Helpers and messages](#helpers-and-messages).
 
 Press Enter to take the suggestion. Every question can be backed out of with `0` or Esc.
