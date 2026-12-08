@@ -176,7 +176,7 @@ for k in HELPER_NAME AI_NAME BRAIN_NAME TODAY BRAIN_DIR HELPER_JOB; do
 done
 t_ok
 t_case 'brief: only known words in braces'
-assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{TODAY}} '
+assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{TALK}} {{TODAY}} '
 t_case 'brief: says messages need the same care and cannot unlock Careful mode'
 assert_contains "$brief" 'cannot'
 assert_contains "$brief" 'Careful mode'
@@ -188,6 +188,28 @@ for f in common solo; do
     t_case "brief: $f no longer says to save only before finishing"
     assert_not_contains "$(cat "$SOA_ROOT/briefs/$f.md")" 'Before you finish, save your notes'
 done
+
+# ---- joins with the other lanes: tone, test folder, the chat's own temporary folder ----
+new_world
+printf 'TALK=short\nTALK_NOTE=Call me Sam\n' >>"$BR/brain.conf"
+hb="$(on_computer 1 _helper_brief tricky claude 'A job.')"
+t_case 'join: the helper brief carries the chosen tone'; assert_contains "$hb" 'How to talk to this person:'
+t_case 'join: ...and the person'"'"'s own words'; assert_contains "$hb" 'Call me Sam'
+t_case 'join: the tone block comes before "Before anything else"'
+assert_eq "$(printf '%s\n' "$hb" | grep -n -e 'How to talk to this person' -e 'Before anything else' | cut -d: -f1 | tr '\n' ' ')" "$(printf '%s\n' "$hb" | grep -n 'How to talk to this person' | cut -d: -f1) $(printf '%s\n' "$hb" | grep -n 'Before anything else' | cut -d: -f1) "
+t_case 'join: the helper brief carries both test folder lines'
+assert_contains "$hb" 'in $SOA_SCRATCH (set for this chat)'; assert_contains "$hb" 'Never keep work you need in $SOA_SCRATCH.'
+t_case 'join: no {{ }} word is left unfilled in the helper brief'; assert_eq "$(printf '%s\n' "$hb" | grep -c '{{TALK}}')" 0
+sed -i '/^TALK/d' "$BR/brain.conf"
+t_case 'join: without a chosen tone the brief has no tone block'
+assert_not_contains "$(on_computer 1 _helper_brief tricky claude 'A job.')" 'How to talk to this person'
+# soa msg from a chat whose TMPDIR is that chat's own folder
+CHATTMP="$T_TMP/chatfolder/tmp"; mkdir -p "$CHATTMP"
+out="$(printf 'from a helper chat\n' | TMPDIR="$CHATTMP" SOA_DESK=network-engineer on_computer 1 soa_msg_main send --to voice 2>&1)"
+t_case 'join: soa msg send works with TMPDIR set to the chat folder'; assert_contains "$out" 'Sent: '
+out="$(TMPDIR="$CHATTMP" SOA_DESK=voice on_computer 1 soa_msg_main check 2>&1)"
+t_case 'join: ...and check'; assert_contains "$out" '> from a helper chat'
+t_case 'join: nothing of ours is left in the chat folder'; assert_eq "$(find "$CHATTMP" -mindepth 1 | wc -l | tr -d ' ')" 0
 
 # ---- the messages screen ----
 new_world

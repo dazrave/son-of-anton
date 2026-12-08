@@ -7,7 +7,7 @@
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
 SOA_CORE_LIBS=(config state ui ui-input ui-intro node providers sessions opinion chats remote self-update setup menu)
-SOA_LANE_LIBS=(keys setup-ai setup-github brain projects pair setup-shortcut)
+SOA_LANE_LIBS=(keys setup-ai setup-github brain projects pair setup-shortcut talk talk-ui scratch space tidy)
 # Messages between AIs (lane 2g); needs brain.sh and brain-send.sh above.
 SOA_LANE_LIBS+=(msg-format msg-store msg-cmd helpers-menu)
 

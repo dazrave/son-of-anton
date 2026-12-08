@@ -53,7 +53,9 @@ careful_ok() {
 }
 
 _solo_brief() {
-    brief_render "$SOA_ROOT/briefs/solo.md" "BRAIN_NAME=$(config_get BRAIN_NAME)" \
+    local TALK_BLOCK=''
+    declare -F talk_block_load >/dev/null && talk_block_load
+    brief_render "$SOA_ROOT/briefs/solo.md" "BRAIN_NAME=$(config_get BRAIN_NAME)" "TALK=$TALK_BLOCK" \
         "BRAIN_DIR=$(brain_dir)" "AI_NAME=$(provider_call "$1" label)" "TODAY=$(date +%Y-%m-%d)"
 }
 

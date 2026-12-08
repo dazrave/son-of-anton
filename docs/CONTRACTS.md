@@ -781,6 +781,111 @@ Acceptance cases:
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
 
+### Lane 2f: how your AI talks (A16)
+
+Files: `lib/talk.sh`, `lib/talk-ui.sh`, `briefs/talk/<id>.md`,
+`tests/test_talk*.sh`. Core touches, each small: one entry in
+`SOA_LANE_LIBS` (`lib/load.sh`), one wizard step and one Settings row
+(`lib/setup.sh`), a `{{TALK}}` place in `briefs/solo.md`, `project.md` and
+`pair.md`, and a guarded `talk_block_load` call in the three callers that
+render them (`_solo_brief`, `project_brief`, `pair_brief`). `brief_render`
+and `briefs/common.md` are not changed. The second AI of a pair-up never
+gets the block (it is asked through `soa second-opinion`, which has no brief).
+
+`brain.conf` keys (parsed, never sourced; a commented line is not a setting):
+- `TALK=id,id`: the switches that are on. Ids not in the shipped list are
+  ignored. An empty `TALK=` means the person chose nothing; no `TALK` line
+  means they were never asked.
+- `TALK_NOTE=text`: one line, 200 characters at most, no control characters,
+  trimmed. Text only, never a path or a command; it reaches the brief as typed.
+
+Functions other code may call:
+- `talk_ids`: the shipped ids, one per line, in the order shown.
+- `talk_label ID`, `talk_note_of ID`, `talk_instruction ID`: label, short
+  note, and the one-line instruction from `briefs/talk/ID.md` (status 1 for an
+  id that is not shipped).
+- `talk_read`: sets `TALK_ON` (array, shipped order, no duplicates) and
+  `TALK_NOTE_TEXT` from the brain. `talk_has_choice`: status 0 when a `TALK=`
+  line exists.
+- `talk_summary`: one short line for a menu row (`nothing chosen` when empty).
+- Opposites never reach a brief or a file together: on every read and save, if `summary` or `short` is on then `detail` is dropped (the quieter choice wins); reading never rewrites the file.
+- `talk_flip ID`: change `TALK_ON` (new list); turning one on turns its
+  opposites off (`SOA_TALK_OPPOSITES`) and says so in one line.
+- `talk_save NOTE [ID...]`: under the `brain` lock, rewrite only the `TALK=`
+  and `TALK_NOTE=` lines through a temporary file and one `mv`, then commit
+  only `brain.conf` with hooks off (message `Change how my AI talks to me`).
+  Never pushes. 0 saved, 1 refused or failed (a plain message was shown and
+  nothing changed; a failed commit puts the file back), 75 brain busy.
+- `talk_block_load`: sets `TALK_BLOCK` to the text for `{{TALK}}`: the heading
+  `How to talk to this person:`, one bullet per switch that is on, the
+  person's own line, and the closing line, followed by one blank line; empty
+  when nothing is on and there is no note, so no heading or gap is left.
+- Screens: `talk_screen setup|settings` (a number flips a row, Enter is Done
+  and saves, `0` or Esc goes back and saves nothing), `talk_settings` (the
+  Settings row, key `V`), `talk_setup_step` (wizard step: 0 done or skipped
+  because the brain already holds `TALK`, `SOA_BACK` for 0 or end of input, 1
+  when it could not be saved or there is no brain yet).
+
+To add a switch: add one row to `SOA_TALK_SWITCHES` and one file
+`briefs/talk/<id>.md` (id: lowercase letters only).
+
+## 12. Test folders and space (lane 2e: `lib/scratch.sh`, `lib/space.sh`, `lib/tidy.sh`)
+
+Each chat gets its own throwaway folder so abandoned test setups cannot fill
+the disk unseen. Lane files are optional: core calls them only after
+`declare -F name >/dev/null`.
+
+**Where.** `${XDG_CACHE_HOME:-$HOME/.cache}/son-of-anton/scratch/` (a relative
+`XDG_CACHE_HOME` is ignored). One folder per chat, named
+`YYYYMMDD-HHMMSS-PID`, mode 700, holding `.soa-scratch` (marker: `created`,
+`ai`, `project`, `pid`, `launcher`) and `tmp/`. When a chat ends without
+leaving files it is removed; otherwise `.soa-ended` (`ended=<epoch>`) is
+written. The chat's lock lives outside the folder in `scratch/.locks/<name>.lock`.
+
+**Functions other code may call**
+
+| Function | Does |
+|---|---|
+| `scratch_enter AI DIR` | Only inside a chat's own subshell (`_session_child`). Makes the folder, takes and keeps its lock (inherited through `exec`), exports `SOA_SCRATCH` and `TMPDIR=<folder>/tmp`. Reuses an inherited `SOA_SCRATCH` only when it passes the structure checks and its chat still holds the lock. The launcher's own environment is never changed. |
+| `scratch_chat_ended` | Called from `session_after`. Removes an empty folder, otherwise stamps it ended; asks "This chat left 3.4 GB of test files. Clear them now? [y/N]" over 1 GB. |
+| `scratch_check PATH [hold]` | Deletion rules 1 to 5. Status 0 = may be removed. On failure `SCRATCH_WHY` holds a short plain reason. |
+| `scratch_remove PATH` | The ONLY function that deletes a test folder. Applies every rule each time, under the `tidy` lock, with `rm -rf --one-file-system -- <resolved path>`. |
+| `scratch_list` | Fills `SCRATCH_PATHS` (oldest first). |
+| `scratch_mountpoints` | One mount point per line from `/proc/self/mountinfo` (`SOA_MOUNTINFO` overrides, for tests). |
+| `size_human KB` | "3.4 GB", "120 MB", "under 1 MB". The only size formatter. |
+| `space_launch_check` | Called from `soa_start` before the menu: low-space line, background measure, the once-a-day question or automatic clear. Reads only the cache. |
+| `space_df`, `space_is_low` | Free space on the home folder (`SPACE_FREE_KB`, `SPACE_TOTAL_KB`); low = under 5 GB or 5%. |
+| `space_plan` | `SPACE_PLAN` = what a tidy-up would clear: ended over 7 days ago (measured only from the ended stamp; an idle folder with none is stamped now and left for a later pass), then the others that ended earliest while over the cap; never anything in use. |
+| `tidy_menu` | Settings, "Tidy up". `tidy_report` is the report-only "What else is using space". |
+
+**Deletion rules** (all of them, every time, fail closed): only a direct child
+of the root; root is not a link; child is a real folder (not a link) whose
+resolved parent equals the resolved root and whose name matches
+`^[0-9]{8}-[0-9]{6}-[0-9]+$`; it holds `.soa-scratch` as a regular file owned
+by this user; no chat holds the folder (each chat and each second opinion sharing it keeps a shared lock, tidy needs the exclusive lock without waiting); the scan of running programs is time-limited, may exit 0 or 1, must list the checking process itself, and anything else counts as in use; no process of this
+user has its current folder inside; no mount point lies inside; removal runs
+under the `tidy` lock, stepping into the checked root and removing `./NAME` so the path is never looked up twice; nothing outside
+the root (a project, the brain, `/tmp`, a worktree) is ever deleted. The
+checks need `flock` and `/proc`; without them no folder is made and none is
+cleared.
+
+**What the scan can miss.** The per-folder lock is the main protection and the
+scan of running programs is the second. A process of the same person whose
+current-folder link cannot be read is ignored by the scan; this is accepted.
+
+**Config keys** (parsed, never sourced): `TIDY` = `ask` (default), `auto` or
+`off`; anything else counts as `ask`. `SCRATCH_CAP_GB`, a whole number above
+zero, default 5.
+
+**Core touches** (each a guarded call): `lib/load.sh` lane list,
+`_session_child` (`scratch_enter`), `session_after` (`scratch_chat_ended`),
+`soa_start` (`space_launch_check`), `settings_menu` (`T|Tidy up`),
+`tests/helpers.sh` (`XDG_CACHE_HOME` inside the throwaway home), and two lines
+in `briefs/common.md`.
+
+**Known limit.** On Windows the space freed inside WSL is not handed back to
+Windows until its disk is compacted.
+
 ### Lane 2g: messages between AIs, and helpers (A17)
 
 Files: `lib/msg-format.sh`, `lib/msg-store.sh`, `lib/msg-cmd.sh`,

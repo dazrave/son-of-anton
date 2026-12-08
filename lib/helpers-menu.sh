@@ -10,7 +10,9 @@
 # every brief uses. The job text goes in exactly as saved (one cleaned
 # paragraph); brief_render never reads it again for more {{ }} words.
 _helper_brief() {
-    brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" \
+    local TALK_BLOCK=''
+    declare -F talk_block_load >/dev/null && talk_block_load
+    brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" "TALK=$TALK_BLOCK" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" \
         "AI_NAME=$(provider_call "$2" label)" "TODAY=$(date +%Y-%m-%d)"
 }

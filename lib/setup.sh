@@ -9,6 +9,7 @@ SOA_WIZARD_STEPS=(
     'setup_git_name_step|Your name'
     'setup_github_step|GitHub'
     'brain_link_step|Your brain'
+    'talk_setup_step|How your AI talks'
     'setup_wizard_ai_step|Your first AI'
     'setup_shortcut_step|A shortcut'
 )
@@ -65,6 +66,8 @@ settings_menu() {
         rows=()
         # Only shown when the keys lane is installed.
         declare -F setup_ai_remove_key >/dev/null && rows=('9|Remove a saved key|forget a key you pasted')
+        declare -F talk_settings >/dev/null && rows+=("V|How your AI talks|$(talk_summary)")
+        declare -F tidy_menu >/dev/null && rows+=('T|Tidy up|free some space')
         ui_menu 'Settings' \
             '1|Add an AI|install and sign in' \
             '2|GitHub sign-in|for saving notes online' \
@@ -86,6 +89,8 @@ settings_menu() {
             7) brain_save_notes ;;
             8) settings_update_now ;;
             9) setup_ai_remove_key ;;
+            V) talk_settings ;;
+            T) tidy_menu ;;
             0) return 0 ;;
         esac
     done
