@@ -40,29 +40,32 @@ providers_load() {
         while IFS= read -r rule; do
             [[ "$rule" == *$'\t'?* && "${rule%%$'\t'*}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
             SOA_AI_PROCESS_RULES+=("$rule")
-            # A state.sh that does not read rules (it has no _ai_process_rules_ok)
-            # can only match the bare name, so the bare name is kept for it.
-            declare -F _ai_process_rules_ok >/dev/null 2>&1 || SOA_AI_PROCESS_NAMES+=("${rule%%$'\t'*}")
         done < <("prov_${id}_process_rules" 2>/dev/null)
     done
 }
 
-# provider_rule_matches COMM CMDLINE_FILE: 0 when a process named COMM, whose
-# command line (a /proc/<pid>/cmdline style file, words split by NUL) holds the
-# text of one of the AIs' rules for that name, is one of the AIs. A rule text
-# ending in "/" is a folder name; any other must end a word of the command line.
+# provider_rule_matches COMM CMDLINE_FILE: 0 when a process named COMM has, in
+# its command line (a /proc/<pid>/cmdline style file, words split by NUL), a
+# word that ENDS with the text of one of the AIs' rules for that name. Only the
+# end of a word counts, so a folder name that merely holds the AI's name
+# (/home/gemini-fan/app.js) never matches. A file that cannot be read, or that
+# vanished with its process, does not match and says nothing.
 provider_rule_matches() {
-    local comm="$1" rule text cmd='' have=0
+    local comm="$1" rule text word
+    local -a words=()
+    for rule in "${SOA_AI_PROCESS_RULES[@]}"; do
+        [ "${rule%%$'\t'*}" = "$comm" ] && break
+        rule=''
+    done
+    [ -n "$rule" ] || return 1
+    mapfile -d '' -t words < <({ cat -- "$2"; } 2>/dev/null) || return 1
+    [ "${#words[@]}" -gt 0 ] || return 1
     for rule in "${SOA_AI_PROCESS_RULES[@]}"; do
         [ "${rule%%$'\t'*}" = "$comm" ] || continue
-        if [ "$have" = 0 ]; then cmd="$({ tr '\0' ' ' <"$2"; } 2>/dev/null)"; have=1; fi
         text="${rule#*$'\t'}"
-        # The text ends a word of the command line, unless it ends with "/"
-        # (a folder), so "/bin/gemini" does not match "/bin/geminize.js".
-        case "$text" in
-            */) case "$cmd" in *"$text"*) return 0 ;; esac ;;
-            *) case "$cmd" in *"$text "*) return 0 ;; esac ;;
-        esac
+        for word in "${words[@]:1}"; do
+            case "$word" in *"$text") return 0 ;; esac
+        done
     done
     return 1
 }
