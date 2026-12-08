@@ -21,6 +21,10 @@ Folders:
 `AGENTS.md` holds the house rules every AI follows here. `CLAUDE.md` and
 `GEMINI.md` simply point to it, so each tool reads the same rules.
 
+Say "grill me" (or type /grill-me) and your AI will question you about a plan,
+one choice at a time, before it does any work. The page it follows is
+`skills/grill-me.md`.
+
 Folder names can be changed in `brain.conf`. Only the folders listed there are
 saved and shared.
 

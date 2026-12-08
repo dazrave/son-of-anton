@@ -688,6 +688,24 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
 `REDACTED`, `TODO` or a path do not count. Also skip file names `.env*`,
 `*.pem`, `*.key`, `id_rsa*`, `*credentials*`.
 
+#### Skills in the brain template (grill-me)
+
+- `template/brain/skills/grill-me.md` is the one source of the text (under 60
+  lines, names no save command; it points at the house rules in `AGENTS.md`).
+  `skills/grill-me.NOTICE.md` credits the idea (mattpocock/skills, MIT); the
+  text is our own.
+- Wrappers hold no copy, only "read `skills/grill-me.md`":
+  `.claude/skills/grill-me/SKILL.md` (Claude Code, `/grill-me`),
+  `.agents/skills/grill-me/SKILL.md` (Antigravity `/grill-me`; Codex `$grill-me`),
+  `.grok/skills/grill-me/SKILL.md` (Grok, `/grill-me`),
+  `.gemini/commands/grill-me.toml` (Gemini CLI, `/grill-me`).
+- `AGENTS.md` carries a "Skills" line, so any AI can use the phrase "grill me".
+- Existing brains: `brain_check_folders` (link step and Brain > Check my
+  folders) now also lists template files the brain lacks and adds them after a
+  yes via `brain_scaffold_locked`. It never overwrites, so an edited
+  `AGENTS.md` keeps its text and does not gain the Skills line.
+- Tests: `tests/test_skill_grill.sh`.
+
 ### Lane 2c: projects and pair up
 
 Files: `lib/projects.sh`, `lib/pair.sh`, `briefs/` (pair, project,

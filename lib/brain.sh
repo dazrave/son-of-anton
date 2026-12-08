@@ -135,7 +135,7 @@ _brain_make_folders() {
 }
 
 # Lists missing folders and adds them after a yes. 0 = all there afterwards.
-brain_check_folders() {
+_brain_check_folders_core() {
     local root i key
     root="$(resolve_path "$(brain_dir)")" || return 1
     _brain_find_missing
@@ -154,6 +154,47 @@ brain_check_folders() {
         return 1
     fi
     ui_tick "Added $BRAIN_ADDED folder(s)."
+    return 0
+}
+
+# Starter files (rules, skills, slash commands) that the template has and this
+# brain lacks. Sets BRAIN_MISSING_FILES. Never looks at what is inside a file
+# that exists, so an edited AGENTS.md is neither listed nor touched.
+_brain_find_missing_files() {
+    local tdir src rel dest
+    tdir="$(_brain_template_dir)"
+    BRAIN_MISSING_FILES=()
+    [ -d "$tdir" ] || return 0
+    while IFS= read -r -d '' src; do
+        rel="${src#"$tdir"/}"
+        dest="$(brain_dir)/$rel"
+        { [ -e "$dest" ] || [ -L "$dest" ]; } && continue
+        _brain_dest_safe "$rel" || continue
+        BRAIN_MISSING_FILES+=("$rel")
+    done < <(find "$tdir" -type f -print0 | sort -z)
+}
+
+# After the folder check: offers to add missing starter files. Only adds,
+# never changes a file that exists. Declining is fine. Always returns 0.
+_brain_offer_starter_files() {
+    local i
+    _brain_find_missing_files
+    [ "${#BRAIN_MISSING_FILES[@]}" -eq 0 ] && return 0
+    ui_say 'Your brain is missing these starter files:'
+    for ((i = 0; i < ${#BRAIN_MISSING_FILES[@]}; i++)); do ui_note "  ${BRAIN_MISSING_FILES[i]}"; done
+    ui_confirm 'Add them now? Nothing that exists will be changed.' y || return 0
+    if brain_scaffold_locked; then
+        ui_tick "Added $BRAIN_ADDED file(s)."
+    else
+        ui_warn 'I could not add the starter files.'
+    fi
+    return 0
+}
+
+# Folder check, then the starter-file offer. Status is the folder check's.
+brain_check_folders() {
+    _brain_check_folders_core || return $?
+    _brain_offer_starter_files
     return 0
 }
 

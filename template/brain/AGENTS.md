@@ -37,3 +37,7 @@ The rules:
    Anton. That saves today's notes on this computer and then offers to send
    them to GitHub.
 5. **Say what you changed.** Finish each session with a plain summary.
+
+**Skills.** When the person says "grill me" or types /grill-me, follow
+`skills/grill-me.md`. Other pages in `skills/` work the same way: the person
+says the page's name to use it.

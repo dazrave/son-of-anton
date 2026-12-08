@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# The grill-me skill: page, AGENTS.md line, per-AI wrappers, existing brains.
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
+source "$(dirname "$0")/helpers.sh"
+t_sandbox
+unset SOA_EXTRA_LIB SOA_PROVIDERS_DIR
+export GIT_CONFIG_NOSYSTEM=1
+t_load
+ui_init
+
+TPL="$SOA_ROOT/template/brain"
+PAGE="$TPL/skills/grill-me.md"
+WRAPPERS=(.claude/skills/grill-me/SKILL.md .agents/skills/grill-me/SKILL.md
+    .grok/skills/grill-me/SKILL.md .gemini/commands/grill-me.toml)
+
+BR="$HOME/Work/new brain"
+mkdir -p "$BR"
+config_set BRAIN_DIR "$BR"
+brain_scaffold_locked
+
+t_case 'grill: a new brain gets the skill page'
+assert_file "$BR/skills/grill-me.md"
+t_case 'grill: a new brain gets the credit notice'
+assert_file "$BR/skills/grill-me.NOTICE.md"
+t_case 'grill: a new brain gets AGENTS.md with the skill line'
+assert_contains "$(cat "$BR/AGENTS.md")" 'follow
+`skills/grill-me.md`'
+t_case 'grill: the AGENTS.md line names the phrase and the slash command'
+assert_contains "$(cat "$BR/AGENTS.md")" '"grill me" or types /grill-me'
+t_case 'grill: CLAUDE.md and GEMINI.md still point at AGENTS.md'
+ok=1
+grep -q '^@AGENTS.md$' "$TPL/CLAUDE.md" || ok=0
+grep -q '^@./AGENTS.md$' "$TPL/GEMINI.md" || ok=0
+assert_eq "$ok" 1
+for w in "${WRAPPERS[@]}"; do
+    t_case "grill: a new brain gets $w"
+    assert_file "$BR/$w"
+    t_case "grill: $w points at the page"
+    assert_contains "$(cat "$BR/$w")" 'skills/grill-me.md'
+    t_case "grill: $w holds no copy of the page text"
+    # no line of the page (longer than 25 characters) appears in the wrapper
+    dup=0
+    while IFS= read -r line; do
+        [ "${#line}" -gt 25 ] || continue
+        grep -qF -- "$line" "$BR/$w" && dup=1
+    done <"$PAGE"
+    assert_eq "$dup" 0
+    t_case "grill: $w is short"
+    [ "$(wc -l <"$BR/$w")" -le 12 ] && t_ok || t_bad 'too long'
+done
+
+t_case 'grill: the page is under 60 lines'
+[ "$(wc -l <"$PAGE")" -lt 60 ] && t_ok || t_bad 'too long'
+t_case 'grill: the page names no save command'
+page="$(cat "$PAGE")"
+assert_not_contains "$page" 'soa save'
+assert_not_contains "$page" 'git push'
+assert_not_contains "$page" 'git commit'
+assert_not_contains "$page" 'Save my notes'
+t_case 'grill: the page refers to the house rules for saving'
+assert_contains "$page" 'house rules in `AGENTS.md`'
+t_case 'grill: the page asks one question at a time'
+assert_contains "$page" 'ONE question at a time'
+t_case 'grill: the page gives 2 to 4 choices with a recommended first'
+assert_contains "$page" '2 to 4 concrete choices'
+assert_contains "$page" '(recommended)'
+t_case 'grill: the page looks things up before asking'
+assert_contains "$page" 'Never ask what you can read'
+t_case 'grill: the page does no work until the person says go'
+assert_contains "$page" 'Do no work on'
+t_case 'grill: the page pushes back and does not flatter'
+assert_contains "$page" 'Do not flatter'
+t_case 'grill: the page works in dependency order'
+assert_contains "$page" 'dependency order'
+
+# An existing brain: edited AGENTS.md, no skill files yet.
+OLD="$HOME/Work/old brain"
+mkdir -p "$OLD"
+config_set BRAIN_DIR "$OLD"
+brain_scaffold_locked
+rm -rf "$OLD/skills" "$OLD/.claude" "$OLD/.agents" "$OLD/.grok" "$OLD/.gemini"
+printf 'my own rules\n' >"$OLD/AGENTS.md"
+
+t_case 'grill: an existing brain is offered the missing files and a no keeps it unchanged'
+out="$(printf 'n' | brain_check_folders)"
+assert_contains "$out" 'skills/grill-me.md'
+[ -e "$OLD/skills" ] && t_bad 'added after no' || t_ok
+t_case 'grill: yes adds the new files'
+printf 'y' | brain_check_folders >/dev/null
+ok=1
+for w in skills/grill-me.md "${WRAPPERS[@]}"; do [ -f "$OLD/$w" ] || ok=0; done
+assert_eq "$ok" 1
+t_case 'grill: yes never touches an edited AGENTS.md'
+assert_eq "$(cat "$OLD/AGENTS.md")" 'my own rules'
+t_case 'grill: nothing more is offered once they are there'
+assert_not_contains "$(brain_check_folders)" 'missing these starter files'
+
+t_finish
