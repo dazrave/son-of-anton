@@ -39,12 +39,15 @@ menu_header() {
 
 # Draw the main menu once and read a key into UI_CHOICE. Status 1 = no input.
 menu_show() {
+    local -a helpers_row=()
+    declare -F helpers_menu >/dev/null && helpers_row=('6|Helpers|AIs that wait for your messages')
     UI_MENU_BACK=0 UI_MENU_DEFAULT=1 ui_menu 'What would you like to do?' \
         '1|New chat|start fresh' \
         '2|Carry on|pick up the last chat' \
         '3|Older chats|open any earlier chat' \
         '4|Work on a project|the AI reads up first' \
         '5|Pair up|a second AI checks the work' \
+        "${helpers_row[@]}" \
         '' \
         'S|Settings|' \
         '0|Close|'
@@ -58,6 +61,7 @@ menu_dispatch() {
         3) chat_older ;;
         4) projects_menu ;;
         5) pair_menu ;;
+        6) helpers_menu; return 0 ;;
         S) settings_menu; return 0 ;;
         0) return 1 ;;
     esac

@@ -71,9 +71,10 @@ t_case 'test folder lines: a project chat brief carries both'
 has_both "$(project_brief site)" && t_ok || t_bad 'missing in the project brief'
 t_case 'test folder lines: a pair-up main chat brief carries both'
 has_both "$(pair_brief claude codex)" && t_ok || t_bad 'missing in the pair-up brief'
-t_case 'test folder lines: solo.md and common.md hold the same two lines, byte for byte'
+t_case 'test folder lines: solo.md, common.md and helper.md hold the same two lines, byte for byte'
 a="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/solo.md")"
 b="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/common.md")"
-if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$(printf '%s\n' "$a" | wc -l)" -eq 2 ]; then t_ok; else t_bad 'the lines differ'; fi
+c="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/helper.md")"
+if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && [ "$(printf '%s\n' "$a" | wc -l)" -eq 2 ]; then t_ok; else t_bad 'the lines differ'; fi
 
 t_finish

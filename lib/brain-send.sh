@@ -177,7 +177,7 @@ _brain_have_commit() {
 _brain_fetch_tip() {
     local dir="$1" tip="$2"
     _brain_have_commit "$dir" "$tip" && return 0
-    run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
+    run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet --no-write-fetch-head --no-tags --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
     _brain_have_commit "$dir" "$tip"
 }
 

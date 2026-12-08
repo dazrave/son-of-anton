@@ -20,6 +20,7 @@ _brain_default_rel() {
         DEVICES_DIR) printf 'devices\n' ;;
         PROJECTS_DIR) printf 'projects\n' ;;
         MEMORY_DIR) printf 'memory\n' ;;
+        MESSAGES_DIR) printf 'messages\n' ;;
         *) return 1 ;;
     esac
 }

@@ -882,3 +882,78 @@ in `briefs/common.md`.
 
 **Known limit.** On Windows the space freed inside WSL is not handed back to
 Windows until its disk is compacted.
+
+### Lane 2g: messages between AIs, and helpers (A17)
+
+Files: `lib/msg-format.sh`, `lib/msg-store.sh`, `lib/msg-cmd.sh`,
+`lib/helpers-menu.sh`, `briefs/helper.md`, `template/brain/messages/README.md`,
+`tests/test_msg_*.sh`, `tests/test_helpers_menu.sh`, `tests/msg_world.sh`
+(shared test set-up, not a test). Core touches, each tiny: `bin/soa`
+dispatches `soa msg ...` (only when the lane is loaded), `lib/load.sh` adds
+the four files to the lane list, `lib/menu.sh` shows item 6 "Helpers" only
+when `helpers_menu` exists, `lib/brain.sh` knows the `MESSAGES_DIR` default
+(`messages`; it is deliberately not in `SOA_BRAIN_KEYS`, so Save my notes
+never treats the messages folder as notes), `template/brain/brain.conf`, and
+the one "Save and push your notes after each piece of work" line in
+`briefs/common.md` and `briefs/solo.md`.
+
+Files in the messages folder (names are small letters, digits and dashes,
+at most 40 characters; `all` is a name): a message
+`YYYYMMDD-HHMMSS-FROM-to-TO-abcd.md` (header `to:`, `from:`, `sent:`, optional
+`re:`, a blank line, the text); receipts `ID.seen-by-WHO.md`,
+`ID.taken-by-WHO.md`, `ID.done-by-WHO.md` (one line: when, UTC); helpers
+`helpers/NAME.md`; archive `archive/YYYY-MM/`. Nothing in the folder is ever
+changed after it is written. Reading is forgiving (any plain `.md` file
+directly in the folder that is not a receipt or the README is a message, a
+missing or odd header means from "unknown" to "all", and "new for me" means
+"no seen receipt from me"; order and newness never depend on a time in a name
+or header); writing is strict.
+
+Reading and writing never touch the person's files: the launcher reads the
+online copy after a fetch with no ref and no `FETCH_HEAD` (`ls-tree`,
+`cat-file`) and writes with a private temporary index (`read-tree`,
+`hash-object -w`, `update-index --cacheinfo`, `write-tree`, `commit-tree`). The
+working folder, the real index, `HEAD` and every ref are left byte for byte as
+they were (`tests/msg_world.sh: snap` checks this around every command).
+
+`msg_push COMMIT PARENT normal|tidy` (in `lib/msg-store.sh`) is the only place
+this lane runs `git push`, and it does not use `_brain_push_checked` or
+`_brain_push_exact` (those refuse while an AI works in the brain; messages
+must work then). Every time it: finds the one concrete address again
+(`_brain_dest_choose` then `_brain_dest_resolve`; several saved links is a
+refusal, it never asks a question); requires that COMMIT has exactly one
+parent, PARENT; compares COMMIT with PARENT (`diff-tree -r --no-renames --raw
+-z`) and refuses unless every entry is an added plain file (mode `100644`),
+directly in the messages folder (or `helpers/`), with a name of an allowed
+shape, under 64 KB (65536 bytes is refused), and not private-looking (the
+existing secret check); in `tidy` mode instead only a delete in the folder
+paired with an add of the same file name and the same blob in
+`archive/YYYY-MM/`; then pushes without force, hooks off
+(`core.hooksPath=/dev/null`, `--no-verify`), `GIT_TERMINAL_PROMPT=0`, as
+`COMMIT:refs/heads/BRANCH` to the address itself. Status 0 sent, 2 refused
+(reason printed, nothing sent), 3 the online copy moved or no connection.
+`msg_transact PLAN_FN MODE` reads the newest online save, lets `PLAN_FN` add
+files, builds, calls `msg_push`, and on 3 starts again, at most 5 times
+("Could not send just now. Please try again.").
+
+Commands (`soa msg ...`, text on standard input, never in arguments; "who am
+I" is `--as NAME` or `SOA_DESK`): `send --to NAME [--re ID]`, `wait [--for
+MINUTES]` (looks at most once per `SOA_MSG_WAIT_INTERVAL_MS`, default 60000;
+total `SOA_MSG_WAIT_TOTAL_MS` or `--for`, default 9 minutes. `--for` is whole
+minutes, 0 to 1440, no leading zero, checked as typed before it is converted;
+`SOA_MSG_WAIT_INTERVAL_MS` is 0 to 999999 milliseconds and
+`SOA_MSG_WAIT_TOTAL_MS` 0 to 999999999 milliseconds, same rule; anything else
+is refused; Ctrl+C stops at once; "Nothing new." and status 0 when
+the time is up), `check`, `take ID`, `reply ID` (reply plus done receipt in
+one save), `list`, `tidy`. Everything that was received is shown between
+`----- message begins: ID -----` and `----- message ends: ID -----`, every
+line of the text prefixed `> `, control characters removed, at most 64 KB.
+Status 0 done, 1 could not (reason on standard error), 2 used wrongly. With
+no brain saved online every command, and the Helpers menu, say "Messages need
+your brain to be saved online first." and do nothing else.
+
+Helpers: `msg_helper_save NAME AI JOB`, `msg_helpers_read`, `helpers_menu`,
+`helpers_start`, `helpers_add`, `helpers_messages`, `helpers_connect` (text
+only). A helper starts through `_chat_go` like any new chat (saved keys,
+sign-in routes and Careful mode apply) with `SOA_DESK` set for that chat only;
+its brief is `briefs/helper.md` through `brief_render`.
