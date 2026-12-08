@@ -108,11 +108,10 @@ t_case 'no running-chat record is left behind'
 assert_eq "$(find "$(state_dir)/running" -type f 2>/dev/null | wc -l)" '0'
 
 t_case 'the chat is recorded while it runs'
-cat >"$T_TMP/bin/claude" <<'EOF'
+t_stub claude <<'EOF'
 #!/usr/bin/env bash
 ls "$SOA_STATE_PROBE" >"$STUB_LOG.running"
 EOF
-chmod +x "$T_TMP/bin/claude"
 SOA_STATE_PROBE="$(state_dir)/running"
 export SOA_STATE_PROBE
 session_build new claude '' '' ''
@@ -151,12 +150,11 @@ assert_contains "$out" 'Your brain is being updated just now.'
 
 t_case 'an update holding the brain lock sees a starting chat'
 SOA_BRAIN_LOCK_WAIT=5
-cat >"$T_TMP/bin/claude" <<'EOF'
+t_stub claude <<'EOF'
 #!/usr/bin/env bash
 : >"$SOA_STATE_PROBE.started"
 while [ ! -e "$SOA_STATE_PROBE.release" ]; do sleep 0.1; done
 EOF
-chmod +x "$T_TMP/bin/claude"
 SOA_STATE_PROBE="$T_TMP/probe"
 session_build new claude '' '' ''
 session_run >/dev/null &
@@ -199,8 +197,7 @@ t_case 'pair notes say the second AI cannot change files'
 assert_contains "$out" 'Codex can read files and run commands that only read; it cannot change files'
 t_case 'running with input and output files feeds one and fills the other'
 printf 'question\n' >"$T_TMP/q"
-printf '#!/usr/bin/env bash\nprintf "answer to %%s\\n" "$(cat)"\n' >"$T_TMP/bin/claude"
-chmod +x "$T_TMP/bin/claude"
+printf '#!/usr/bin/env bash\nprintf "answer to %%s\\n" "$(cat)"\n' | t_stub claude
 session_build new claude '' '' ''
 session_run "$T_TMP/q" "$T_TMP/answer" >/dev/null
 assert_eq "$(cat "$T_TMP/answer")" 'answer to question'

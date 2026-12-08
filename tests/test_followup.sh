@@ -62,11 +62,10 @@ done < <(printf '%s\n' "$out" | grep -a "^  [$G_V$G_ML$G_BL]")
 # ---- 3 Node on demand
 fake="$T_TMP/fakebin"
 mkdir -p "$fake" "$T_TMP/root"
-ln -s "$(command -v bash)" "$fake/bash"
-printf '#!/bin/sh\nexit 0\n' >"$fake/node"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/npm.log"\nexit "${NPM_RC:-0}"\n' "$T_TMP" >"$fake/npm"
+t_wrap_tool "$(command -v bash)" "$fake" bash
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$fake" node
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/npm.log"\nexit "${NPM_RC:-0}"\n' "$T_TMP" | t_stub_in "$fake" npm
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >"%s/install.log"\nexit "${INSTALL_RC:-0}"\n' "$T_TMP" >"$T_TMP/root/install.sh"
-chmod +x "$fake/node" "$fake/npm"
 npm_log() { cat "$T_TMP/npm.log" 2>/dev/null; }
 
 t_case 'soa_need_node: both present returns 0 without installing'
@@ -188,7 +187,7 @@ t_sandbox
 mkdir -p "$HOME/.codex"
 printf 'bad = [\n' >"$HOME/.codex/config.toml"
 chmod 000 "$HOME/.codex/config.toml"
-cat >"$T_TMP/bin/codex" <<'EOS'
+t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "$1" in
     --version) echo 'codex-cli 9.9.9' ;;
@@ -197,7 +196,6 @@ case "$1" in
     *) exit 0 ;;
 esac
 EOS
-chmod +x "$T_TMP/bin/codex"
 t_case 'selftest passes with an unreadable Codex config in the real HOME'
 if [ "$(id -u)" -eq 0 ]; then
     t_ok
@@ -232,7 +230,7 @@ rm -f "$T_TMP/keys.log"
 printf 'a question\n' >"$T_TMP/q.md"
 (
     export SOA_EXTRA_LIB="$T_TMP/keys-lane.sh"
-    ln -sf "$TESTS_DIR/stubs/codex" "$T_TMP/bin/codex"
+    t_wrap_tool "$TESTS_DIR/stubs/codex" "$T_TMP/bin" codex
     t_load
     ui_init
     soa_opinion_main --ai codex --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null
