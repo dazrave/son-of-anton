@@ -18,7 +18,7 @@ reset() {
 }
 run_add() { out="$(printf '%b' "$1" | setup_ai_add 2>&1)"; rc=$?; }
 mkcodex() {
-    cat >"$T_TMP/bin/codex" <<'EOS'
+    t_stub codex <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in
     --version) echo 'codex-cli 9.9.9'; exit 0 ;;
@@ -31,7 +31,7 @@ esac
 echo "BIN=codex $*" >>"$STUB_LOG"
 exit 0
 EOS
-    chmod +x "$T_TMP/bin/codex"; hash -r
+    hash -r
     export T_TMP_STDIN="$T_TMP/stdin.seen"
 }
 
@@ -125,7 +125,7 @@ assert_contains "$out" 'I cannot check this from here.'
 # ---- after a failed attempt the REAL state is checked (item: sign-in replaces login)
 # Stand-ins whose sign-in state is a file, so a cancelled sign-in can sign out.
 mkstate() {
-    cat >"$T_TMP/bin/codex" <<'EOS'
+    t_stub codex <<'EOS'
 #!/usr/bin/env bash
 ST="$T_TMP_STATE"
 case "${1:-}" in
@@ -145,7 +145,7 @@ case "${1:-}" in
 esac
 exit 0
 EOS
-    cat >"$T_TMP/bin/claude" <<'EOS'
+    t_stub claude <<'EOS'
 #!/usr/bin/env bash
 ST="$T_TMP_STATE_CLAUDE"
 case "${1:-}" in
@@ -162,7 +162,7 @@ case "${1:-}" in
 esac
 exit 0
 EOS
-    chmod +x "$T_TMP/bin/codex" "$T_TMP/bin/claude"; hash -r
+    hash -r
     export T_TMP_STATE="$T_TMP/codex.state" T_TMP_STATE_CLAUDE="$T_TMP/claude.state"
 }
 mkstate

@@ -351,7 +351,7 @@ assert_eq "$(cat "$CONF")" 'TALK=plain'
 # Shims in this test's own bin folder: while SHIM_FULL is set, the temporary
 # file is a link to /dev/full (every write to it fails; SHIM_FULL names a marker
 # file so only the first mktemp is shimmed) and cp does nothing.
-cat >"$T_TMP/bin/mktemp" <<'EOS'
+t_stub mktemp <<'EOS'
 #!/bin/sh
 if [ -n "$SHIM_FULL" ] && [ ! -e "$SHIM_FULL" ]; then
     : >"$SHIM_FULL"
@@ -364,12 +364,12 @@ else
     exec /usr/bin/mktemp "$@"
 fi
 EOS
-cat >"$T_TMP/bin/cp" <<'EOS'
+t_stub cp <<'EOS'
 #!/bin/sh
 [ -n "$SHIM_FULL" ] && exit 0
 exec /bin/cp "$@"
 EOS
-chmod +x "$T_TMP/bin/mktemp" "$T_TMP/bin/cp"; hash -r
+hash -r
 new_brain 'TALK=plain\nZ=1\n'
 before="$(commits)"
 out="$(SHIM_FULL="$T_TMP/shim-used" talk_save '' teach 2>&1)"; rc=$?
