@@ -38,8 +38,11 @@ The rules:
    anything new from GitHub and sends to the place the owner approved. Never
    run `git commit`, `git push` or `git pull` in this brain yourself. If it
    says something private-looking was found, tell the owner and do not try
-   to get around it. The owner can also choose "Save my notes now" in Son of
-   Anton, which does the same and asks before sending.
+   to get around it. If it says notes were updated from GitHub since you
+   last read them, nothing was saved: read them again (your version is kept
+   where it says), put your change back in, and run `soa save` again. The
+   owner can also choose "Save my notes now" in the launcher, which does the
+   same and asks before sending.
 5. **Say what you changed.** Finish each session with a plain summary.
 
 **Bringing notes together.** If `soa save` says the same note was changed in
@@ -51,4 +54,8 @@ leave either side out without asking the owner), take the marker lines out,
 then run `soa save "brought notes together"`. "Finish bringing my notes
 together" means the same: `soa save --join` shows which notes are still
 marked. "Stop bringing my notes together" means `soa save --join --stop`,
-which puts everything back as it was.
+which puts everything back as it was and keeps a copy of any note edited
+since, outside the brain (it says where). A note that cannot carry marker
+lines (not text, removed on one side, a note on one side and a folder on
+the other) is never chosen for you: both versions are kept, GitHub's beside
+it as "NAME (from GitHub, DATE)".
