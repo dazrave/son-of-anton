@@ -34,7 +34,7 @@ run_as() {
 
 # Harness-only setup (not the installer's job): a user, and optionally sudo.
 pm_setup() {
-    local want_sudo="${1:-1}" pk=(expect)
+    local want_sudo="${1:-1}" pk=(expect diffutils findutils coreutils)
     [ "$want_sudo" = 1 ] && pk+=(sudo)
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
@@ -130,28 +130,54 @@ install_run() { # install_run LOGNAME [extra args]
 #   contents of ~/.local/state/son-of-anton/ and ~/.cache/   the launcher's own state (update stamps):
 #                                  written by soa runs, not by the installer; names, types and modes
 #                                  ARE still compared, so a new or removed file there is a difference
-# A throwaway login runs first, so files a first login creates (history, caches) exist in both snapshots.
+# A throwaway login runs first and runs the tools the installer merely runs (gh, git, jq), so a
+# tool's own first-run files exist in both snapshots instead of looking like an installer write.
+# One exact allow-list, because it is written by gh itself and not by the installer:
+#   ~/.local/state/gh and ~/.local/state/gh/device-id   GitHub CLI's own id file, written the first
+#                                  time gh runs a command (observed: appears only after the second run)
 state_snapshot() {
-    run_as true >/dev/null 2>&1
+    run_as 'gh --version; git --version; jq --version' >/dev/null 2>&1
     (
         cd "$USER_HOME" || exit 1
         find . -mindepth 1 \( -path ./src -o -path ./run-install.sh -o -path ./.local/share/son-of-anton/.git \) -prune -o -exec stat -c '%F %a %U %n' {} + | sort -k4
         find . \( -path ./src -o -path ./.local/share/son-of-anton/.git -o -path ./.local/state/son-of-anton -o -path ./.cache \) -prune -o -type f -exec sha256sum {} + | sort -k2
-    )
+    ) | grep -v -e ' \./\.local/state/gh$' -e ' \./\.local/state/gh/device-id$'
     run_as 'git -C ~/.local/share/son-of-anton rev-parse HEAD; git -C ~/.local/share/son-of-anton status --porcelain' 2>&1
     ls -A /etc/apt/sources.list.d /etc/apt/keyrings /etc/yum.repos.d /etc/zypp/repos.d 2>/dev/null
 }
 
-# snapshots_same NAME BEFORE AFTER: status 0 when identical; otherwise the first 80 lines of the
-# unified diff go into the summary (one INFO line each) and into $OUT/state-diff-NAME.txt.
-snapshots_same() {
-    diff -u "$2" "$3" >"$OUT/state-diff-$1.txt" && return 0
-    head -80 "$OUT/state-diff-$1.txt" | while IFS= read -r l; do record INFO "diff($1): $l"; done
-    return 1
+# The tools the comparison needs: said plainly when one is missing, before any snapshot.
+need_tools() {
+    local t missing=0
+    for t in diff find stat sha256sum sort grep head; do
+        command -v "$t" >/dev/null 2>&1 || { record FAIL "the harness is missing $t"; missing=1; }
+    done
+    return "$missing"
+}
+
+# compare_check NAME BEFORE AFTER DESCRIPTION. Three outcomes, never mixed up:
+#   identical                    PASS
+#   different                    FAIL, with the first 80 lines of the diff as INFO lines
+#   could not compare            FAIL, saying the comparison itself failed (tool error, empty snapshot)
+# The full diff goes to $OUT/state-diff-NAME.txt.
+compare_check() {
+    local name="$1" before="$2" after="$3" desc="$4" rc l
+    if [ ! -s "$before" ] || [ ! -s "$after" ]; then
+        record FAIL "$desc: could not compare (a snapshot is empty)"; return
+    fi
+    diff -u "$before" "$after" >"$OUT/state-diff-$name.txt" 2>"$OUT/state-diff-$name.err"
+    rc=$?
+    case "$rc" in
+        0) record PASS "$desc" ;;
+        1) record FAIL "$desc: different"
+           head -80 "$OUT/state-diff-$name.txt" | while IFS= read -r l; do record INFO "diff($name): $l"; done ;;
+        *) record FAIL "$desc: could not compare (diff exit $rc: $(head -c 200 "$OUT/state-diff-$name.err" | tr '\n' ' '))" ;;
+    esac
 }
 
 mode_sudo() {
     pm_setup 1 || { record FAIL "harness: could not install sudo"; return; }
+    need_tools || return
     make_user
     printf '%s ALL=(ALL) NOPASSWD:ALL\nDefaults:%s env_keep += "DEBIAN_FRONTEND"\n' "$USER_NAME" "$USER_NAME" >/etc/sudoers.d/tester
     chmod 440 /etc/sudoers.d/tester
@@ -178,11 +204,13 @@ mode_sudo() {
     ls -A "$USER_HOME" >"$OUT/home-listing.txt"
 
     state_snapshot >"$OUT/state-before-second.txt" 2>&1
+    if [ -e "$USER_HOME/.local/state/gh/device-id" ]; then record INFO "gh device-id already present before the second run"
+    else record INFO "gh device-id absent before the second run"; fi
     install_run second
     check "second run exits 0" $?
     grep -q 'Nothing needed changing' "$OUT/install-second.log"; check "second run says nothing needed changing" $?
     state_snapshot >"$OUT/state-after-second.txt" 2>&1
-    snapshots_same second "$OUT/state-before-second.txt" "$OUT/state-after-second.txt"; check "second run left the home, start-up files, installed copy and repo folders identical" $?
+    compare_check second "$OUT/state-before-second.txt" "$OUT/state-after-second.txt" "second run left the home, start-up files, installed copy and repo folders identical"
     install_run check --check; check "install.sh --check healthy" $?
 
     # Without a terminal soa only says it is ready (documented); SOA_INPUT=pipe
@@ -205,6 +233,7 @@ mode_nosudo() {
         { rpm -e --nodeps sudo || apt-get remove -y sudo || pacman -Rdd --noconfirm sudo; } >/dev/null 2>&1
     fi
     ! command -v sudo >/dev/null 2>&1; check "harness: sudo is absent" $?
+    need_tools || return
     make_user
     stage_source
     state_snapshot >"$OUT/state-before-nosudo.txt" 2>&1
@@ -213,7 +242,7 @@ mode_nosudo() {
     [ "$rc" != 0 ]; check "install without sudo refuses (exit $rc)" $?
     grep -q 'needs administrator rights, but "sudo" is not available' "$OUT/install-nosudo.log"; check "plain administrator message shown" $?
     state_snapshot >"$OUT/state-after-nosudo.txt" 2>&1
-    snapshots_same nosudo "$OUT/state-before-nosudo.txt" "$OUT/state-after-nosudo.txt"; check "nothing changed in the home folder (whole listing and start-up files)" $?
+    compare_check nosudo "$OUT/state-before-nosudo.txt" "$OUT/state-after-nosudo.txt" "nothing changed in the home folder (whole listing and start-up files)"
     grep -q 'Nothing else was changed' "$OUT/install-nosudo.log"; check "says nothing else was changed" $?
 }
 
@@ -221,6 +250,7 @@ mode_unsupported() {
     # Alpine has no apt, dnf, pacman, zypper or brew. Only bash is added so the
     # installer can start at all.
     apk add --no-cache bash expect >/dev/null 2>&1 || apk add --no-cache bash >/dev/null 2>&1 || true
+    need_tools || return
     make_user
     stage_source
     state_snapshot >"$OUT/home-before.txt" 2>&1
@@ -229,7 +259,7 @@ mode_unsupported() {
     [ "$rc" != 0 ]; check "unsupported system refuses (exit $rc)" $?
     grep -q 'I could not find a package manager' "$OUT/install-unsupported.log"; check "plain no-package-manager message" $?
     state_snapshot >"$OUT/home-after.txt" 2>&1
-    snapshots_same unsupported "$OUT/home-before.txt" "$OUT/home-after.txt"; check "home folder unchanged" $?
+    compare_check unsupported "$OUT/home-before.txt" "$OUT/home-after.txt" "home folder unchanged"
 }
 
 t_start="$(now)"
