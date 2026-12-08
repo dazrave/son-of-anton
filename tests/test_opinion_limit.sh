@@ -181,4 +181,39 @@ assert_eq "$(grep -c '^BIN=' "$STUB_LOG" 2>/dev/null)" '0'
 t_case 'no cache folder: nothing was made in the root folder'
 assert_eq "$(ls /opinion-answer.* 2>/dev/null | wc -l)" '0'
 
+# ---- R1: a helper in a NEW session does not hold any launcher lock ---------------------
+t_stub codex <<EOS
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
+case "\${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+setsid sleep 300 </dev/null >/dev/null 2>&1 &
+echo "\$!" >"$T_TMP/stray.pid"
+seen=''; for f in /proc/\$\$/fd/*; do [ -e "\$f" ] || continue; n=\${f##*/}; [ "\$n" -gt 2 ] 2>/dev/null && [ "\$n" -ne 255 ] && seen="\$seen\$n "; done
+echo "\$seen" >"$T_TMP/fds.seen"
+cat >/dev/null
+echo 'the answer'
+EOS
+rm -f "$T_TMP/stray.pid"
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_wait_for test -s "$T_TMP/stray.pid"
+t_case 'R1: the answer came back'
+assert_rc "$rc" 0
+t_case 'R1: the helper in its own session is still alive (the launcher does not signal it)'
+alive "$T_TMP/stray.pid" && t_ok || t_bad 'it was stopped'
+t_case 'R1: yet the second-opinion lock is free at once'
+second_lock_free; assert_rc $? 0
+t_case 'R1: the brain lock is free too'
+soa_with_lock brain 0 true; assert_rc $? 0
+t_case 'R1: the scratch lock of the chat is not held by the helper either'
+assert_eq "$(for f in /proc/"$(cat "$T_TMP/stray.pid")"/fd/*; do readlink "$f"; done 2>/dev/null | grep -c '\.lock')" '0'
+t_case 'R1: the second AI itself was given no inherited descriptor above 2'
+assert_eq "$(tr -d ' \n' <"$T_TMP/fds.seen")" ''
+t_case 'R1: so the next second opinion starts at once'
+start=$SECONDS
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+assert_rc "$rc" 0
+[ $((SECONDS - start)) -le 10 ] && t_ok || t_bad 'it waited'
+# Only the helpers this test made are stopped, by their own pids.
+for f in "$T_TMP/stray.pid"; do [ -s "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+
 t_finish

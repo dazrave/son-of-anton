@@ -211,12 +211,39 @@ _session_child() {
     declare -F scratch_enter >/dev/null && scratch_enter "$ai" "$SOA_CMD_CWD"
     [ -z "$stdin_file" ] || exec <"$stdin_file"
     [ -z "$stdout_file" ] || exec >"$stdout_file"
-    # A saved key (if any) is added by the keys lane; core never touches it.
-    if declare -F keys_run_with >/dev/null; then
-        keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
-        exit $?
-    fi
-    exec "${SOA_CMD[@]}"
+    # The AI is started as a child of this process, which keeps the launcher's
+    # own locks (the chat's test folder) and releases them when the AI ends. The
+    # AI itself inherits no launcher descriptor: a helper it leaves running, even
+    # in a new session, can then never keep a lock open.
+    local rc
+    trap ':' INT
+    (
+        trap - INT
+        _close_inherited_fds
+        # A saved key (if any) is added by the keys lane; core never touches it.
+        if declare -F keys_run_with >/dev/null; then
+            keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
+            exit $?
+        fi
+        exec "${SOA_CMD[@]}"
+    )
+    rc=$?
+    exit "$rc"
+}
+
+# Close every inherited descriptor above 2 (the launcher's lock files and the
+# like) in THIS process, so what it starts next does not hold them. Bash's own
+# script descriptor (255) is left alone. No eval: bash closes the number held
+# in a variable written as {name}>&- .
+_close_inherited_fds() {
+    local f n
+    for f in /dev/fd/* /proc/self/fd/*; do
+        n="${f##*/}"
+        [[ "$n" =~ ^[0-9]+$ ]] || continue
+        [ "$n" -gt 2 ] && [ "$n" -ne 255 ] || continue
+        { command exec {n}>&-; } 2>/dev/null || true
+    done
+    return 0
 }
 
 # session_run [STDIN_FILE] [STDOUT_FILE]: run SOA_CMD from SOA_CMD_CWD in the
