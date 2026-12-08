@@ -75,7 +75,7 @@ while [ "$#" -gt 0 ]; do
     case "$arg" in
         -h|--help) soa_usage; exit 0 ;;
         --selftest) soa_selftest; exit $? ;;
-        --version) printf 'son of anton %s\n' "$(soa_version)"; exit 0 ;;
+        --version) soa_version_line; exit 0 ;;
         --no-update) no_update=1 ;;
         --setup-only) setup_only=1 ;;
         --brain)
@@ -93,7 +93,7 @@ if [ "$no_update" = 0 ] && [ -z "${SOA_UPDATED_FROM:-}" ]; then
     fi
 fi
 if [ -n "${SOA_UPDATED_FROM:-}" ]; then
-    SOA_NOTICE="$(ui_tick "Updated to the newest version (now on $(soa_version)).")"
+    SOA_NOTICE="$(soa_update_whats_new "$SOA_UPDATED_FROM" || ui_tick "Updated to the newest version (now on $(soa_version)).")"
     unset SOA_UPDATED_FROM
 fi
 
