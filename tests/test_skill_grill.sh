@@ -82,11 +82,11 @@ rm -rf "$OLD/skills" "$OLD/.claude" "$OLD/.agents" "$OLD/.grok" "$OLD/.gemini"
 printf 'my own rules\n' >"$OLD/AGENTS.md"
 
 t_case 'grill: an existing brain is offered the missing files and a no keeps it unchanged'
-out="$(printf 'n' | brain_check_folders)"
+out="$(printf 'yn' | brain_check_folders)"
 assert_contains "$out" 'skills/grill-me.md'
-[ -e "$OLD/skills" ] && t_bad 'added after no' || t_ok
+[ -e "$OLD/skills/grill-me.md" ] && t_bad 'added after no' || t_ok
 t_case 'grill: yes adds the new files'
-printf 'y' | brain_check_folders >/dev/null
+printf 'yy' | brain_check_folders >/dev/null
 ok=1
 for w in skills/grill-me.md "${WRAPPERS[@]}"; do [ -f "$OLD/$w" ] || ok=0; done
 assert_eq "$ok" 1
@@ -94,5 +94,23 @@ t_case 'grill: yes never touches an edited AGENTS.md'
 assert_eq "$(cat "$OLD/AGENTS.md")" 'my own rules'
 t_case 'grill: nothing more is offered once they are there'
 assert_not_contains "$(brain_check_folders)" 'missing these starter files'
+
+# The paragraph for an edited AGENTS.md (read only).
+t_case 'grill: an edited AGENTS.md gets a plain paragraph with the exact line'
+out="$(brain_check_folders)"
+assert_contains "$out" 'I have not changed your file'
+assert_contains "$out" 'When the person says "grill me" or types /grill-me, follow `skills/grill-me.md`.'
+t_case 'grill: the paragraph is shown once per check'
+assert_eq "$(printf '%s\n' "$out" | grep -c 'has no line about skills')" 1
+t_case 'grill: the file is byte-identical after the check'
+cp "$OLD/AGENTS.md" "$T_TMP/agents.before"
+brain_check_folders >/dev/null
+assert_eq "$(cmp "$T_TMP/agents.before" "$OLD/AGENTS.md" && echo same)" same
+t_case 'grill: not shown when AGENTS.md already mentions skills'
+printf 'my rules\nuse skills/grill-me.md\n' >"$OLD/AGENTS.md"
+assert_not_contains "$(brain_check_folders)" 'has no line about skills'
+t_case 'grill: not shown on a fresh brain'
+config_set BRAIN_DIR "$BR"
+assert_not_contains "$(brain_check_folders)" 'has no line about skills'
 
 t_finish

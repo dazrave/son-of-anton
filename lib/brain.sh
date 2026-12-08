@@ -10,7 +10,7 @@
 #  - git is always given paths as separate arguments after `--`, with
 #    --literal-pathspecs, so spaces, quotes and backslashes are safe
 
-SOA_BRAIN_KEYS=(NOTES_DIR TOPICS_DIR INCIDENTS_DIR DEVICES_DIR PROJECTS_DIR MEMORY_DIR)
+SOA_BRAIN_KEYS=(NOTES_DIR TOPICS_DIR INCIDENTS_DIR DEVICES_DIR PROJECTS_DIR MEMORY_DIR SKILLS_DIR)
 
 _brain_default_rel() {
     case "$1" in
@@ -21,6 +21,7 @@ _brain_default_rel() {
         PROJECTS_DIR) printf 'projects\n' ;;
         MEMORY_DIR) printf 'memory\n' ;;
         MESSAGES_DIR) printf 'messages\n' ;;
+        SKILLS_DIR) printf 'skills\n' ;;
         *) return 1 ;;
     esac
 }
@@ -191,10 +192,25 @@ _brain_offer_starter_files() {
     return 0
 }
 
+# Reads only. If AGENTS.md exists and never mentions the skills folder, says
+# what line to add. The file is never changed. Once per call.
+_brain_note_agents_skills() {
+    local agents
+    agents="$(brain_dir)/AGENTS.md"
+    [ -f "$agents" ] && [ ! -L "$agents" ] || return 0
+    [ -f "$(brain_dir)/skills/grill-me.md" ] || return 0
+    grep -qF 'skills/' -- "$agents" 2>/dev/null && return 0
+    ui_say 'Your AGENTS.md has no line about skills, so saying "grill me" will not work in plain words yet.'
+    ui_note 'I have not changed your file. To switch it on, add this line to AGENTS.md yourself, or ask your AI to:'
+    ui_note '  When the person says "grill me" or types /grill-me, follow `skills/grill-me.md`.'
+    return 0
+}
+
 # Folder check, then the starter-file offer. Status is the folder check's.
 brain_check_folders() {
     _brain_check_folders_core || return $?
     _brain_offer_starter_files
+    _brain_note_agents_skills
     return 0
 }
 
