@@ -6,39 +6,116 @@ state_dir() { printf '%s\n' "${SOA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/sta
 
 # soa_with_lock NAME WAIT_SECONDS COMMAND [ARGS...]
 # Runs COMMAND while holding the named lock. Returns 75 if the lock stayed busy.
+# Nothing COMMAND starts inherits the lock: a helper that lives on after it
+# (a git credential cache, a background tidy-up) can never keep it.
 soa_with_lock() {
-    local name="$1" wait_s="$2" dir lockfile fd rc
+    local name="$1" wait_s="$2" dir lockfile
     shift 2
     dir="$(state_dir)/locks"
     mkdir -p "$dir" || return 1
     lockfile="$dir/$name.lock"
     if command -v flock >/dev/null 2>&1; then
-        exec {fd}>>"$lockfile" || return 1
-        if ! flock -w "$wait_s" "$fd"; then
-            exec {fd}>&-
-            return 75
-        fi
-        "$@"
-        rc=$?
-        exec {fd}>&-
-        return "$rc"
+        _soa_flock_run "$lockfile" "$wait_s" "$@"
+        return $?
     fi
     _soa_mkdir_lock "$lockfile.d" "$wait_s" "$@"
 }
 
-# Fallback for systems without flock (for example macOS): a lock directory.
-_soa_mkdir_lock() {
-    local lockdir="$1" wait_s="$2" tries rc
+# The lock is held by a small keeper process (flock --close, so even the
+# keeper's own child has no handle on it), never by this shell, so no program
+# started here inherits it. The keeper ignores Ctrl+C and friends (the lock
+# must not vanish under a command that is still running), lets go when told,
+# and lets go by itself within a second if this shell dies. Its process id is
+# in SOA_LOCK_KEEPERS while the command runs (newest last).
+SOA_LOCK_KEEPERS=()
+_soa_flock_run() {
+    local lockfile="$1" wait_s="$2" me="$BASHPID" rfd keeper rc
+    local -a how=(-w "$wait_s")
     shift 2
+    [ "$wait_s" = 0 ] && how=(-n)
+    # shellcheck disable=SC2016  # $$ and $1 belong to the keeper's own sh
+    exec {rfd}< <(trap '' INT TERM HUP QUIT; exec flock -o "${how[@]}" "$lockfile" \
+        sh -c 'echo "$$"; exec >/dev/null 2>&1; while kill -0 "$1"; do sleep 1; done' sh "$me" </dev/null 2>/dev/null)
+    if ! IFS= read -r -u "$rfd" keeper || ! [[ "$keeper" =~ ^[0-9]+$ ]]; then
+        exec {rfd}<&-
+        return 75
+    fi
+    SOA_LOCK_KEEPERS+=("$keeper")
+    "$@"
+    rc=$?
+    kill -KILL "$keeper" 2>/dev/null
+    # The keeper's flock ends once its child is gone: wait for that (end of
+    # the pipe), so the lock is free by the time this returns.
+    while IFS= read -r -u "$rfd" _; do :; done
+    exec {rfd}<&-
+    unset 'SOA_LOCK_KEEPERS[${#SOA_LOCK_KEEPERS[@]}-1]'
+    return "$rc"
+}
+
+# ---- the lock where flock is missing (for example macOS) ---------------------
+# The lock is a link whose text names its holder: "PID START" (START = when
+# that process started, so a reused process number is not taken for the
+# holder). Making a link is one step that only one process can win, and the
+# holder is written in that same step.
+
+# _soa_proc_start PID: when that process started, as one line, or nothing when
+# it is gone (or this cannot be told).
+_soa_proc_start() {
+    local out
+    local -a parts
+    out="$(ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+    read -r -a parts <<<"$out"
+    printf '%s' "${parts[*]}"
+}
+
+# Is the holder named by OWNER certainly gone? Anything unclear counts as alive.
+_soa_lock_owner_gone() {
+    local pid="${1%% *}" start now
+    start="${1#"$pid"}"
+    start="${start# }"
+    [[ "$pid" =~ ^[0-9]+$ ]] && [ -n "$start" ] || return 1
+    command -v ps >/dev/null 2>&1 || return 1
+    now="$(_soa_proc_start "$pid")"
+    [ "$now" != "$start" ]
+}
+
+# Take over LOCK from a holder that is gone. Only one waiter may do it for a
+# given holder (a folder named after it, made with one mkdir), and the link is
+# removed only if it still names that same holder. 0 = try to take it again.
+_soa_lock_take_over() {
+    local lock="$1" owner="$2" mark
+    _soa_lock_owner_gone "$owner" || return 1
+    mark="$lock.gone-$(printf '%s' "$owner" | cksum | cut -d' ' -f1)"
+    if ! mkdir "$mark" 2>/dev/null; then
+        # A waiter killed half way through leaves its folder behind: after a
+        # minute it is cleared (taking over takes a moment, never a minute).
+        [ -n "$(find "$mark" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$mark" 2>/dev/null
+        return 1
+    fi
+    [ "$(readlink "$lock" 2>/dev/null)" = "$owner" ] && rm -f "$lock"
+    rmdir "$mark" 2>/dev/null
+    return 0
+}
+
+_soa_mkdir_lock() {
+    local lock="$1" wait_s="$2" tries me owner rc takeovers=0
+    shift 2
+    me="$BASHPID $(_soa_proc_start "$BASHPID")"
     tries=$((wait_s * 10))
-    until mkdir "$lockdir" 2>/dev/null; do
+    # A real folder here is a lock left by an older version: wait for it as before.
+    until { [ ! -d "$lock" ] || [ -L "$lock" ]; } && ln -sn "$me" "$lock" 2>/dev/null; do
+        if [ -L "$lock" ] && [ "$takeovers" -lt 5 ] && owner="$(readlink "$lock")" \
+            && _soa_lock_take_over "$lock" "$owner"; then
+            takeovers=$((takeovers + 1))
+            continue
+        fi
         [ "$tries" -le 0 ] && return 75
         tries=$((tries - 1))
         sleep 0.1
     done
     "$@"
     rc=$?
-    rmdir "$lockdir" 2>/dev/null
+    [ "$(readlink "$lock" 2>/dev/null)" = "$me" ] && rm -f "$lock"
     return "$rc"
 }
 
