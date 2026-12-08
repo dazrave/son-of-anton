@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test-only stand-ins for every lane function, loaded last through
-# SOA_EXTRA_LIB. Core tests assert on these words, never on the real
-# "coming soon" stubs, so merged lanes cannot break core tests.
+# SOA_EXTRA_LIB. Core tests assert on these words, never on the real lane
+# code, so lane changes cannot break core tests.
 setup_ai_add() { ui_say 'FIXTURE add an AI'; return 1; }
 setup_ai_first_run() { ui_say 'You have no AI set up yet. FIXTURE first AI'; return 1; }
 setup_git_name_step() { ui_say 'FIXTURE git name'; return 1; }

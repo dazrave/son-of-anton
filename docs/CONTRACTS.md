@@ -44,12 +44,9 @@ than editing core files. Everything here is tested in `tests/`.
 
 `lib/load.sh` sources, in order: `config state ui ui-input ui-intro node
 providers sessions opinion chats remote self-update setup menu`, then
-`stubs.sh`, then each lane file **if it exists**: `keys setup-ai setup-github
+each lane file **if it exists**: `keys setup-ai setup-github
 brain projects pair setup-shortcut` (`keys` first, so `keys_run_with` and
-the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. A lane file replaces a "coming soon" stand-in by
-defining the same function name. Lanes never edit `stubs.sh`; the integrator
-deletes each stand-in once its lane has merged. Lanes 2a, 2b and 2c have
-merged, so `stubs.sh` now holds only `setup_shortcut_step` (lane 2d). `lib/selftest.sh` is
+the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every lane has merged and `lib/stubs.sh` is gone. `lib/selftest.sh` is
 loaded by `bin/soa` only.
 
 | Lane | Owns (only these) |

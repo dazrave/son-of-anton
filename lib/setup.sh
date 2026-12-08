@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # First-run wizard order and the Settings screens. The steps themselves
-# belong to lanes (see stubs.sh); the simple settings live here.
+# belong to lane files (see load.sh); the simple settings live here.
 
 # Step functions return 0 = done, SOA_BACK = go back a step, other = skipped.
 SOA_BACK=10

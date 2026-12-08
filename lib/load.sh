@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Loads every launcher library in a fixed order.
-# Lane files (setup-ai.sh, setup-github.sh, brain.sh, projects.sh, pair.sh,
-# setup-shortcut.sh) are optional: when present they replace the matching
-# "coming soon" stubs from stubs.sh, because they are sourced after it.
+# Lane files (keys.sh, setup-ai.sh, setup-github.sh, brain.sh, projects.sh,
+# pair.sh, setup-shortcut.sh) are sourced when present, in the order below.
 
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
@@ -15,8 +14,6 @@ soa_load_libs() {
         # shellcheck source=/dev/null
         source "$SOA_ROOT/lib/$name.sh" || return 1
     done
-    # shellcheck source=lib/stubs.sh
-    source "$SOA_ROOT/lib/stubs.sh" || return 1
     for name in "${SOA_LANE_LIBS[@]}"; do
         if [ -f "$SOA_ROOT/lib/$name.sh" ]; then
             # shellcheck source=/dev/null
