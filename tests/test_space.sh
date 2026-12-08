@@ -19,8 +19,7 @@ GB=1048576
 
 # fake_df TOTAL_KB FREE_KB: a df of our own, first on PATH for this test only.
 fake_df() {
-    printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x %s 1 %s 1%% /"\n' "$1" "$2" >"$T_TMP/bin/df"
-    chmod +x "$T_TMP/bin/df"
+    printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x %s 1 %s 1%% /"\n' "$1" "$2" | t_stub df
 }
 
 # mkws NAME DAYS_AGO SIZE_KB: a test folder that ended DAYS_AGO, with a cached size.
@@ -74,7 +73,7 @@ t_case 'free space: plenty is not low'
 fake_df $((100 * GB)) $((60 * GB))
 space_is_low && t_bad 'low' || t_ok
 t_case 'free space: a df that fails is not an error and not low'
-printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/df"
+printf '#!/usr/bin/env bash\nexit 1\n' | t_stub df
 space_is_low && t_bad 'low' || t_ok
 
 # ---- measuring --------------------------------------------------------------
@@ -88,8 +87,7 @@ space_cache_load
 kb="$(space_size_kb "$root/$A")"
 [ -n "$kb" ] && [ "$kb" -ge 20 ] && t_ok || t_bad "kb=$kb"
 t_case 'a failed du leaves that folder out and is not an error'
-printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/du"
-chmod +x "$T_TMP/bin/du"
+printf '#!/usr/bin/env bash\nexit 1\n' | t_stub du
 space_measure_now
 space_cache_load
 assert_eq "$(space_size_kb "$root/$A")" ''
@@ -98,8 +96,7 @@ rm -f "$T_TMP/bin/du"
 t_case 'background measuring returns at once and holds no terminal'
 reset_ws
 mkdir -p "$root/$A/tmp"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/du.log"\nsleep 3\necho "100 $4"\n' "$T_TMP" >"$T_TMP/bin/du"
-chmod +x "$T_TMP/bin/du"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/du.log"\nsleep 3\necho "100 $4"\n' "$T_TMP" | t_stub du
 start=$SECONDS
 out="$(space_measure_bg)"
 elapsed=$((SECONDS - start))
@@ -193,8 +190,7 @@ t_case 'item 6: planning scans running programs once, and each removal scans afr
 reset_ws
 mkws $A 30 100; mkws $B 20 100; mkws $C 10 100
 space_cache_load
-printf '#!/usr/bin/env bash\nprintf "x\\n" >>"%s/find.log"\nexec /usr/bin/find "$@"\n' "$T_TMP" >"$T_TMP/bin/find"
-chmod +x "$T_TMP/bin/find"
+printf '#!/usr/bin/env bash\nprintf "x\\n" >>"%s/find.log"\nexec /usr/bin/find "$@"\n' "$T_TMP" | t_stub find
 hash -r
 rm -f "$T_TMP/find.log"
 space_plan
@@ -210,8 +206,7 @@ assert_eq "$plan_scans $total_scans" "1 4"
 fake_df $((100 * GB)) $((60 * GB))
 reset_ws
 du_log="$T_TMP/du2.log"
-printf '#!/usr/bin/env bash\nprintf "called\\n" >>"%s"\nexit 1\n' "$du_log" >"$T_TMP/bin/du"
-chmod +x "$T_TMP/bin/du"
+printf '#!/usr/bin/env bash\nprintf "called\\n" >>"%s"\nexit 1\n' "$du_log" | t_stub du
 _space_stamp scratch-measured
 
 t_case 'launch: under the cap and nothing big and old means no question'

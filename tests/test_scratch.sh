@@ -174,8 +174,7 @@ t_case 'rule 4: the lock is released again after a refusal for a program'
 if _scratch_lock_take "$N1"; then _scratch_lock_drop; t_ok; else t_bad 'lock left held'; fi
 
 t_case 'rule 4: a scan of running programs that shows nothing counts as in use (fail closed)'
-printf '#!/usr/bin/env bash\nexit 0\n' >"$T_TMP/bin/find"
-chmod +x "$T_TMP/bin/find"
+printf '#!/usr/bin/env bash\nexit 0\n' | t_stub find
 hash -r
 scratch_check "$root/$N1"
 rc=$?
@@ -446,8 +445,7 @@ stamp_case dir
 # and the checking process itself must appear in it.
 fake_scan() {
     printf '%s\n' "$2" >"$T_TMP/scan.out"
-    printf '#!/usr/bin/env bash\ncat "%s/scan.out"\nexit %s\n' "$T_TMP" "$1" >"$T_TMP/bin/find"
-    chmod +x "$T_TMP/bin/find"
+    printf '#!/usr/bin/env bash\ncat "%s/scan.out"\nexit %s\n' "$T_TMP" "$1" | t_stub find
     hash -r
 }
 unfake_scan() { rm -f "$T_TMP/bin/find" "$T_TMP/scan.out"; hash -r; }
@@ -491,8 +489,7 @@ clear_ws
 
 t_case 'item 6: a stalled scan of running programs counts as in use and returns promptly'
 mkws "$N1"
-printf '#!/usr/bin/env bash\nexec sleep 30\n' >"$T_TMP/bin/find"
-chmod +x "$T_TMP/bin/find"
+printf '#!/usr/bin/env bash\nexec sleep 30\n' | t_stub find
 hash -r
 start=$SECONDS
 SCRATCH_SCAN_WAIT=1 scratch_check "$root/$N1"

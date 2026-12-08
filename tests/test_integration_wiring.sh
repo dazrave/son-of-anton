@@ -9,7 +9,7 @@ cp "$SOA_ROOT"/providers/*.sh "$T_TMP/providers/"
 mkdir -p "$HOME/.config/son-of-anton" "$HOME/Work/brain"
 printf 'SETUP_DONE=yes\n' >"$HOME/.config/son-of-anton/config"
 # Never the real GitHub tool.
-ln -sf "$TESTS_DIR/stubs/gh" "$T_TMP/bin/gh"
+t_wrap_tool "$TESTS_DIR/stubs/gh" "$T_TMP/bin" gh
 t_load
 ui_init
 
@@ -34,7 +34,7 @@ assert_eq "$bad" ''
 # The real shortcut step runs inside the real first-time setup (nothing else
 # is faked except the other four steps), and makes the entry.
 t_case 'setup runs the real shortcut step and makes the apps-menu entry'
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+printf '#!/bin/sh\nexit 0\n' | t_stub xterm
 setup_git_name_step() { return 0; }
 setup_github_step() { return 0; }
 brain_link_step() { return 0; }
@@ -59,7 +59,7 @@ child_out="$(env XDG_DESKTOP_DIR="$decoy/desktop" XDG_DATA_HOME="$decoy/data" DB
     TMPDIR="$T_TMP/tmp" bash -c '
     source "$SOA_ROOT/tests/helpers.sh"; t_sandbox; unset SOA_EXTRA_LIB; t_load; ui_init
     config_set BRAIN_NAME Decoy
-    mkdir -p "$HOME/Desktop"; printf "#!/bin/sh\n" >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
+    mkdir -p "$HOME/Desktop"; printf "#!/bin/sh\n" | t_stub xterm
     SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm setup_shortcut_step <<<y 2>&1
     [ -f "$HOME/Desktop/son-of-anton.desktop" ] && echo CHILD-DESKTOP-OK
     t_cleanup' 2>&1)"

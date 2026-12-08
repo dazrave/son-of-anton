@@ -12,14 +12,9 @@ INSTALL="$SOA_ROOT/install.sh"
 # A PATH of stubs (T_TMP/bin) plus every system tool except the ones hidden.
 HIDE='apt-get apt dnf pacman zypper brew sudo gh node npm nodejs'
 mkdir -p "$T_TMP/sys"
-for dir in /usr/bin /bin; do
-    for f in "$dir"/*; do
-        name="${f##*/}"
-        case " $HIDE " in *" $name "*) continue ;; esac
-        [ -e "$T_TMP/sys/$name" ] || [ -L "$T_TMP/sys/$name" ] || ln -s "$f" "$T_TMP/sys/$name"
-    done
-done
-printf '#!/bin/sh\necho "gh version 2.0.0"\n' >"$T_TMP/bin/gh"; chmod +x "$T_TMP/bin/gh"
+# shellcheck disable=SC2086
+t_mirror_tools "$T_TMP/sys" $HIDE
+printf '#!/bin/sh\necho "gh version 2.0.0"\n' | t_stub gh
 # The "internet": a bare repository made from the working tree as it is now
 # (committed or not), so these tests judge the files being changed.
 work="$T_TMP/origin-work"
@@ -38,8 +33,7 @@ REAL_MKTEMP="$(command -v mktemp)"
 MKTEMP_LOG="$T_TMP/mktemp.log"
 : >"$MKTEMP_LOG"
 if [ ! -e "$T_TMP/bin/mktemp" ] && [ ! -L "$T_TMP/bin/mktemp" ]; then
-    printf '#!/bin/sh\nout="$("%s" "$@")" || exit $?\nprintf "%%s\\n" "$out" >>"%s"\nprintf "%%s\\n" "$out"\n' "$REAL_MKTEMP" "$MKTEMP_LOG" >"$T_TMP/bin/mktemp"
-    chmod +x "$T_TMP/bin/mktemp"
+    printf '#!/bin/sh\nout="$("%s" "$@")" || exit $?\nprintf "%%s\\n" "$out" >>"%s"\nprintf "%%s\\n" "$out"\n' "$REAL_MKTEMP" "$MKTEMP_LOG" | t_stub mktemp
 fi
 
 # What this project's temporary files are called in the SYSTEM temp folder
@@ -194,8 +188,8 @@ cat >"$T_TMP/fakeroot/install.sh" <<WRAP
 printf '%s\n' "\$*" >"$T_TMP/node-args"
 exec bash "$INSTALL" "\$@" --dry-run
 WRAP
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/apt-get"; chmod +x "$T_TMP/bin/apt-get"
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/sudo"; chmod +x "$T_TMP/bin/sudo"
+printf '#!/bin/sh\nexit 0\n' | t_stub apt-get
+printf '#!/bin/sh\nexit 0\n' | t_stub sudo
 t_load
 ui_init
 SOA_ROOT="$T_TMP/fakeroot" PATH="$T_TMP/bin:$T_TMP/sys" soa_need_node >"$T_TMP/node-out" 2>&1 <<<y

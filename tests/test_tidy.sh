@@ -19,8 +19,7 @@ T_HOLDERS=()
 export TIDY_DOCKER=no-such-docker-here
 A=20250101-000001-1 B=20250101-000002-2 C=20250101-000003-3
 
-printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x %s 1 %s 1%% /"\n' $((100 * GB)) $((60 * GB)) >"$T_TMP/bin/df"
-chmod +x "$T_TMP/bin/df"
+printf '#!/usr/bin/env bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x %s 1 %s 1%% /"\n' $((100 * GB)) $((60 * GB)) | t_stub df
 
 mkws() {
     mkdir -p "$root/$1/tmp"
@@ -130,21 +129,19 @@ t_case 'report: the old file is still there'
 
 t_case 'report: Docker summary only when Docker is installed'
 assert_not_contains "$out" 'Docker'
-printf '#!/usr/bin/env bash\nprintf "TYPE TOTAL\\nImages 3\\n"\n' >"$T_TMP/bin/docker"
-chmod +x "$T_TMP/bin/docker"
+printf '#!/usr/bin/env bash\nprintf "TYPE TOTAL\\nImages 3\\n"\n' | t_stub docker
 export TIDY_DOCKER=docker
 out="$(SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
 assert_contains "$out" 'Images 3'
 
 t_case 'report: a Docker that hangs is cut off and says it could not measure'
-printf '#!/usr/bin/env bash\nsleep 20\n' >"$T_TMP/bin/docker"
+printf '#!/usr/bin/env bash\nsleep 20\n' | t_stub docker
 start=$SECONDS
 out="$(TIDY_PROBE_WAIT=1 SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
 [ $((SECONDS - start)) -lt 8 ] && [[ "$out" == *'Could not measure'* ]] && t_ok || t_bad "took $((SECONDS - start))s"
 
 t_case 'report: a failing du is never an error, just "could not measure"'
-printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/du"
-chmod +x "$T_TMP/bin/du"
+printf '#!/usr/bin/env bash\nexit 1\n' | t_stub du
 out="$(SOA_TMP_SCAN="$scan" tidy_report 2>&1)"
 assert_contains "$out" 'could not measure'
 rm -f "$T_TMP/bin/du" "$T_TMP/bin/docker"

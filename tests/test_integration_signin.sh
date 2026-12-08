@@ -9,7 +9,7 @@ unset SOA_EXTRA_LIB
 cp "$SOA_ROOT"/providers/*.sh "$T_TMP/providers/"
 mkdir -p "$HOME/.config/son-of-anton" "$HOME/Work/brain"
 printf 'SETUP_DONE=yes\nCAREFUL=go\n' >"$HOME/.config/son-of-anton/config"
-ln -sf "$TESTS_DIR/stubs/gh" "$T_TMP/bin/gh"
+t_wrap_tool "$TESTS_DIR/stubs/gh" "$T_TMP/bin" gh
 t_load
 ui_init
 
@@ -88,12 +88,11 @@ assert_contains "$(t_stub_log)" 'BIN=agy'
 
 # A refused change from the "not checked yet" state is a failure, not a success.
 rm -f "$T_TMP/bin/agy"
-cat >"$T_TMP/bin/agy" <<'EOS'
+t_stub agy <<'EOS'
 #!/usr/bin/env bash
 case "${1:-}" in --version) echo 9.9.9; exit 0 ;; usage) echo 'network is down'; exit 1 ;; esac
 exit 0
 EOS
-chmod +x "$T_TMP/bin/agy"
 set_cache unknown
 routes_set antigravity account
 out="$(printf 'y0' | _setup_ai_pick antigravity 2>&1)"; rc=$?

@@ -100,7 +100,7 @@ t_case 'selftest: TERM removes its temporary home'
 if ! command -v setsid >/dev/null 2>&1; then t_ok; else
     mkdir -p "$T_TMP/tmp"
     rm -f "$T_TMP/bin/codex"
-    cat >"$T_TMP/bin/codex" <<EOS
+    t_stub codex <<EOS
 #!/usr/bin/env bash
 case "\$1" in
     --version) echo 'codex-cli 9.9.9' ;;
@@ -108,7 +108,6 @@ case "\$1" in
     mcp) ps -o sid= -p \$\$ | tr -d ' ' >"$T_TMP/sid"; : >"$T_TMP/mcp-started"; sleep 30; echo '[]' ;;
 esac
 EOS
-    chmod +x "$T_TMP/bin/codex"
     TMPDIR="$T_TMP/tmp" setsid "$SOA_ROOT/bin/soa" --selftest >/dev/null 2>&1 &
     pid=$!
     t_wait_for test -e "$T_TMP/mcp-started"
