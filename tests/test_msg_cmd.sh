@@ -47,9 +47,9 @@ run_snap 'list shows it being worked on' 2 soa_msg_main list
 t_case 'list: being worked on'; assert_contains "$T_OUT" 'being worked on'
 
 REPLY_TIP="$(tip)"
-run_snap 'reply' 2 bash -c 'true'
-printf 'The router was on the wrong channel. Fixed.\n' | on_computer 2 soa_msg_main reply "$ID" --as network-engineer >"$T_TMP/reply.out" 2>&1
-t_case 'reply: says what it did'; assert_contains "$(cat "$T_TMP/reply.out")" "Replied: "
+reply_fixed() { printf 'The router was on the wrong channel. Fixed.\n' | soa_msg_main reply "$ID" --as network-engineer; }
+run_snap 'reply' 2 reply_fixed
+t_case 'reply: says what it did'; assert_contains "$T_OUT" "Replied: "
 t_case 'reply: one save holds the reply and the done receipt'; assert_eq "$(git -C "$ORIGIN" diff-tree --no-commit-id --name-status -r main | sort | cut -c1 | tr -d '\n')" AA
 t_case 'reply: a done receipt is online'; assert_contains "$(online_files)" "$ID.done-by-network-engineer.md"
 t_case 'reply: the reply is for voice and names the first message'
@@ -66,6 +66,8 @@ run_snap 'list as voice' 1 soa_msg_main list
 t_case 'list: the first message is done'; assert_contains "$(printf '%s\n' "$T_OUT" | grep "$ID")" 'done'
 t_case 'list: newest first (the reply is above the first message)'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -n -e "$REPLY_ID" -e "$ID" | head -1 | grep -c "$REPLY_ID")" 1
+t_case 'list: ...and the first message is below it, once'
+assert_eq "$(printf '%s\n' "$T_OUT" | grep -c "$ID")" 1
 t_case 'list: the reply itself is read'; assert_contains "$(printf '%s\n' "$T_OUT" | grep "$REPLY_ID")" 'read'
 
 # ---- the same commands from the real program ----
@@ -90,6 +92,7 @@ bad 'no name at all' send --to x
 t_case 'who: it says how to give a name'; assert_contains "$T_OUT" 'Who are you?'
 bad 'a bad --as' send --to x --as 'Bad Name'
 bad 'the name all as sender' send --to x --as all
+bad 'the name unknown as sender' send --to x --as unknown
 bad 'a bad --to' send --to 'a b' --as voice
 bad 'a --to that looks like a path' send --to '../x' --as voice
 bad 'a --to that looks like a flag' send --to -rf --as voice
@@ -108,13 +111,22 @@ bad 'reply with a dotted id' reply 'x.seen-by-me' --as voice
 bad 'wait with a bad time' wait --for abc --as voice
 bad 'wait with a fractional time' wait --for 1.5 --as voice
 bad 'wait with a negative time' wait --for -1 --as voice
+bad 'wait with a leading zero (08)' wait --for 08 --as voice
+bad 'wait with a leading zero (010)' wait --for 010 --as voice
+bad 'wait with a double zero' wait --for 00 --as voice
+bad 'wait with a very long number' wait --for 12345678901234567890 --as voice
 bad 'list with an argument' list now
 bad 'tidy with an argument' tidy now
 bad 'an unknown command' frobnicate
 SOA_MSG_WAIT_INTERVAL_MS=abc bad 'wait with a bad interval setting' wait --as voice
 SOA_MSG_WAIT_TOTAL_MS=1.5 bad 'wait with a bad total setting' wait --as voice
+SOA_MSG_WAIT_INTERVAL_MS=010 bad 'wait with a leading zero interval setting' wait --as voice
+SOA_MSG_WAIT_TOTAL_MS=08 bad 'wait with a leading zero total setting' wait --as voice
+SOA_MSG_WAIT_TOTAL_MS=1234567 bad 'wait with a total setting of seven digits' wait --as voice
 SOA_DESK='Bad Desk' bad 'a bad SOA_DESK' check
 SOA_DESK='' bad 'an empty SOA_DESK and no --as' check
+SOA_DESK=all bad 'the name all as SOA_DESK' check
+SOA_DESK=unknown bad 'the name unknown as SOA_DESK' check
 t_case 'who: SOA_DESK is used when there is no --as'
 say 'by desk' | SOA_DESK=network-engineer on_computer 1 soa_msg_main send --to voice >/dev/null 2>&1
 assert_contains "$(online_ids)" '-network-engineer-to-voice-'
@@ -272,9 +284,9 @@ t_case 'wait: it came back quickly (the test settings are short)'; assert_eq "$(
 t_case 'wait: it changed nothing online'; assert_eq "$(tip)" "$t0"
 # it checks no more often than the interval
 cp_fn() { eval "$(declare -f "$1" | sed "1s/$1/$2/")"; }
-cp_fn _brain_remote_tip real_remote_tip
+cp_fn _msg_remote_tip real_remote_tip
 CALLS="$T_TMP/calls"; : >"$CALLS"
-_brain_remote_tip() { printf 'x\n' >>"$CALLS"; real_remote_tip "$@"; }
+_msg_remote_tip() { printf 'x\n' >>"$CALLS"; real_remote_tip "$@"; }
 SOA_MSG_WAIT_INTERVAL_MS=200 SOA_MSG_WAIT_TOTAL_MS=700 on_computer 2 soa_msg_main wait --as network-engineer >/dev/null 2>&1
 t_case 'wait: with a 200 ms gap and 700 ms to wait it looked 4 times or fewer'
 assert_eq "$([ "$(wc -l <"$CALLS")" -le 4 ] && echo yes)" yes
@@ -283,7 +295,7 @@ t_case 'wait: and at least twice'; assert_eq "$([ "$(wc -l <"$CALLS")" -ge 2 ] &
 SOA_MSG_WAIT_INTERVAL_MS=5000 SOA_MSG_WAIT_TOTAL_MS=0 on_computer 2 soa_msg_main wait --as network-engineer >/dev/null 2>&1
 t_case 'wait: with no time to wait it looks once'; assert_eq "$(wc -l <"$CALLS" | tr -d ' ')" 1
 unset -f real_remote_tip
-source "$SOA_ROOT/lib/brain-send.sh"
+source "$SOA_ROOT/lib/msg-store.sh"
 # a message that arrives while it waits
 ( sleep 0.4; send_as 1 voice network-engineer 'arrives later' >/dev/null ) &
 later=$!
@@ -333,9 +345,9 @@ rm -rf "$(state_dir)/running"
 
 # ---- tidy ----
 new_world
-mk() { # NAME STAMP: a message and its done receipt written by hand with a given time
+mk() { # NAME STAMP: a message and its done receipt, added in a commit made at that time
     local id="$1" stamp="$2"
-    add_online "$id.md" $'to: network-engineer\nfrom: voice\n\nold news' "$id.seen-by-network-engineer.md" "$stamp" "$id.done-by-network-engineer.md" "$stamp"
+    ADD_DATE="$stamp" add_online "$id.md" $'to: network-engineer\nfrom: voice\n\nold news' "$id.seen-by-network-engineer.md" "$stamp" "$id.done-by-network-engineer.md" "$stamp"
 }
 OLD1='20250101-100000-voice-to-network-engineer-aaaa'
 OLD2='20250102-100000-voice-to-network-engineer-bbbb'
@@ -345,12 +357,17 @@ SECRET='20250103-100000-voice-to-network-engineer-eeee'
 mk "$OLD1" 2025-01-01T10:00:00Z
 mk "$OLD2" 2025-01-02T10:00:00Z
 mk "$RECENT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-add_online "$NOTDONE.md" $'to: x\nfrom: voice\n\nnever answered'
-add_online "$SECRET.md" $'to: x\nfrom: voice\n\npassword: hunter22x' "$SECRET.done-by-x.md" 2025-01-03T10:00:00Z
+ADD_DATE=2024-01-01T10:00:00Z add_online "$NOTDONE.md" $'to: x\nfrom: voice\n\nnever answered'
+ADD_DATE=2025-01-03T10:00:00Z add_online "$SECRET.md" $'to: x\nfrom: voice\n\npassword: hunter22x' "$SECRET.done-by-x.md" 2025-01-03T10:00:00Z
 blob_old1="$(git -C "$ORIGIN" rev-parse "main:$MSGS/$OLD1.md")"
 blob_rec_old1="$(git -C "$ORIGIN" rev-parse "main:$MSGS/$OLD1.done-by-network-engineer.md")"
 before_tidy="$(tip)"
+GITLOG_COUNT="$T_TMP/gitlog.count"; : >"$GITLOG_COUNT"
+git() { case " $* " in *" log "*) echo x >>"$GITLOG_COUNT" ;; esac; command git "$@"; }
 run_snap 'tidy' 1 soa_msg_main tidy
+unset -f git
+t_case 'tidy: the age of every message came from one look at the history'
+assert_eq "$(wc -l <"$GITLOG_COUNT" | tr -d ' ')" 1
 t_case 'tidy: it says how many it moved'; assert_contains "$T_OUT" 'Moved 2 finished message'
 t_case 'tidy: in one save'; assert_eq "$(git -C "$ORIGIN" rev-list --count "$before_tidy..main")" 1
 t_case 'tidy: the save only adds and removes (no changes)'
@@ -370,5 +387,26 @@ t_case 'tidy: running it again has nothing to do'
 out="$(on_computer 1 soa_msg_main tidy 2>&1)"; assert_eq "$out" 'Nothing to tidy.'
 t_case 'tidy: an archived message is not listed as a message any more'
 assert_not_contains "$(on_computer 1 soa_msg_main list 2>&1)" "$OLD1"
+
+
+# ---- tidy trusts the time the history shows, never a time somebody wrote ----
+new_world
+LIAR='20250201-100000-voice-to-network-engineer-lies'
+THIRTYONE='20250202-100000-voice-to-network-engineer-oldd'
+TWENTYNINE='20250203-100000-voice-to-network-engineer-new9'
+FUTURE='20250204-100000-voice-to-network-engineer-futr'
+# the receipt text claims two months ago, but it was added just now
+add_online "$LIAR.md" $'to: x\nfrom: voice\n\nclaims to be old' "$LIAR.done-by-x.md" "$(date -u -d '60 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+d31="$(date -u -d '31 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+ADD_DATE="$d31" add_online "$THIRTYONE.md" $'to: x\nfrom: voice\n\nreally old' "$THIRTYONE.done-by-x.md" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ADD_DATE="$(date -u -d '29 days ago' +%Y-%m-%dT%H:%M:%SZ)" add_online "$TWENTYNINE.md" $'to: x\nfrom: voice\n\nnearly old' "$TWENTYNINE.done-by-x.md" 2020-01-01T00:00:00Z
+ADD_DATE="$(date -u -d '3 days' +%Y-%m-%dT%H:%M:%SZ)" add_online "$FUTURE.md" $'to: x\nfrom: voice\n\nfrom the future' "$FUTURE.done-by-x.md" 2020-01-01T00:00:00Z
+run_snap 'tidy by history time' 1 soa_msg_main tidy
+t_case 'tidy by history: the message really 31 days done is moved'
+assert_contains "$(git -C "$ORIGIN" ls-tree -r --name-only main)" "$MSGS/archive/${d31:0:7}/$THIRTYONE.md"
+t_case 'tidy by history: only that one'; assert_contains "$T_OUT" 'Moved 1 finished message'
+t_case 'tidy by history: a receipt that only claims to be old is not moved'; assert_contains "$(online_files)" "$LIAR.md"
+t_case 'tidy by history: 29 days is not old enough, whatever the text says'; assert_contains "$(online_files)" "$TWENTYNINE.md"
+t_case 'tidy by history: a time in the future is left alone'; assert_contains "$(online_files)" "$FUTURE.md"
 
 t_finish

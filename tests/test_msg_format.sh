@@ -65,16 +65,26 @@ t_case 'stamp: shape'
 assert_eq "$(ok_yes msg_stamp_ok 2026-12-08T14:03:22Z)" yes
 t_case 'stamp: bad shape refused'
 assert_eq "$(ok_yes msg_stamp_ok '2026-12-08 14:03:22')" no
-t_case 'epoch: 1970 start'
-assert_eq "$(msg_stamp_epoch 1970-01-01T00:00:00Z)" 0
-t_case 'epoch: a known day (2026-12-08T14:03:22Z)'
-assert_eq "$(msg_stamp_epoch 2026-12-08T14:03:22Z)" "$(date -u -d 2026-12-08T14:03:22Z +%s)"
-t_case 'epoch: a leap day (2024-02-29T23:59:59Z)'
-assert_eq "$(msg_stamp_epoch 2024-02-29T23:59:59Z)" "$(date -u -d 2024-02-29T23:59:59Z +%s)"
-t_case 'epoch: january and march of a leap year'
-assert_eq "$(msg_stamp_epoch 2000-03-01T00:00:00Z)-$(msg_stamp_epoch 2000-01-31T12:00:00Z)" "$(date -u -d 2000-03-01T00:00:00Z +%s)-$(date -u -d 2000-01-31T12:00:00Z +%s)"
-t_case 'epoch: month 13 refused'
-assert_eq "$(ok_yes msg_stamp_epoch 2026-13-01T00:00:00Z)" no
+t_case 'month: 1970 start'
+assert_eq "$(msg_epoch_month 0)" 1970-01
+t_case 'month: a known day (2026-12-08T14:03:22Z)'
+assert_eq "$(msg_epoch_month "$(date -u -d 2026-12-08T14:03:22Z +%s)")" 2026-12
+t_case 'month: a leap day and the day after (2024-02-29, 2024-03-01)'
+assert_eq "$(msg_epoch_month "$(date -u -d 2024-02-29T23:59:59Z +%s)")-$(msg_epoch_month "$(date -u -d 2024-03-01T00:00:00Z +%s)")" 2024-02-2024-03
+t_case 'month: the last second of a year and the first of the next'
+assert_eq "$(msg_epoch_month "$(date -u -d 2025-12-31T23:59:59Z +%s)")-$(msg_epoch_month "$(date -u -d 2026-01-01T00:00:00Z +%s)")" 2025-12-2026-01
+t_case 'month: january and february of 2000'
+assert_eq "$(msg_epoch_month "$(date -u -d 2000-01-31T12:00:00Z +%s)")-$(msg_epoch_month "$(date -u -d 2000-03-01T00:00:00Z +%s)")" 2000-01-2000-03
+t_case 'month: not a number is refused'
+assert_eq "$(ok_yes msg_epoch_month abc)" no
+
+# ---- names a person or tool may choose ----
+t_case 'chosen name: an ordinary name'; assert_eq "$(ok_yes msg_name_chosen network-engineer)" yes
+t_case 'chosen name: all is reserved'; assert_eq "$(ok_yes msg_name_chosen all)" no
+t_case 'chosen name: unknown is reserved'; assert_eq "$(ok_yes msg_name_chosen unknown)" no
+t_case 'chosen name: a bad shape is refused'; assert_eq "$(ok_yes msg_name_chosen 'Bad Name')" no
+t_case 'chosen name: all and unknown are still ordinary names to read'
+assert_eq "$(ok_yes msg_name_ok all)$(ok_yes msg_name_ok unknown)" yesyes
 
 # ---- cleaning ----
 t_case 'clean: control characters go, new lines and tabs stay'

@@ -78,7 +78,7 @@ helpers_add() {
     msg_ready 2>&1 || return 0
     ui_ask 'What is the job title? (for example: network engineer)' '' || return 0
     name="$(_helpers_slug "$UI_ANSWER")"
-    if ! msg_name_ok "$name" || [ "$name" = all ]; then ui_warn 'I need a few letters or numbers for the name. Nothing was added.'; return 0; fi
+    if ! msg_name_chosen "$name"; then ui_warn 'I need a few letters or numbers for the name. Nothing was added.'; return 0; fi
     ui_note "Its name will be: $name"
     ui_ask 'In a sentence or two, what does this helper do?' '' || return 0
     job="$(msg_one_paragraph "$UI_ANSWER")"

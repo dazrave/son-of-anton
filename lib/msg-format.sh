@@ -30,6 +30,10 @@ MSG_MAX_DESC=600
 # A name for a person, helper or app: "all" is an ordinary name here.
 msg_name_ok() { [[ "$1" =~ $_MSG_NAME_RE ]]; }
 
+# A name that may be chosen for a person, helper or desk: "all" and "unknown"
+# are kept for the launcher itself.
+msg_name_chosen() { msg_name_ok "$1" && [ "$1" != all ] && [ "$1" != unknown ]; }
+
 # The id of a message already in the folder (any tool may have written it).
 msg_id_ok() { [[ "$1" =~ $_MSG_ID_RE ]]; }
 
@@ -70,20 +74,23 @@ msg_make_id() {
     MSG_NEW_ID="$(date -u +%Y%m%d-%H%M%S)-$1-to-$2-$tail"
 }
 
-# Seconds since 1970 for 2026-12-08T14:03:22Z, worked out in bash (date
-# options for this differ between systems). Status 1 when it is not a stamp.
-msg_stamp_epoch() {
-    local s="$1" y m d days era yoe doy doe
-    msg_stamp_ok "$s" || return 1
-    y=$((10#${s:0:4})) m=$((10#${s:5:2})) d=$((10#${s:8:2}))
-    [ "$m" -ge 1 ] && [ "$m" -le 12 ] && [ "$d" -ge 1 ] && [ "$d" -le 31 ] || return 1
-    [ "$m" -le 2 ] && y=$((y - 1))
-    era=$((y / 400))
-    yoe=$((y - era * 400))
-    doy=$(((153 * ((m + 9) % 12) + 2) / 5 + d - 1))
-    doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
-    days=$((era * 146097 + doe - 719468))
-    printf '%s\n' $((days * 86400 + 10#${s:11:2} * 3600 + 10#${s:14:2} * 60 + 10#${s:17:2}))
+# The year and month ("2026-12") of a time given as seconds since 1970, worked
+# out in bash (date options for this differ between systems). Status 1 when
+# it is not a whole number.
+msg_epoch_month() {
+    local t="$1" days z era doe yoe y doy mp m
+    [[ "$t" =~ ^(0|[1-9][0-9]{0,11})$ ]] || return 1
+    days=$((t / 86400))
+    z=$((days + 719468))
+    era=$((z / 146097))
+    doe=$((z - era * 146097))
+    yoe=$(((doe - doe / 1460 + doe / 36524 - doe / 146096) / 365))
+    y=$((yoe + era * 400))
+    doy=$((doe - (365 * yoe + yoe / 4 - yoe / 100)))
+    mp=$(((5 * doy + 2) / 153))
+    m=$((mp < 10 ? mp + 3 : mp - 9))
+    [ "$m" -gt 2 ] || y=$((y + 1))
+    printf '%04d-%02d\n' "$y" "$m"
 }
 
 # ---- cleaning text ----------------------------------------------------------

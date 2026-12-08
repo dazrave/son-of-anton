@@ -90,8 +90,9 @@ online_ids() { online_files | grep -v '\.\(seen\|taken\|done\)-by-' | grep '\.md
 
 # Put a file straight into the online copy, as an outside app would: a commit
 # made in a scratch clone and pushed. add_online NAME CONTENT [NAME CONTENT]...
+# ADD_DATE (any date git understands) sets the time of that commit.
 add_online() {
-    local work="$T_TMP/outside"
+    local work="$T_TMP/outside" when="${ADD_DATE:-}"
     rm -rf "$work"
     git clone -q "$ORIGIN" "$work" 2>/dev/null
     mkdir -p "$work/$MSGS"
@@ -100,7 +101,13 @@ add_online() {
         printf '%s\n' "$2" >"$work/$MSGS/$1"
         shift 2
     done
-    git -C "$work" add -A && git -C "$work" commit -q -m outside && git -C "$work" push -q origin HEAD:main
+    git -C "$work" add -A
+    if [ -n "$when" ]; then
+        GIT_COMMITTER_DATE="$when" GIT_AUTHOR_DATE="$when" git -C "$work" commit -q -m outside
+    else
+        git -C "$work" commit -q -m outside
+    fi
+    git -C "$work" push -q origin HEAD:main
     rm -rf "$work"
 }
 

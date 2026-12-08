@@ -18,6 +18,8 @@
 # shellcheck disable=SC2153  # MSG_* names are set by msg-format.sh and msg-store.sh
 
 MSG_TIDY_DAYS=30
+# A whole number with no leading zero (so it is never read as octal).
+_MSG_NUM_RE='^(0|[1-9][0-9]{0,5})$'
 
 _msg_usage() {
     cat >&2 <<'EOF'
@@ -53,7 +55,7 @@ _msg_me() {
         msg_err 'Who are you? Add --as NAME, or run this from a helper.'
         return 2
     fi
-    if ! msg_name_ok "$who" || [ "$who" = all ] || [ "$who" = unknown ]; then
+    if ! msg_name_chosen "$who"; then
         msg_err 'A name can only use small letters, digits and dashes (and not "all" or "unknown").'
         return 2
     fi
@@ -198,9 +200,9 @@ _msg_wait_times() {
     local minutes="${MSG_OPT[for]:-9}"
     MSG_INTERVAL_MS="${SOA_MSG_WAIT_INTERVAL_MS:-60000}"
     MSG_TOTAL_MS="${SOA_MSG_WAIT_TOTAL_MS:-}"
-    if ! [[ "$minutes" =~ ^[0-9]{1,4}$ ]]; then msg_err 'How long to wait must be a whole number of minutes.'; return 2; fi
+    if ! [[ "$minutes" =~ $_MSG_NUM_RE ]]; then msg_err 'How long to wait must be a whole number of minutes.'; return 2; fi
     [ -n "$MSG_TOTAL_MS" ] || MSG_TOTAL_MS=$((minutes * 60000))
-    if ! [[ "$MSG_INTERVAL_MS" =~ ^[0-9]{1,9}$ ]] || ! [[ "$MSG_TOTAL_MS" =~ ^[0-9]{1,9}$ ]]; then
+    if ! [[ "$MSG_INTERVAL_MS" =~ $_MSG_NUM_RE ]] || ! [[ "$MSG_TOTAL_MS" =~ $_MSG_NUM_RE ]]; then
         msg_err 'SOA_MSG_WAIT_INTERVAL_MS and SOA_MSG_WAIT_TOTAL_MS must be whole numbers.'
         return 2
     fi
@@ -322,52 +324,60 @@ _msg_cmd_list() {
 
 # ---- tidy ----------------------------------------------------------------------
 
-# The newest time on any "done" receipt of ID: sets MSG_T_EPOCH (seconds) and
-# MSG_T_STAMP. Status 1 when a receipt cannot be read or has no good time.
-_msg_done_time() {
-    local id="$1" key stamp epoch
-    MSG_T_STAMP='' MSG_T_EPOCH=0
-    for key in "${!MSG_REC[@]}"; do
-        [[ "$key" == "$id|done|"* ]] || continue
-        stamp="$(msg_text "${MSG_REC[$key]}")" || return 1
-        stamp="${stamp%%$'\n'*}"
-        epoch="$(msg_stamp_epoch "$stamp")" || return 1
-        if [ "$epoch" -gt "$MSG_T_EPOCH" ]; then MSG_T_EPOCH="$epoch"; MSG_T_STAMP="$stamp"; fi
-    done
-    [ "$MSG_T_EPOCH" -gt 0 ]
+# MSG_DONE_AT[id] = the committer time (seconds) of the newest save that ADDED
+# a "done" receipt for that message, read from the history of the online copy
+# in one call. What a receipt says inside is never trusted for its age.
+_msg_done_times() {
+    local line ct='' name
+    declare -gA MSG_DONE_AT=()
+    MSG_DONE_AT=()
+    while IFS= read -r line; do
+        case "$line" in
+            $'\x01'*) ct="${line#$'\x01'}"; [[ "$ct" =~ ^[0-9]{1,12}$ ]] || ct='' ;;
+            "$MSG_REL"/*)
+                name="${line#"$MSG_REL"/}"
+                case "$name" in */*) continue ;; esac
+                [ -n "$ct" ] || continue
+                msg_file_is_receipt "$name" || continue
+                [ "$MSG_R_KIND" = 'done' ] || continue
+                if [ -z "${MSG_DONE_AT["$MSG_R_ID"]+x}" ] || [ "$ct" -gt "${MSG_DONE_AT["$MSG_R_ID"]}" ]; then
+                    MSG_DONE_AT["$MSG_R_ID"]="$ct"
+                fi ;;
+        esac
+    done < <(msg_git -C "$MSG_DIR" log --no-renames --diff-filter=A --name-only --format=$'%x01%ct' "$MSG_TIP" -- "$MSG_REL/" 2>/dev/null)
 }
 
 # The files of one message (the message and every receipt for it) into
 # MSG_T_NAMES, none of which may look private. Status 1 = leave it alone.
 _msg_tidy_files() {
-    local id="$1" key kind who name
+    local id="$1" kind who name
     MSG_T_NAMES=("$id.md")
-    for key in "${!MSG_REC[@]}"; do
-        [[ "$key" == "$id|"* ]] || continue
-        kind="${key#*|}"
-        kind="${kind%%|*}"
-        who="${key##*|}"
+    while IFS='|' read -r kind who; do
+        [ -n "$kind" ] || continue
         MSG_T_NAMES+=("$(msg_receipt_name "$id" "$kind" "$who")")
-    done
+    done <<<"${MSG_RECS_OF["$id"]:-}"
     for name in "${MSG_T_NAMES[@]}"; do
         [ -n "${MSG_FILE["$name"]+x}" ] || return 1
-        if msg_text_private "$(git -C "$MSG_DIR" cat-file blob "${MSG_FILE["$name"]}" 2>/dev/null)"; then return 1; fi
+        if msg_text_private "$(msg_git -C "$MSG_DIR" cat-file blob "${MSG_FILE["$name"]}" 2>/dev/null)"; then return 1; fi
     done
 }
 
 # Move every message that is done, and whose last "done" is over 30 days old,
 # into archive/YYYY-MM/ (the one place files are moved; nothing is deleted).
 _msg_plan_tidy() {
-    local cutoff id name n=0
-    cutoff=$(($(date +%s) - MSG_TIDY_DAYS * 86400))
+    local now cutoff id name n=0 ct month
+    now="$(date +%s)"
+    cutoff=$((now - MSG_TIDY_DAYS * 86400))
+    _msg_done_times
     for id in "${MSG_IDS[@]}"; do
         [ "$n" -lt 100 ] || break
         msg_any_receipt "$id" 'done' || continue
-        _msg_done_time "$id" || continue
-        [ "$MSG_T_EPOCH" -lt "$cutoff" ] || continue
+        ct="${MSG_DONE_AT["$id"]:-}"
+        [ -n "$ct" ] && [ "$ct" -le "$now" ] && [ "$ct" -lt "$cutoff" ] || continue
         _msg_tidy_files "$id" || continue
+        month="$(msg_epoch_month "$ct")" || continue
         for name in "${MSG_T_NAMES[@]}"; do
-            msg_add_blob "$MSG_REL/archive/${MSG_T_STAMP:0:7}/$name" "${MSG_FILE["$name"]}"
+            msg_add_blob "$MSG_REL/archive/$month/$name" "${MSG_FILE["$name"]}"
             msg_remove "$MSG_REL/$name"
         done
         n=$((n + 1))
@@ -406,7 +416,7 @@ msg_helper_save() {
     msg_ready || return 1
     MSG_H_NAME="$1" MSG_H_AI="$2"
     MSG_H_JOB="$(msg_one_paragraph "$3")"
-    msg_name_ok "$MSG_H_NAME" && [ "$MSG_H_NAME" != all ] || { msg_err 'A helper name can only use small letters, digits and dashes.'; return 1; }
+    msg_name_chosen "$MSG_H_NAME" || { msg_err 'A helper name can only use small letters, digits and dashes.'; return 1; }
     msg_name_ok "$MSG_H_AI" || { msg_err 'That AI name does not look right.'; return 1; }
     [ -n "$MSG_H_JOB" ] || { msg_err 'Please say in a sentence what the helper does.'; return 1; }
     msg_text_private "$MSG_H_JOB" && { msg_err 'That looks like it has a password or key in it, so nothing was saved. Please leave it out.'; return 1; }
@@ -424,7 +434,7 @@ msg_helpers_read() {
     msg_ls "$MSG_REL/helpers" || return 1
     for ((i = 0; i < ${#MSG_LS_NAME[@]} && n < 35; i++)); do
         [[ "${MSG_LS_NAME[i]}" == *.md ]] || continue
-        msg_name_ok "${MSG_LS_NAME[i]%.md}" || continue
+        msg_name_chosen "${MSG_LS_NAME[i]%.md}" || continue
         msg_helper_parse "$(msg_text "${MSG_LS_BLOB[i]}")"
         HELPER_NAME+=("${MSG_LS_NAME[i]%.md}")
         HELPER_AI+=("$MSG_P_AI")

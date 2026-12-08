@@ -9,16 +9,17 @@ source "$(dirname "$0")/msg_world.sh"
 t_load
 ui_init
 
-# expect_refused LABEL COMMIT PARENT [MODE]: msg_push must refuse (status 2),
-# say something, and leave the online copy exactly as it was.
+# expect_refused LABEL COMMIT [MODE]: msg_push must refuse (status 2),
+# say something, and leave the online copy exactly as it was. (msg_push takes
+# no parent: it asks the address for the real tip itself.)
 expect_refused() {
-    local label="$1" c="$2" p="$3" mode="${4:-normal}" before
+    local label="$1" c="$2" mode="${3:-normal}" before
     before="$(tip)"
     if [ -z "${EXPECT_RAW:-}" ] && ! git -C "$BR" cat-file -e "$c^{commit}" 2>/dev/null; then
         t_case "refused: $label"; t_bad 'test bug: the forged save was not built'
         return 0
     fi
-    T_OUT="$(on_computer 1 msg_push "$c" "$p" "$mode" 2>&1)"
+    T_OUT="$(on_computer 1 msg_push "$c" "$mode" 2>&1)"
     T_RC=$?
     t_case "refused: $label (status 2)"; assert_rc "$T_RC" 2
     t_case "refused: $label (said why)"; [ -n "$T_OUT" ] && t_ok || t_bad 'no message'
@@ -70,7 +71,7 @@ new_world
 tip0="$(tip)"
 c="$(forge "$tip0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
 before="$(snap "$BR")"
-out="$(on_computer 1 msg_push "$c" "$tip0" normal 2>&1)"; rc=$?
+out="$(on_computer 1 msg_push "$c" normal 2>&1)"; rc=$?
 t_case 'push: a well-formed message goes'; assert_rc "$rc" 0
 t_case 'push: the online copy now holds exactly that save'; assert_eq "$(tip)" "$c"
 t_case 'push: nothing local changed'; assert_eq "$(snap "$BR")" "$before"
@@ -80,51 +81,60 @@ t_case 'push: nothing was printed on success'; assert_eq "$out" ''
 new_world
 t0="$(tip)"
 c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY" 100644 "$MSGS/${GOOD_NAME%.md}.seen-by-network-engineer.md" '2026-12-08T14:05:00Z' 100644 "$MSGS/helpers/network-engineer.md" $'name: network-engineer\n\njob')"
-on_computer 1 msg_push "$c" "$t0" normal >/dev/null 2>&1
+on_computer 1 msg_push "$c" normal >/dev/null 2>&1
 t_case 'push: a message, a receipt and a helper file together go'; assert_eq "$(tip)" "$c"
 new_world
 t0="$(tip)"
 c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$(head -c 65535 /dev/zero | tr '\0' x)")"
-on_computer 1 msg_push "$c" "$t0" normal >/dev/null 2>&1
+on_computer 1 msg_push "$c" normal >/dev/null 2>&1
 t_case 'push: a file of 65535 bytes (just under 64 KB) goes'; assert_eq "$(tip)" "$c"
 
 # ---- every rule, with the bad case ----
 new_world
 add_online "$GOOD_NAME" "$GOOD_BODY"
 t0="$(tip)"
-expect_refused 'a changed file' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" 'changed')" "$t0"
-expect_refused 'a deleted file' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)" "$t0"
-expect_refused 'a file outside the folder' "$(forge "$t0" 100644 notes/daily/b.md 'x')" "$t0"
-expect_refused 'a message-shaped file at the top of the brain' "$(forge "$t0" 100644 "$GOOD_NAME" "$GOOD_BODY")" "$t0"
-expect_refused 'a file beside the folder (name starts the same)' "$(forge "$t0" 100644 "${MSGS}x/$GOOD_NAME" "$GOOD_BODY")" "$t0"
-expect_refused 'a file in a subfolder' "$(forge "$t0" 100644 "$MSGS/sub/$GOOD_NAME" "$GOOD_BODY")" "$t0"
-expect_refused 'a file in a deeper helpers folder' "$(forge "$t0" 100644 "$MSGS/helpers/deep/x.md" 'x')" "$t0"
-expect_refused 'a bad name (not a message shape)' "$(forge "$t0" 100644 "$MSGS/hello.md" 'x')" "$t0"
-expect_refused 'a bad name (capital letters)' "$(forge "$t0" 100644 "$MSGS/20261208-140322-Voice-to-network-engineer-abcd.md" 'x')" "$t0"
-expect_refused 'a bad name (not .md)' "$(forge "$t0" 100644 "$MSGS/20261208-140322-voice-to-network-engineer-abcd.txt" 'x')" "$t0"
-expect_refused 'the README' "$(forge "$t0" 100644 "$MSGS/README.md" 'x')" "$t0"
-expect_refused 'a bad receipt name' "$(forge "$t0" 100644 "$MSGS/${GOOD_NAME%.md}.finished-by-me.md" 'x')" "$t0"
-expect_refused 'a bad helper name' "$(forge "$t0" 100644 "$MSGS/helpers/Bad Name.md" 'x')" "$t0"
-expect_refused 'a link (mode 120000)' "$(forge "$t0" 120000 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'notes/daily/a.md')" "$t0"
-expect_refused 'a program (mode 100755)' "$(forge "$t0" 100755 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'x')" "$t0"
-expect_refused 'a file of 64 KB (65536 bytes)' "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" "$(head -c 65536 /dev/zero | tr '\0' x)")" "$t0"
-expect_refused 'a secret in the text' "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" $'to: x\n\npassword: hunter22x')" "$t0"
-expect_refused 'a secret in a receipt' "$(forge "$t0" 100644 "$MSGS/${GOOD_NAME%.md}.seen-by-me.md" 'token = ghp_abcdefghijklmnopqrstuvwxyz')" "$t0"
-expect_refused 'an archive file in an ordinary save' "$(forge "$t0" 100644 "$MSGS/archive/2026-11/$GOOD_NAME" 'x')" "$t0"
-expect_refused 'no change at all' "$(forge "$t0")" "$t0"
+expect_refused 'a changed file' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" 'changed')"
+expect_refused 'a deleted file' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)"
+expect_refused 'a file outside the folder' "$(forge "$t0" 100644 notes/daily/b.md 'x')"
+expect_refused 'a message-shaped file at the top of the brain' "$(forge "$t0" 100644 "$GOOD_NAME" "$GOOD_BODY")"
+expect_refused 'a file beside the folder (name starts the same)' "$(forge "$t0" 100644 "${MSGS}x/$GOOD_NAME" "$GOOD_BODY")"
+expect_refused 'a file in a subfolder' "$(forge "$t0" 100644 "$MSGS/sub/$GOOD_NAME" "$GOOD_BODY")"
+expect_refused 'a file in a deeper helpers folder' "$(forge "$t0" 100644 "$MSGS/helpers/deep/x.md" 'x')"
+expect_refused 'a bad name (not a message shape)' "$(forge "$t0" 100644 "$MSGS/hello.md" 'x')"
+expect_refused 'a bad name (capital letters)' "$(forge "$t0" 100644 "$MSGS/20261208-140322-Voice-to-network-engineer-abcd.md" 'x')"
+expect_refused 'a bad name (not .md)' "$(forge "$t0" 100644 "$MSGS/20261208-140322-voice-to-network-engineer-abcd.txt" 'x')"
+expect_refused 'the README' "$(forge "$t0" 100644 "$MSGS/README.md" 'x')"
+expect_refused 'a bad receipt name' "$(forge "$t0" 100644 "$MSGS/${GOOD_NAME%.md}.finished-by-me.md" 'x')"
+expect_refused 'a bad helper name' "$(forge "$t0" 100644 "$MSGS/helpers/Bad Name.md" 'x')"
+expect_refused 'a link (mode 120000)' "$(forge "$t0" 120000 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'notes/daily/a.md')"
+expect_refused 'a program (mode 100755)' "$(forge "$t0" 100755 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'x')"
+expect_refused 'a file of 64 KB (65536 bytes)' "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" "$(head -c 65536 /dev/zero | tr '\0' x)")"
+expect_refused 'a secret in the text' "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" $'to: x\n\npassword: hunter22x')"
+expect_refused 'a secret in a receipt' "$(forge "$t0" 100644 "$MSGS/${GOOD_NAME%.md}.seen-by-me.md" 'token = ghp_abcdefghijklmnopqrstuvwxyz')"
+expect_refused 'an archive file in an ordinary save' "$(forge "$t0" 100644 "$MSGS/archive/2026-11/$GOOD_NAME" 'x')"
+expect_refused 'no change at all' "$(forge "$t0")"
 t_case 'refused: a secret says it looks private'
-on_computer 1 msg_push "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'api_key = abcd1234efgh')" "$t0" normal 2>&1 | grep -q 'password or key' && t_ok || t_bad 'no plain secret message'
+on_computer 1 msg_push "$(forge "$t0" 100644 "$MSGS/20261208-140323-voice-to-network-engineer-abcd.md" 'api_key = abcd1234efgh')" normal 2>&1 | grep -q 'password or key' && t_ok || t_bad 'no plain secret message'
 # two parents
 other="$(forge "$t0" 100644 "$MSGS/20261208-140324-voice-to-network-engineer-abcd.md" 'x')"
 tree="$(git -C "$BR" rev-parse "$t0^{tree}")"
 two="$(git -C "$BR" commit-tree "$(git -C "$BR" rev-parse "$other^{tree}")" -p "$t0" -p "$other" -m two)"
-expect_refused 'two parents' "$two" "$t0"
-# a parent that is not the fetched tip
+expect_refused 'two parents' "$two"
+# a save built on something that is not the tip that is really online
+# expect_stopped LABEL COMMIT WANTED_STATUS: nothing is sent, and the status
+# is the wanted one (3 = try again from the real tip).
+expect_stopped() {
+    local label="$1" c="$2" want="$3" before
+    before="$(tip)"
+    T_OUT="$(on_computer 1 msg_push "$c" normal 2>&1)"; T_RC=$?
+    t_case "stopped: $label (status $want)"; assert_rc "$T_RC" "$want"
+    t_case "stopped: $label (online copy unchanged)"; assert_eq "$(tip)" "$before"
+}
 older="$(forge "$t0" 100644 "$MSGS/20261208-140325-voice-to-network-engineer-abcd.md" 'x')"
-expect_refused 'a save whose parent differs from the one named' "$(forge "$older" 100644 "$MSGS/20261208-140326-voice-to-network-engineer-abcd.md" 'x')" "$t0"
-expect_refused 'a root save (no parent)' "$(git -C "$BR" commit-tree "$tree" -m orphan)" "$t0"
-expect_refused 'a mode that is not normal or tidy' "$(forge "$t0" 100644 "$MSGS/20261208-140327-voice-to-network-engineer-abcd.md" 'x')" "$t0" other
-EXPECT_RAW=1 expect_refused 'an id that is not a commit' "zzzz" "$t0"
+expect_stopped 'a save whose parent is not the online tip' "$(forge "$older" 100644 "$MSGS/20261208-140326-voice-to-network-engineer-abcd.md" 'x')" 3
+expect_refused 'a root save (no parent)' "$(git -C "$BR" commit-tree "$tree" -m orphan)"
+expect_refused 'a mode that is not normal or tidy' "$(forge "$t0" 100644 "$MSGS/20261208-140327-voice-to-network-engineer-abcd.md" 'x')" other
+EXPECT_RAW=1 expect_refused 'an id that is not a commit' "zzzz"
 
 # ---- tidy mode: only paired moves ----
 new_world
@@ -132,23 +142,25 @@ mid="${GOOD_NAME%.md}"
 add_online "$GOOD_NAME" "$GOOD_BODY" "$mid.done-by-network-engineer.md" '2026-01-01T00:00:00Z'
 t0="$(tip)"
 blob_m="$(git -C "$ORIGIN" rev-parse "main:$MSGS/$GOOD_NAME")"
-expect_refused 'tidy: a delete with no matching archive file' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)" "$t0" tidy
-expect_refused 'tidy: an archive file with no matching delete' "$(forge "$t0" 100644 "$MSGS/archive/2026-01/other-1.md" 'x')" "$t0" tidy
-expect_refused 'tidy: a move that changes the content' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/2026-01/$GOOD_NAME" 'different')" "$t0" tidy
-expect_refused 'tidy: a move into a folder that is not year-month' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/old/$GOOD_NAME" "$GOOD_BODY"$'\n')" "$t0" tidy
-expect_refused 'tidy: a move to somewhere that is not the archive' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "notes/$GOOD_NAME" "$GOOD_BODY"$'\n')" "$t0" tidy
-expect_refused 'tidy: a delete of a file outside the folder' "$(forge "$t0" DEL notes/daily/a.md x 100644 "$MSGS/archive/2026-01/a.md" hello)" "$t0" tidy
-expect_refused 'tidy: a brand new message' "$(forge "$t0" 100644 "$MSGS/20261208-140328-voice-to-network-engineer-abcd.md" 'x')" "$t0" tidy
-expect_refused 'tidy: a changed file' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" 'changed')" "$t0" tidy
-expect_refused 'tidy: an executable moved' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100755 "$MSGS/archive/2026-01/$GOOD_NAME" "$GOOD_BODY"$'\n')" "$t0" tidy
+expect_refused 'tidy: a delete with no matching archive file' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)" tidy
+expect_refused 'tidy: an archive file with no matching delete' "$(forge "$t0" 100644 "$MSGS/archive/2026-01/other-1.md" 'x')" tidy
+expect_refused 'tidy: a move that changes the content' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/2026-01/$GOOD_NAME" 'different')" tidy
+expect_refused 'tidy: a move into a folder that is not year-month' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/old/$GOOD_NAME" "$GOOD_BODY"$'\n')" tidy
+expect_refused 'tidy: a move to somewhere that is not the archive' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "notes/$GOOD_NAME" "$GOOD_BODY"$'\n')" tidy
+expect_refused 'tidy: a delete of a file outside the folder' "$(forge "$t0" DEL notes/daily/a.md x 100644 "$MSGS/archive/2026-01/a.md" hello)" tidy
+expect_refused 'tidy: a brand new message' "$(forge "$t0" 100644 "$MSGS/20261208-140328-voice-to-network-engineer-abcd.md" 'x')" tidy
+expect_refused 'tidy: a changed file' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" 'changed')" tidy
+expect_refused 'tidy: an executable moved' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100755 "$MSGS/archive/2026-01/$GOOD_NAME" "$GOOD_BODY"$'\n')" tidy
+expect_refused 'tidy: two archive files of one name, one different, one delete' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/2026-01/$GOOD_NAME" 'different' 100644 "$MSGS/archive/2026-02/$GOOD_NAME" "$GOOD_BODY"$'\n')" tidy
+expect_refused 'tidy: two identical archive files of one name, one delete' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/2026-01/$GOOD_NAME" "$GOOD_BODY"$'\n' 100644 "$MSGS/archive/2026-02/$GOOD_NAME" "$GOOD_BODY"$'\n')" tidy
 good_move="$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x 100644 "$MSGS/archive/2026-01/$GOOD_NAME" "$GOOD_BODY"$'\n')"
-on_computer 1 msg_push "$good_move" "$t0" tidy >/dev/null 2>&1
+on_computer 1 msg_push "$good_move" tidy >/dev/null 2>&1
 t_case 'tidy: a clean move into the archive goes'; assert_eq "$(tip)" "$good_move"
 t_case 'tidy: the moved file keeps its exact content'; assert_eq "$(git -C "$ORIGIN" rev-parse "main:$MSGS/archive/2026-01/$GOOD_NAME")" "$blob_m"
 new_world
 add_online "$GOOD_NAME" "$GOOD_BODY"
 t0="$(tip)"
-expect_refused 'a plain delete in an ordinary save' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)" "$t0"
+expect_refused 'a plain delete in an ordinary save' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)"
 
 # ---- the address: the same refusals as saving notes ----
 refuse_address() {
@@ -157,7 +169,7 @@ refuse_address() {
     t0="$(tip)"
     c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
     $setup
-    expect_refused "$label" "$c" "$t0"
+    expect_refused "$label" "$c"
 }
 two_places() { git init -q --bare "$T_TMP/second.git"; git -C "$BR" config --add remote.origin.pushurl "$ORIGIN"; git -C "$BR" config --add remote.origin.pushurl "$T_TMP/second.git"; }
 rewrite_rule() { git -C "$BR" config remote.origin.pushurl "$ORIGIN"; git -C "$BR" config "url.$T_TMP/evil/.pushInsteadOf" "$ORIGIN"; }
@@ -187,8 +199,71 @@ new_world
 t0="$(tip)"
 c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
 git -C "$BR" config remote.origin.pushurl "$ORIGIN"
-on_computer 1 msg_push "$c" "$t0" normal >/dev/null 2>&1
+on_computer 1 msg_push "$c" normal >/dev/null 2>&1
 t_case 'refused: control, one clean address of its own goes'; assert_eq "$(tip)" "$c"
+
+# ---- the parent is what is really online, not what a caller says ----
+new_world
+t0="$(tip)"
+p1="$(forge "$t0" 100644 notes/daily/unchecked.md 'work nobody checked')"
+c1="$(forge "$p1" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
+before="$(snap "$BR")"
+out="$(on_computer 1 msg_push "$c1" normal 2>&1)"; rc=$?
+t_case 'parent: a save built on unchecked work is not sent (try again)'; assert_rc "$rc" 3
+t_case 'parent: the unchecked work did not go out with it'; assert_eq "$(tip)" "$t0"
+t_case 'parent: nothing local changed'; assert_eq "$(snap "$BR")" "$before"
+# a save built on an older tip after the online copy moved on
+add_online later-1.md 'x'
+expect_stopped 'a save built on a tip that has since moved' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")" 3
+# the control: built on the real tip it goes
+t1="$(tip)"
+c2="$(forge "$t1" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
+on_computer 1 msg_push "$c2" normal >/dev/null 2>&1
+t_case 'parent: control, a save built on the real tip goes'; assert_eq "$(tip)" "$c2"
+
+# ---- git settings for the one-off name must not redirect a send ----
+DECOY="$T_TMP/decoy.git"
+decoy_clean() { [ "$(git -C "$DECOY" for-each-ref | wc -l | tr -d ' ')" = 0 ]; }
+settings_case() { # LABEL SETUP-FUNCTION [CLEANUP-FUNCTION]
+    local label="$1" setup="$2" cleanup="${3:-:}" t0 c
+    new_world
+    rm -rf "$DECOY"; git init -q --bare "$DECOY"
+    t0="$(tip)"
+    c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
+    $setup
+    expect_refused "setting in the way: $label" "$c"
+    t_case "setting in the way: $label (says why)"; assert_contains "$T_OUT" 'a git setting on this computer is in the way'
+    t_case "setting in the way: $label (decoy untouched)"; decoy_clean && t_ok || t_bad 'the decoy got something'
+    $cleanup
+}
+set_pushurl() { git -C "$BR" config remote.soa-msg-send.pushurl "$DECOY"; }
+set_second_url() { git -C "$BR" config --add remote.soa-msg-send.url "$DECOY"; }
+set_fetch() { git -C "$BR" config remote.soa-msg-send.fetch '+refs/heads/*:refs/remotes/soa-msg-send/*'; }
+set_global_pushurl() { git config --global remote.soa-msg-send.pushurl "$DECOY"; }
+unset_global() { git config --global --unset-all remote.soa-msg-send.pushurl; }
+settings_case 'an existing pushurl' set_pushurl
+settings_case 'a second url' set_second_url
+settings_case 'a fetch line' set_fetch
+settings_case 'a pushurl in the global settings' set_global_pushurl unset_global
+new_world
+t0="$(tip)"
+c="$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" "$GOOD_BODY")"
+git -C "$BR" config remote.other-name.pushurl "$DECOY"
+on_computer 1 msg_push "$c" normal >/dev/null 2>&1
+t_case 'setting in the way: a setting for some other name is not in the way'; assert_eq "$(tip)" "$c"
+
+# ---- replacement objects are off: what is checked is what is sent ----
+new_world
+t0="$(tip)"
+BADNAME='20261208-140399-voice-to-network-engineer-abcd.md'
+c="$(forge "$t0" 100644 "$MSGS/$BADNAME" $'to: x\n\npassword: hunter22x')"
+bad_blob="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$BR" rev-parse "$c:$MSGS/$BADNAME")"
+good_blob="$(printf 'harmless\n' | git -C "$BR" hash-object -w --stdin)"
+git -C "$BR" replace "$bad_blob" "$good_blob"
+t_case 'replace: a replacement that hides a password is really registered'
+assert_eq "$(git -C "$BR" cat-file blob "$bad_blob")" harmless
+expect_refused 'a password hidden by a replacement object' "$c"
+git -C "$BR" replace -d "$bad_blob" >/dev/null 2>&1
 
 # ---- how it pushes: never forced, hooks off, never asks ----
 new_world
@@ -203,7 +278,7 @@ git() {
     case " $* " in *" push "*) { printf 'ARGS:'; printf ' [%s]' "$@"; printf ' TERMINAL_PROMPT=%s\n' "${GIT_TERMINAL_PROMPT:-unset}"; } >>"$PUSH_LOG" ;; esac
     command git "$@"
 }
-on_computer 1 msg_push "$c" "$t0" normal >/dev/null 2>&1
+on_computer 1 msg_push "$c" normal >/dev/null 2>&1
 unset -f git
 log="$(cat "$PUSH_LOG")"
 t_case 'how: it went'; assert_eq "$(tip)" "$c"
@@ -289,5 +364,13 @@ t_case 'static: no force, no plus refspec, no delete anywhere in the lane'
 assert_eq "$(grep -hE -e '--force|--mirror|--delete|push -f| -f ' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[[:space:]]*#' | grep -c 'push')" 0
 t_case 'static: the lane never calls the notes push functions'
 assert_eq "$(grep -hE '_brain_push_checked|_brain_push_exact' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -cvE '^[[:space:]]*#')" 0
+
+t_case 'static: no bare git in the lane (every call goes through msg_git)'
+assert_eq "$(grep -nE '(^|[^A-Za-z_])git([[:space:]]|$)' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v 'git "\$@"' | grep -vE "msg_err|printf|ui_" | grep -c '')" 0
+t_case 'static: msg_git switches replacement objects off and never prompts'
+assert_contains "$(sed -n '/^msg_git()/,/^}/p' "$SOA_ROOT/lib/msg-store.sh")" 'GIT_NO_REPLACE_OBJECTS=1'
+
+t_case 'static: the receipts are indexed once per read, never searched again per message'
+assert_eq "$(grep -hE '!MSG_REC\[@\]' "$SOA_ROOT"/lib/msg-*.sh | grep -cvE '^[[:space:]]*#')" 0
 
 t_finish

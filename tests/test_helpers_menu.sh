@@ -60,8 +60,9 @@ t_case 'helpers menu: Back works'; assert_eq "$(keys '0' | helpers_menu >/dev/nu
 
 # ---- add a helper ----
 t0="$(tip)"
-run_snap 'add a helper' 1 bash -c 'true'
-out="$(keys 'Network Engineer\nKeeps the wifi and the router working.\ny' | on_computer 1 helpers_add 2>&1)"
+add_net_engineer() { keys 'Network Engineer\nKeeps the wifi and the router working.\ny' | helpers_add; }
+run_snap 'add a helper' 1 add_net_engineer
+out="$T_OUT"
 t_case 'add: it says the helper was added'; assert_contains "$out" 'Added the helper network-engineer'
 t_case 'add: the name was made from the title'; assert_contains "$out" 'Its name will be: network-engineer'
 t_case 'add: exactly one file went online, in helpers/'
@@ -91,10 +92,27 @@ body="$(git -C "$ORIGIN" show "main:$MSGS/helpers/longwinded.md" | sed -n '5,$p'
 assert_eq "$([ "${#body}" -le 601 ] && [ "$(printf '%s\n' "$body" | wc -l | tr -d ' ')" = 1 ] && echo yes)" yes
 t_case 'add: a bad name is refused by the writer itself'
 out="$(on_computer 1 msg_helper_save '../etc' claude 'x' 2>&1)"; assert_contains "$out" 'small letters, digits and dashes'
+t_case 'add: so is the name unknown'
+out="$(on_computer 1 msg_helper_save unknown claude 'x' 2>&1)"; assert_contains "$out" 'small letters, digits and dashes'
 t_case 'add: so is the name all'
 out="$(on_computer 1 msg_helper_save all claude 'x' 2>&1)"; assert_contains "$out" 'small letters, digits and dashes'
 t_case 'add: and a bad AI name'
 out="$(on_computer 1 msg_helper_save good 'a b' 'x' 2>&1)"; assert_contains "$out" 'does not look right'
+
+t0="$(tip)"
+for reserved in all unknown; do
+    out="$(keys "$reserved\nA job.\ny" | on_computer 1 helpers_add 2>&1)"
+    t_case "add: a title of $reserved is refused by the menu"; assert_contains "$out" 'few letters or numbers'
+    t_case "add: and nothing was sent for $reserved"; assert_eq "$(tip)" "$t0"
+done
+# helper files written by someone else under reserved names are not loaded
+add_online 'helpers/all.md' $'name: all\nai: claude\n\nEverybody.' 'helpers/unknown.md' $'name: unknown\nai: claude\n\nNobody.' 'helpers/fine-one.md' $'name: fine-one\nai: claude\n\nFine.'
+on_computer 1 msg_ready >/dev/null 2>&1
+read_helper_names() { msg_ready && msg_helpers_read && echo "${HELPER_NAME[*]}"; }
+t_case 'load: helper files named all or unknown are not loaded, a fine one is'
+assert_contains " $(on_computer 1 read_helper_names 2>&1) " ' fine-one '
+assert_not_contains " $(on_computer 1 read_helper_names 2>&1) " ' all '
+assert_not_contains " $(on_computer 1 read_helper_names 2>&1) " ' unknown '
 
 # ---- start a helper ----
 # The 1-based place of a helper in the "Which helper?" list.
@@ -182,16 +200,18 @@ M2="$(online_ids | grep -v "$M1")"
 on_computer 2 soa_msg_main take "$M1" --as network-engineer >/dev/null 2>&1
 say_reply() { printf 'finished\n' | on_computer 2 soa_msg_main reply "$M1" --as network-engineer >/dev/null 2>&1; }
 say_reply
-run_snap 'the messages screen' 1 bash -c 'true'
-out="$(keys '0' | on_computer 1 helpers_messages 2>&1)"
+screen_then_back() { keys '0' | helpers_messages; }
+run_snap 'the messages screen' 1 screen_then_back
+out="$T_OUT"
 t_case 'screen: shows who it is from and to'; assert_contains "$out" 'voice to network-engineer'
 t_case 'screen: shows a message as done in plain words'; assert_contains "$out" 'done, reply below'
 t_case 'screen: shows one nobody has read as sent'; assert_contains "$out" 'voice to planner'
 t_case 'screen: and the reply, as sent'; assert_contains "$out" 'network-engineer to voice'
 t_case 'screen: offers to tidy'; assert_contains "$out" 'Tidy old messages'
-t_case 'screen: the newest message is listed first'
-first_line="$(printf '%s\n' "$out" | grep -m1 ' to ')"
-assert_contains "$first_line" ' to '
+t_case 'screen: the newest message is listed first, the oldest last'
+line_of() { printf '%s\n' "$out" | grep -n "$1" | head -1 | cut -d: -f1; }
+l_reply="$(line_of 'network-engineer to voice')"; l_second="$(line_of 'voice to planner')"; l_first="$(line_of 'voice to network-engineer')"
+assert_eq "$([ -n "$l_reply" ] && [ -n "$l_second" ] && [ -n "$l_first" ] && [ "$l_reply" -lt "$l_second" ] && [ "$l_second" -lt "$l_first" ] && echo yes)" yes
 out="$(keys '1x0' | on_computer 1 helpers_messages 2>&1)"
 t_case 'screen: picking one shows it between its lines'; assert_contains "$out" '----- message begins: '
 t_case 'screen: and its words'; assert_contains "$out" '> '
@@ -207,7 +227,7 @@ t_case 'screen: with no messages it says so'; assert_contains "$out" 'no message
 # tidy from the screen
 new_world
 OLD='20250101-100000-voice-to-network-engineer-aaaa'
-add_online "$OLD.md" $'to: network-engineer\nfrom: voice\n\nold' "$OLD.done-by-network-engineer.md" 2025-01-01T10:00:00Z
+ADD_DATE=2025-01-01T10:00:00Z add_online "$OLD.md" $'to: network-engineer\nfrom: voice\n\nold' "$OLD.done-by-network-engineer.md" 2025-01-01T10:00:00Z
 send_as 1 voice network-engineer 'new one' >/dev/null
 out="$(keys '3\nx0' | on_computer 1 helpers_messages 2>&1)"
 t_case 'screen: tidy from the screen moves the old finished message'
