@@ -346,6 +346,7 @@ setup_git_name_step() { return 0; }
 setup_github_step() { return 0; }
 brain_link_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
+careful_setup_step() { return 0; }
 setup_shortcut_step() { return 0; }
 config_set BRAIN_DIR "$BR"
 new_brain 'A=1\n'

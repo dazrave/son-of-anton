@@ -41,6 +41,7 @@ brain_link_step() { return 0; }
 name_setup_step() { return 0; }
 talk_setup_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
+careful_setup_step() { return 0; }
 config_set BRAIN_NAME 'Wiring notes'
 mkdir -p "$HOME/Desktop"
 out="$(SOA_PLATFORM=linux SOA_TERMINAL_LIST=xterm XDG_DATA_HOME="$HOME/.local/share" XDG_DESKTOP_DIR="$HOME/Desktop" setup_wizard 2>&1 <<<y)"

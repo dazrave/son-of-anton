@@ -99,6 +99,10 @@ t_case 'README drift: a wrong step count is caught'
 ! steps_ok "$first_time" $((step_count + 1)) "$step_labels" && t_ok || t_bad 'not caught'
 t_case 'README drift: a missing or renamed step is caught'
 ! steps_ok "${first_time//\*\*Your name.\*\*/**Your nickname.**}" "$step_count" "$step_labels" && t_ok || t_bad 'not caught'
+t_case 'README drift: a README with no How careful step is caught'
+! steps_ok "${first_time//\*\*How careful.\*\*/**Your nickname.**}" "$step_count" "$step_labels" && t_ok || t_bad 'not caught'
+t_case 'README: the step list names How careful, 8 steps'
+assert_eq "$step_count-$(grep -c '^7\. \*\*How careful' <<<"$first_time")" '8-1'
 t_case 'README drift: a step added in the code is caught'
 ! steps_ok "$first_time" "$step_count" "$step_labels"$'\n''A new step' && t_ok || t_bad 'not caught'
 t_case 'README: does not claim that every setup step can be skipped'
@@ -457,6 +461,22 @@ t_case 'setup controls: Your first AI: 0 says not now (skipped)'
 t_only_stubs none-wanted
 drive setup_wizard_ai_step '0'; assert_rc "$DRIVE_RC" 1
 
+t_case 'setup controls: How careful: Enter keeps Ask first and carries on'
+config_set CAREFUL go
+drive_here careful_setup_step '\n'
+assert_eq "$DRIVE_RC-$(config_get CAREFUL)" '0-ask'
+t_case 'setup controls: How careful: Just go, then not saying yes, keeps Ask first'
+config_set CAREFUL ask
+drive_here careful_setup_step '2n'
+assert_eq "$DRIVE_RC-$(config_get CAREFUL)" '0-ask'
+t_case 'setup controls: How careful: Just go and a yes saves Just go'
+drive_here careful_setup_step '2y'
+assert_eq "$DRIVE_RC-$(config_get CAREFUL)" '0-go'
+config_set CAREFUL ask
+t_case 'setup controls: How careful: Esc goes back to the previous step'
+drive_here careful_setup_step '\033'
+assert_eq "$DRIVE_RC-$(config_get CAREFUL)" '10-ask'
+
 t_case 'setup controls: A shortcut: Enter says yes and makes it'
 printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
 # shellcheck disable=SC2031
@@ -474,12 +494,16 @@ controls_ok() {
     has_all "$1" 'Esc skips it' '`Not now` to skip it' 'Enter saves what is shown and carries on' 'It has no skip choice' \
         'press `0` to say not now' 'Enter says yes, `n` says no' \
         '`Not now` keeps your notes on this computer only' 'It still makes a brain here' \
-        'Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name'
+        'Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name' \
+        'Enter keeps `Ask first`, the safe choice. Choose `Just go` and it warns you and asks for a yes. Anything but yes leaves it on `Ask first`. Esc goes back to the previous step.'
 }
 t_case 'setup controls (README wording, one validator): the real README passes'
 controls_ok "$first_time" && t_ok || t_bad 'README wording differs'
 t_case 'README drift: "Not now skips creating a brain" instead of the real behaviour is caught'
 mut="${first_time/\`Not now\` keeps your notes on this computer only. It still makes a brain here, so the next steps can work./\`Not now\` skips creating a brain.}"
+[ "$mut" != "$first_time" ] && ! controls_ok "$mut" && t_ok || t_bad 'not caught'
+t_case 'README drift: a changed How careful sentence is caught'
+mut="${first_time/Anything but yes leaves it on \`Ask first\`/Anything leaves it on \`Just go\`}"
 [ "$mut" != "$first_time" ] && ! controls_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: a changed Enter-on-the-tone-step sentence is caught'
 mut="${first_time/Enter saves what is shown and carries on/Enter goes back}"

@@ -12,6 +12,7 @@ SOA_WIZARD_STEPS=(
     'name_setup_step|What to call it'
     'talk_setup_step|How your AI talks'
     'setup_wizard_ai_step|Your first AI'
+    'careful_setup_step|How careful'
     'setup_shortcut_step|A shortcut'
 )
 
@@ -125,20 +126,70 @@ _careful_notes() {
     return 0
 }
 
-settings_careful() {
+# The Careful mode screen, shared by Settings and the setup step. WHERE is
+# "settings" or "setup". Sets CAREFUL_RESULT: saved (a choice was saved),
+# kept (left as it was), back (Esc or 0) or eof (input ended).
+_careful_screen() {
+    local where="$1"
+    CAREFUL_RESULT=back
     ui_say 'Careful mode decides whether the AI asks before it changes files or runs commands.'
     _careful_notes "$(config_get CAREFUL)"
-    ui_menu 'Careful mode' \
-        '1|Ask first|the AI asks before acting (safest)' \
-        '2|Just go|no questions: it acts on its own' \
-        '' '0|Back|' || return 0
+    if ! ui_menu 'Careful mode' \
+        '1|Ask first|the safe choice: it asks first' \
+        '2|Just go|no questions (some say YOLO)' \
+        '' '0|Back|'; then
+        CAREFUL_RESULT=eof
+        return 0
+    fi
     case "$UI_CHOICE" in
-        1) config_set CAREFUL ask && ui_tick 'The AI will ask before acting.' && _careful_notes ask ;;
+        1)
+            if config_set CAREFUL ask; then
+                ui_tick 'The AI will ask before acting.'
+                _careful_notes ask
+                CAREFUL_RESULT=saved
+            else CAREFUL_RESULT=failed; fi ;;
         2)
             ui_warn 'In this mode the AI can change or delete files and run commands without checking with you.'
             _careful_notes go
-            ui_confirm 'Turn off the questions?' n || return 0
-            config_set CAREFUL go && ui_tick 'The AI will act without asking.' ;;
+            if ! ui_confirm 'Turn off the questions?' n; then
+                CAREFUL_RESULT=kept
+                # In setup, saying no is a choice: it stays on Ask first.
+                if [ "$where" = setup ]; then
+                    config_set CAREFUL ask && ui_tick 'It stays on Ask first.' && CAREFUL_RESULT=saved
+                fi
+                return 0
+            fi
+            if config_set CAREFUL go; then
+                ui_tick 'The AI will act without asking.'
+                CAREFUL_RESULT=saved
+            else CAREFUL_RESULT=failed; fi ;;
+    esac
+    return 0
+}
+
+settings_careful() {
+    _careful_screen settings
+    return 0
+}
+
+# Say, in plain words, which set up AIs cannot ask before they act.
+_careful_cannot_ask_notes() {
+    local id
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        provider_can "$id" careful || ui_note "$(provider_call "$id" label) cannot ask before it acts. It will make changes on its own."
+    done < <(providers_ready)
+    return 0
+}
+
+# Wizard step: the same question as Settings, Careful mode.
+careful_setup_step() {
+    _careful_cannot_ask_notes
+    _careful_screen setup
+    case "$CAREFUL_RESULT" in
+        saved|kept) return 0 ;;
+        back) return "$SOA_BACK" ;;
+        *) return 1 ;;
     esac
 }
 

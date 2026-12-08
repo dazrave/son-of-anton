@@ -127,7 +127,7 @@ Son of Anton sometimes says "Please run the Son of Anton installer again." This 
 
 ## The first time you open it
 
-Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
+Eight short steps, shown as `Step 1 of 8` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
 
 - **Your name:** Enter takes the name shown. Esc skips it.
 - **GitHub:** choose `Not now` to skip it, or `0` to go back to the previous step.
@@ -135,6 +135,7 @@ Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and don
 - **What to call it:** Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name. It waits by itself if you have no brain yet.
 - **How your AI talks:** Enter saves what is shown and carries on. `0` goes back to the previous step. It has no skip choice, but it waits by itself if you have no brain yet.
 - **Your first AI:** pick one, or press `0` to say not now.
+- **How careful:** Enter keeps `Ask first`, the safe choice. Choose `Just go` and it warns you and asks for a yes. Anything but yes leaves it on `Ask first`. Esc goes back to the previous step.
 - **A shortcut:** Enter says yes, `n` says no.
 
 1. **Your name.** Used to label the notes you save.
@@ -143,7 +144,8 @@ Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and don
 4. **What to call it.** Give your assistant a name of your own, or keep Son of Anton. See [Giving it your own name](#giving-it-your-own-name).
 5. **How your AI talks.** Choose how your AI speaks to you: plain, short, in detail and so on. "Plain English" starts switched on. Press Enter when you are happy. If you have no brain yet, this step waits and you can do it later in Settings. See [How your AI talks](#how-your-ai-talks).
 6. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
-7. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
+7. **How careful.** Choose whether the AI asks before it acts. See [Careful mode, honestly](#careful-mode-honestly).
+8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
 
 You only do this once.
 
@@ -396,7 +398,7 @@ A few things can change that. If the helper is busy with an earlier message, it 
 Careful mode decides whether the AI asks before it changes files or runs commands.
 
 - **Ask first** (the default): the AI asks before acting.
-- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it in **Settings, Careful mode**, after it explains and you say yes.
+- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it in **Settings, Careful mode**, after it explains and you say yes. You are asked once during setup, and you can change it any time in **Settings, Careful mode**.
 
 Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all (Antigravity, in the table above), the menu tells you and asks before it starts it. A second opinion is always read-only, in both modes.
 
@@ -482,7 +484,7 @@ Expect a path ending `.local/bin/soa`, `son of anton <short id>`, and `Self-chec
 If `soa` is not found, run `export PATH="$HOME/.local/bin:$PATH"` and try again; new terminals pick it up automatically.
 `bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (the normal health check writes and removes a few temporary files; with `--dry-run` it only looks). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
 
-**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the seven steps. Afterwards check:
+**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the eight steps. Afterwards check:
 
 ```bash
 grep -E '^(SETUP_DONE|BRAIN_NAME|BRAIN_DIR)=' "${XDG_CONFIG_HOME:-$HOME/.config}/son-of-anton/config"
