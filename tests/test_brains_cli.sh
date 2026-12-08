@@ -54,9 +54,12 @@ config_set CAREFUL ask
 t_case 'window: a chat started from a window sees that window brain in SOA_BRAIN'
 printf '1\nx0' | "$soa" --no-update --brain a >/dev/null 2>&1
 assert_eq "$(cat "$T_TMP/env.log" 2>/dev/null)" 'BRAIN=a'
+t_case 'window: and that start left the usual brain alone'
+assert_eq "$(config_get BRAIN_NAME)" 'Home'
 rm -f "$T_TMP/env.log"
 
 # ---- --brain ------------------------------------------------------------------------------
+printf 'BRAIN_DIR=%s\nBRAIN_NAME=Home\nSETUP_DONE=yes\n' "$BR3" >"$CFG1/config"   # the usual brain is B again
 cfg_before="$(cat "$CFG1/config")"
 t_run_keys '0' --brain a
 t_case '--brain ID: opens in that brain'
