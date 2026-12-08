@@ -1,7 +1,7 @@
 You are working inside the brain called "{{BRAIN_NAME}}".
 Today is {{TODAY}}. Your working folder is the brain: {{BRAIN_DIR}}
 
-{{COMMON}}
+{{TALK}}{{COMMON}}
 
 {{PROJECT_PART}}
 

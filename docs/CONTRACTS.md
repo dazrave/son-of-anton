@@ -781,6 +781,54 @@ Acceptance cases:
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
 
+### Lane 2f: how your AI talks (A16)
+
+Files: `lib/talk.sh`, `lib/talk-ui.sh`, `briefs/talk/<id>.md`,
+`tests/test_talk*.sh`. Core touches, each small: one entry in
+`SOA_LANE_LIBS` (`lib/load.sh`), one wizard step and one Settings row
+(`lib/setup.sh`), a `{{TALK}}` place in `briefs/solo.md`, `project.md` and
+`pair.md`, and a guarded `talk_block_load` call in the three callers that
+render them (`_solo_brief`, `project_brief`, `pair_brief`). `brief_render`
+and `briefs/common.md` are not changed. The second AI of a pair-up never
+gets the block (it is asked through `soa second-opinion`, which has no brief).
+
+`brain.conf` keys (parsed, never sourced; a commented line is not a setting):
+- `TALK=id,id`: the switches that are on. Ids not in the shipped list are
+  ignored. An empty `TALK=` means the person chose nothing; no `TALK` line
+  means they were never asked.
+- `TALK_NOTE=text`: one line, 200 characters at most, no control characters,
+  trimmed. Text only, never a path or a command; it reaches the brief as typed.
+
+Functions other code may call:
+- `talk_ids`: the shipped ids, one per line, in the order shown.
+- `talk_label ID`, `talk_note_of ID`, `talk_instruction ID`: label, short
+  note, and the one-line instruction from `briefs/talk/ID.md` (status 1 for an
+  id that is not shipped).
+- `talk_read`: sets `TALK_ON` (array, shipped order, no duplicates) and
+  `TALK_NOTE_TEXT` from the brain. `talk_has_choice`: status 0 when a `TALK=`
+  line exists.
+- `talk_summary`: one short line for a menu row (`nothing chosen` when empty).
+- Opposites never reach a brief or a file together: on every read and save, if `summary` or `short` is on then `detail` is dropped (the quieter choice wins); reading never rewrites the file.
+- `talk_flip ID`: change `TALK_ON` (new list); turning one on turns its
+  opposites off (`SOA_TALK_OPPOSITES`) and says so in one line.
+- `talk_save NOTE [ID...]`: under the `brain` lock, rewrite only the `TALK=`
+  and `TALK_NOTE=` lines through a temporary file and one `mv`, then commit
+  only `brain.conf` with hooks off (message `Change how my AI talks to me`).
+  Never pushes. 0 saved, 1 refused or failed (a plain message was shown and
+  nothing changed; a failed commit puts the file back), 75 brain busy.
+- `talk_block_load`: sets `TALK_BLOCK` to the text for `{{TALK}}`: the heading
+  `How to talk to this person:`, one bullet per switch that is on, the
+  person's own line, and the closing line, followed by one blank line; empty
+  when nothing is on and there is no note, so no heading or gap is left.
+- Screens: `talk_screen setup|settings` (a number flips a row, Enter is Done
+  and saves, `0` or Esc goes back and saves nothing), `talk_settings` (the
+  Settings row, key `V`), `talk_setup_step` (wizard step: 0 done or skipped
+  because the brain already holds `TALK`, `SOA_BACK` for 0 or end of input, 1
+  when it could not be saved or there is no brain yet).
+
+To add a switch: add one row to `SOA_TALK_SWITCHES` and one file
+`briefs/talk/<id>.md` (id: lowercase letters only).
+
 ## 12. Test folders and space (lane 2e: `lib/scratch.sh`, `lib/space.sh`, `lib/tidy.sh`)
 
 Each chat gets its own throwaway folder so abandoned test setups cannot fill
