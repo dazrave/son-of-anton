@@ -66,6 +66,21 @@ assert_contains "$LB" '"%SOA_WSL_EXE%" -d Ubuntu --exec bash -lic "exec soa"'
 assert_contains "$LB" 'set "SOA_WSL_EXE=%SystemRoot%\System32\wsl.exe"'
 assert_contains "$LB" 'set "SOA_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"'
 assert_not_contains "$LB" 'where wt.exe'
+t_case 'N3/N4: no environment variable can change which wsl.exe or wt.exe is run, in the setup script or in launch.bat'
+assert_not_contains "$LB" 'if not defined SOA_WSL_EXE'; assert_not_contains "$LB" 'if not defined SOA_WT_EXE'
+assert_not_contains "$CODE" 'env:SOA_WSL_EXE'; assert_not_contains "$CODE" 'env:SOA_WT_EXE'
+t_case 'N3: the setup script has one test seam, the -TestStubDir parameter, which needs the marker file and refuses any program outside that folder'
+assert_contains "$CODE" '[string]$TestStubDir'; assert_contains "$CODE" 'soa-test-stubs.marker'
+assert_contains "$CODE" 'function Assert-ProgramAllowed'
+assert_contains "$(sed -n '/^function Invoke-Native/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+assert_contains "$(sed -n '/^function Invoke-WslCapture/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+t_case 'N8: launch.bat quotes %ComSpec%'
+assert_contains "$LB" '"%ComSpec%" /c %~nx0'
+t_case 'N7: setup and launch.bat use the same test for Windows Terminal (the Store alias path)'
+assert_not_contains "$CODE" 'Get-Command wt.exe'
+assert_contains "$(sed -n '/^function Test-StoreTerminal/,/^}/p' "$PS1")" 'Microsoft\WindowsApps\wt.exe'
+assert_contains "$LB" 'WindowsApps\wt.exe'
 t_case 'the real-wsl harness refuses without SOA_TEST_REAL_WSL=1 and every harness goes through the guard'
 assert_contains "$(cat "$FIX/real-wsl.ps1")" 'Initialize-Harness $Dir -RealWsl'
 for f in wsl-io states fetch capture launch decoy real-wsl; do
@@ -105,6 +120,16 @@ if [ -f "$work/stubs/wsl.exe" ] && [ -f "$work/stubs/wt.exe" ]; then t_ok; else
     # without the stand-ins nothing else may run: it could reach the real wt.exe and soa
     t_finish; exit
 fi
+# The stand-in must also be what it claims to be: it has its marker file and answers a
+# self-identifying probe. Otherwise the whole file stops here, with one plain line, before
+# any harness runs.
+probe="$(runps probe.ps1)"
+t_case 'safety: the stand-in wsl.exe has its marker file and answers its own probe'
+if [ "$probe" = 'stand-in=ok' ]; then t_ok; else
+    t_bad "no safe stand-in wsl.exe, so no other Windows test was run ($probe)"
+    (cd "$WIN_CD" && "$PSX" -NoProfile -Command "Remove-Item -LiteralPath '$winwork' -Recurse -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1)
+    t_finish; exit
+fi
 
 # ---- B1: the safety rules themselves (a decoy wt.exe/wsl.exe is never reachable) ----
 dc="$(runps decoy.ps1)"
@@ -120,7 +145,11 @@ t_case 'safety: a clean stand-in PATH is accepted'
 assert_contains "$dc" 'clean-accepted=[]'
 t_case 'safety: missing stand-ins are refused, and so is the real-wsl harness without its variable'
 assert_contains "$dc" 'refuse-missing-stand-in=REFUSED: the stand-in wt.exe is missing'
-assert_contains "$dc" 'refuse-real-wsl-without-variable=REFUSED: SOA_TEST_REAL_WSL=1 is not set'
+assert_contains "$dc" 'refuse-real-wsl-without-allow=REFUSED: the real wsl.exe was not allowed'
+assert_contains "$dc" 'real-wsl-allowed-when-asked=[]'
+t_case 'safety: a stand-in folder without its marker file, or missing, is refused; the real stand-in is accepted'
+assert_contains "$dc" 'refuse-no-marker=REFUSED: no soa-test-stubs.marker'; assert_contains "$dc" 'refuse-no-stubs-folder=REFUSED: the stand-in wsl.exe is missing'
+assert_contains "$dc" 'stand-in-accepted=[]'
 
 # ---- S1 S2 S3 M3 M7: what is read from wsl.exe, which wsl.exe, no UAC ----
 cp_="$(runps capture.ps1 -Script "$winwork\\new.ps1")"
@@ -130,6 +159,12 @@ assert_contains "$cp_" 'resolver-full-path=True'; assert_contains "$cp_" 'resolv
 t_case 'S2: a wsl.exe planted in the current folder is never chosen or started'
 assert_contains "$cp_" 'decoy-cwd-not-chosen=True'; assert_contains "$cp_" 'decoy-cwd-resolver-still-windows-folder=True'
 assert_contains "$cp_" 'decoy-cwd-started=exe DIR\stubs\wsl.exe'
+t_case 'N3: test mode (-TestStubDir) makes the stand-in the only wsl.exe by itself; no marker, or a program outside the folder, is refused'
+assert_contains "$cp_" 'test-mode-wsl-is-stand-in=True'
+assert_contains "$cp_" 'no-marker-refused=TEST MODE refused:'
+assert_contains "$cp_" 'outside-stubs-refused=True'; assert_contains "$cp_" 'outside-stubs-not-started=True'; assert_contains "$cp_" 'outside-stubs-native=True'
+t_case 'N4: a planted SOA_WSL_EXE or SOA_WT_EXE changes nothing in a run that is not in test mode'
+assert_contains "$cp_" 'planted-env-ignored=True'; assert_contains "$cp_" 'test-mode-restored=True'
 t_case 'S2: with no wsl.exe in the Windows folder it says so'
 assert_contains "$cp_" 'missing-wsl-says-so=wsl.exe was not found in the Windows folder.'
 t_case 'S3: in test mode the administrator step refuses and starts nothing'
@@ -196,11 +231,15 @@ assert_contains "$io" 'quote-plain="a b" c'; assert_contains "$io" 'quote-inner=
 # one `bash -c printf`, nine `bash -l` login shells (their /etc/profile and ~/.profile
 # run), each running a planted install.sh in this test's own Windows temp folder that
 # only writes ran.txt beside itself, one call with a missing file, and one wslpath.
+# On WSL a variable exported here never reaches powershell.exe, so the opt-in is passed
+# as a PowerShell parameter (-AllowReal), only when SOA_TEST_REAL_WSL=1 is set in this shell.
+REAL_CHECKS=11
 if [ "${SOA_TEST_REAL_WSL:-}" != 1 ]; then
-    echo 'note: 11 real wsl.exe checks skipped: they start the real wsl.exe and a real Ubuntu; switch them on with SOA_TEST_REAL_WSL=1 (and never in CI)'
+    echo "note: $REAL_CHECKS real wsl.exe checks skipped (counted as skipped): they start the real wsl.exe and a real Ubuntu; switch them on with SOA_TEST_REAL_WSL=1 (and never in CI)"
+    SKIPPED=$((SKIPPED + REAL_CHECKS))
     real=''
 else
-    real="$(SOA_TEST_REAL_WSL=1 runps real-wsl.ps1 -Script "$winwork\\new.ps1")"
+    real="$(runps real-wsl.ps1 -Script "$winwork\\new.ps1" -AllowReal)"
 fi
 if printf '%s\n' "$real" | grep -q '^ubuntu=1'; then
     t_case 'real wsl.exe: quoted arguments with spaces, $HOME and an inner quote arrive intact'
@@ -214,7 +253,8 @@ if printf '%s\n' "$real" | grep -q '^ubuntu=1'; then
     t_case 'real wsl.exe: a path read back from wslpath keeps its accent'
     assert_contains "$real" 'old-style-roundtrip-intact=True'
 elif [ "${SOA_TEST_REAL_WSL:-}" = 1 ]; then
-    echo 'note: this PC has no Ubuntu in WSL, so the real wsl.exe checks were skipped'
+    echo "note: the real wsl.exe checks did not run ($REAL_CHECKS counted as skipped). The harness said: $(printf '%s' "$real" | head -c 300 | tr '\n' ' ')"
+    SKIPPED=$((SKIPPED + REAL_CHECKS))
 fi
 
 # ---- U1, D14: states and restart ----
@@ -235,7 +275,8 @@ assert_contains "$st" 'B-marker-after-first-run=True'
 t_case 'state U1: it still honestly reports WSL as not ready'
 assert_contains "$st" 'B-still-unready=True'
 t_case 'state S5: two boots later and still not ready: says plainly Windows did not switch WSL on, clears the marker'
-assert_contains "$st" 'B-two-boots-later=STOP: Windows did not switch WSL on, even after a restart. Open "Turn Windows features on or off"'
+assert_contains "$st" 'B-two-boots-later=STOP: Windows did not switch WSL on, even after a restart.'
+assert_contains "$st" 'Virtual Machine Platform'; assert_contains "$st" "own start-up settings (BIOS or UEFI)"
 assert_contains "$st" 'B-marker-cleared-after-two-boots=[]'
 t_case 'state S5: the run after that asks for the switch-on again (once per two boots), with a fresh marker'
 assert_contains "$st" 'B-asks-again-run=restart elevated=2'; assert_contains "$st" 'B-marker-is-new-stamp=True'
@@ -325,8 +366,11 @@ assert_contains "$fe" 'cutoff-install-copy=STOP: The installer file next to this
 cp "$LAUNCH" "$work/launch-new.bat"
 lnew="$(runps launch.ps1 -Launch "$winwork\\launch-new.bat" -Tag new)"
 lold="$(runps launch.ps1 -Launch "$winwork\\launch-before-2n.bat" -Tag old)"
+t_case 'launch.bat: each test run used a copy with the two fixed "set" lines swapped for stand-ins (and the old launcher has none)'
+for k in plain parens amp quote percent accent mixed semi semimix bang caret bangcaret; do assert_contains "$lnew" "launch-new-$k-substituted=True"; done
+assert_contains "$lold" 'launch-old-plain-substituted=False'
 for k in plain parens amp quote percent accent mixed semi semimix bang caret bangcaret nowt; do
-    t_case "launch.bat reaches wsl.exe from a folder named: $k"
+    t_case "launch.bat reaches wsl.exe from a folder named: $k (with SOA_WSL_EXE and SOA_WT_EXE planted in the environment)"
     assert_contains "$lnew" "launch-new-$k=True"
 done
 t_case 'M1/S2: a wt.exe and wsl.exe planted in the launcher folder are never started; the stand-ins are'
@@ -340,12 +384,14 @@ for k in amp semi mixed; do
     if printf '%s\n' "$lold" | grep -q "^launch-old-$k-wt-used=True"; then
         assert_contains "$lold" "launch-old-$k=False"
     else
-        echo "SKIP the old-launcher failure check ($k): the old launch.bat did not use the stand-in Windows Terminal on this machine"; SKIPPED=$((SKIPPED+1)); t_ok
+        # skipped, not passed: counted apart, and not given to t_ok
+        SKIPPED=$((SKIPPED + 1))
+        echo "skip $T_NAME: the old launch.bat did not use the stand-in Windows Terminal on this machine. $(printf '%s\n' "$lold" | grep "^launch-old-$k-diag=" | head -1)"
     fi
 done
-echo "windows checks skipped on this machine: ${SKIPPED:-0}"
 
 (cd "$WIN_CD" && "$PSX" -NoProfile -Command "Remove-Item -LiteralPath '$winwork' -Recurse -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1)
 t_case 'the test left no work folder behind'
 [ ! -e "$work" ] && t_ok || t_bad "$work"
+echo "windows checks: ran $((T_PASS + T_FAIL)), passed $T_PASS, failed $T_FAIL, skipped $SKIPPED (a skipped check is not counted as passed)"
 t_finish

@@ -33,7 +33,7 @@ function Use-FakeDownload {
 }
 $script:fakeDownloads = 0
 function Case-OneLine([string]$Tag, [string]$State) {
-    . "$temp\soa-setup-abc.ps1" -NoRun -StateDir $State
+    . "$temp\soa-setup-abc.ps1" -NoRun -StateDir $State -TestStubDir "$Dir\stubs"
     . Use-FakeDownload
     $a = Get-SupportFile 'install.sh'
     $b = Get-SupportFile 'windows/launch.bat'
@@ -62,8 +62,8 @@ New-Item -ItemType Directory -Force -Path "$local\windows" | Out-Null
 [IO.File]::WriteAllText("$local\windows\icon.ico", 'LOCAL-ICO', $enc)
 Copy-Item -LiteralPath $Script -Destination "$local\install-windows.ps1" -Force
 function Case-Local([string]$Tag, [string]$State, [bool]$Switch) {
-    if ($Switch) { . "$local\install-windows.ps1" -NoRun -UseLocalFiles -StateDir $State }
-    else { . "$local\install-windows.ps1" -NoRun -StateDir $State }
+    if ($Switch) { . "$local\install-windows.ps1" -NoRun -UseLocalFiles -StateDir $State -TestStubDir "$Dir\stubs" }
+    else { . "$local\install-windows.ps1" -NoRun -StateDir $State -TestStubDir "$Dir\stubs" }
     . Use-FakeDownload
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
     "$Tag-root=[" + (Get-LocalSupportRoot).Replace($Dir, 'DIR') + "]"
@@ -83,6 +83,6 @@ Case-Local 'partial' "$Dir\st-local2" $true | Select-Object -First 1
 Case-Local 'cutoff' "$Dir\st-local4" $true | Select-Object -Last 1
 "network-calls=" + $script:net
 # the guard itself: the real download function does reach the (replaced) web call
-. "$local\install-windows.ps1" -NoRun -StateDir "$Dir\st-guard"
+. "$local\install-windows.ps1" -NoRun -StateDir "$Dir\st-guard" -TestStubDir "$Dir\stubs"
 try { Get-Download 'http://example.invalid/x' "$Dir\guard-target" } catch { }
 "network-guard-trips=" + ($script:net -eq 1)

@@ -26,6 +26,12 @@ try {
     Rename-Item -LiteralPath "$Dir\stubs\wt.exe" -NewName 'wt.exe.hidden'
     "refuse-missing-stand-in=" + (Initialize-Harness $Dir)
     Rename-Item -LiteralPath "$Dir\stubs\wt.exe.hidden" -NewName 'wt.exe'
-    Remove-Item Env:SOA_TEST_REAL_WSL -ErrorAction SilentlyContinue
-    "refuse-real-wsl-without-variable=" + (Initialize-Harness $Dir -RealWsl)
+    "refuse-real-wsl-without-allow=" + (Initialize-Harness $Dir -RealWsl)
+    "real-wsl-allowed-when-asked=[" + (Initialize-Harness $Dir -RealWsl -AllowReal) + "]"
+    # a stand-in folder without the marker file is refused, and so is a missing one
+    New-Item -ItemType Directory -Path "$decoy\nomarker" | Out-Null
+    Copy-Item -LiteralPath "$Dir\stubs\wsl.exe" -Destination "$decoy\nomarker\wsl.exe"
+    "refuse-no-marker=" + (Test-StandIn "$decoy\nomarker")
+    "refuse-no-stubs-folder=" + (Test-StandIn "$decoy\absent")
+    "stand-in-accepted=[" + (Test-StandIn "$Dir\stubs") + "]"
 } finally { Remove-Item -LiteralPath $decoy -Recurse -Force -ErrorAction SilentlyContinue }

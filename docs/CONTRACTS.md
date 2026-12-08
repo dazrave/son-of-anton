@@ -1,8 +1,9 @@
-# Son of Anton: contracts for every lane
+# Son of Anton: contracts
 
-Wave 1 ("Core") fixes the names below. Wave 2 lanes build against them and
-may not change them; if a contract is wrong, raise it with the planner rather
-than editing core files. Everything here is tested in `tests/`.
+This document lists the names and rules that the launcher's parts agree on:
+the functions, files and settings each part may rely on. A part is built
+against these names and does not change them on its own; if one is wrong,
+change it here and in the code together. Everything here is tested in `tests/`.
 
 ## 1. Ground rules (all code)
 
@@ -780,7 +781,7 @@ Acceptance cases:
    paths anywhere (grep test).
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
-12. Windows setup and awkward names (A-series fix 2n). The Windows setup
+12. Windows setup and awkward names. The Windows setup
     works when the profile folder has accents, spaces or `& ( ) ' %` in its
     name, is on another drive, or is long. One rule for paths: the Windows
     path of `install.sh` goes into Ubuntu as an ARGUMENT
@@ -820,19 +821,26 @@ Acceptance cases:
     | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
     | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
     | no | `after:B`, same boot | carry on |
-    | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart" with the one thing to try (Turn Windows features on or off); the next run asks again |
-    | no | boot not readable | carry on, never stops, never asks again |
+    | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart", naming two things to try: Turn Windows features on or off, and virtualization in the computer's own start-up settings (BIOS or UEFI); the next run asks again |
+    | no | `unreadable` (the switch-on boot could not be read) | carry on once; the marker becomes `after:<this boot>` (or `after:unreadable` when this boot cannot be read either) |
+    | no | `after:unreadable`, or this boot cannot be read now | carry on every run: there is no boot to compare, so it never stops and never asks again |
 16. One `wsl.exe`. Every start of `wsl.exe` (captures, `Invoke-Native`, the
     elevated step) uses `$script:WslProgram`: the full path
     `%SystemRoot%\System32\wsl.exe` (`Sysnative` in a 32-bit PowerShell on
     64-bit Windows), never the bare name (a bare name is searched for in the
-    current folder first). `launch.bat` does the same with
-    `%SystemRoot%\System32\wsl.exe`, and starts Windows Terminal only from
-    `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe` (a Terminal installed some
-    other way is not used: a plain console is). Test seams, never needed in real
-    use: `SOA_WSL_EXE` and `SOA_WT_EXE` name stand-ins;
-    `SOA_TEST_NO_ELEVATE` makes the administrator step refuse (it can only
-    ever refuse).
+    current folder first). `launch.bat` uses `%SystemRoot%\System32\wsl.exe`
+    too, and starts Windows Terminal only from
+    `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`. Setup's "Windows Terminal
+    is installed" (`Test-StoreTerminal`) tests that same path, so a scoop or
+    portable copy counts in neither place. Nothing from the environment can
+    change any of this: there is no override variable in `install-windows.ps1`
+    or `launch.bat`. The only test seam is the setup script's `-TestStubDir`
+    parameter, which needs a `soa-test-stubs.marker` file in that folder, makes
+    the stand-in there the only `wsl.exe`, and refuses to start any program
+    outside the folder. `launch.bat` is tested through a copy whose two fixed
+    `set` lines name the stand-ins. `SOA_TEST_NO_ELEVATE` (set by the test
+    harnesses inside PowerShell) makes the administrator step refuse; it can
+    only ever refuse.
 17. What setup reads from `wsl.exe`: `Invoke-WslCapture` returns `Code`, `Text`
     (standard output only, with any `wsl: ...` warning line removed) and `Err`
     (standard error, used only in `Get-WslNote` for messages). A call that
@@ -842,7 +850,7 @@ Acceptance cases:
     ends, stops for a restart, or is interrupted (Ctrl+C).
 18. `windows\launch.bat` runs with delayed expansion off, starts Windows
     Terminal with `-d "<its folder>"` (a `;` written `\;`) and
-    `%ComSpec% /c launch.bat`, so no path is re-quoted by Terminal or cmd. A
+    `"%ComSpec%" /c launch.bat`, so no path is re-quoted by Terminal or cmd. A
     folder with `&` or `;` used to fail to open.
 19. Shortcut names keep accented letters and symbols (only `\ / : * ? " < > |`,
     control characters and trailing dots or spaces go) and fall back to "Son of
@@ -855,7 +863,7 @@ Acceptance cases:
     by `tests/fixtures/windows/make-stubs.ps1`; every harness starts with
     `guard.ps1`, which rebuilds PATH to the stand-ins plus System32 and refuses to
     go on if a real `wt.exe` or `wsl.exe` could be reached; the one harness that
-    runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`; the PowerShell parts
+    runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`, passed to it as a PowerShell parameter; the PowerShell parts
     need `SOA_TEST_WINDOWS=1`). `docs/WINDOWS-VM-CHECKS.md` lists what only a
     clean Windows 11 machine can prove.
 

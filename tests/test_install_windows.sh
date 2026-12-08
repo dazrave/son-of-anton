@@ -114,13 +114,21 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         work="$wbase/soa-dryrun-$$"
         mkdir -p "$work" && cp "$PS1" "$work/"
         winwork="$base\\soa-dryrun-$$"
-        # wsl.exe is only ever a stand-in here (never the real one), and the
-        # administrator step refuses: the setup script reads these two variables.
-        cp "$SOA_ROOT/tests/fixtures/windows/make-stubs.ps1" "$work/"
+        # wsl.exe is only ever the stand-in here. Everything that makes it so is set INSIDE
+        # PowerShell (the -TestStubDir parameter, the guard, the log variable), never by
+        # exporting variables from this shell: on WSL those do not reach powershell.exe.
+        # So first: the stand-in must exist and must answer its own probe, or the whole
+        # file stops here with one line, before anything else is started.
+        for f in make-stubs guard probe dryrun; do cp "$SOA_ROOT/tests/fixtures/windows/$f.ps1" "$work/"; done
         (cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\make-stubs.ps1" -Dir "$winwork" >/dev/null 2>&1)
-        export SOA_WSL_EXE="$winwork\\stubs\\wsl.exe" SOA_TEST_NO_ELEVATE=1
-        out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
-            -DryRun -StateDir "$winwork\\state" -ShortcutDir "$winwork\\desk" 2>&1 | tr -d '\r')"
+        probe="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\probe.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        t_case 'safety: the stand-in wsl.exe exists, has its marker file and answers its own probe'
+        if [ "$probe" = 'stand-in=ok' ]; then t_ok; else
+            t_bad "no safe stand-in wsl.exe, so no Windows test was run ($probe)"
+            (cd "$WIN_CD" && "$PSX" -NoProfile -Command "Remove-Item -LiteralPath '$winwork' -Recurse -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1)
+            t_finish; exit
+        fi
+        out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\dryrun.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
         rc=$?
         # The script refuses to run as administrator (by design), and the hosted
         # Windows runner's user is one. Then the run stops at the identity check:
@@ -128,6 +136,8 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         elev="$("$PSX" -NoProfile -Command '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)' 2>/dev/null | tr -d '\r')"
         if [ "$elev" = True ]; then
             echo 'note: this Windows shell is elevated, so the dry run stops at the administrator check; the full dry run needs a normal user'
+            t_case 'dry run (elevated shell): nothing but the stand-in was started'
+            assert_contains "$out" 'stub-foreign-starts=0'
             t_case 'dry run (elevated shell): the script refuses to run as administrator'
             assert_contains "$out" 'not as administrator'
             t_case 'dry run (elevated shell): it still reported the Windows build check first'
@@ -143,6 +153,8 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
             assert_contains "$out" 'Step 6 of 6'
             t_case 'dry run: detection reports WSL and Ubuntu state'
             assert_contains "$out" 'Ubuntu'
+            t_case 'dry run: the stand-in wsl.exe answered (read from its own call log), and nothing else was started'
+            assert_not_contains "$out" 'stub-calls=0'; assert_contains "$out" 'stub-foreign-starts=0'
             t_case 'dry run: prints the shortcut it would make'
             assert_contains "$out" 'DRY RUN: create shortcut'
             t_case 'dry run: exit status is 0'
@@ -154,6 +166,10 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         cat >"$work/harness.ps1" <<'PSH'
 param([string]$Dir, [string]$LinuxDir)
 . "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st"
+# this one starts powershell.exe on purpose (Invoke-Native test), so it cannot use -TestStubDir;
+# wsl.exe is the stand-in, never the real one.
+$script:WslProgram = "$Dir\stubs\wsl.exe"
+$env:SOA_TEST_NO_ELEVATE = '1'   # no administrator prompt, ever (lifted below only where Start-Process is a stub)
 "feature0=" + (Resolve-FeatureExit 0)
 "feature3010=" + (Resolve-FeatureExit 3010)
 "feature1=" + (Resolve-FeatureExit 1)
@@ -381,7 +397,7 @@ assert_contains "$hout" 'feature1=fail'
         # ---- round 3: reset order, state read failure, dry-run probe ----
         cat >"$work/harness2.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2"
+. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2" -TestStubDir "$Dir\stubs"
 $Stages = @()
 function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z' }
 function Dump { ((Get-Content -LiteralPath $StateFile) -join ',') }
@@ -428,7 +444,7 @@ Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue
 PSH
         cat >"$work/harness3.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3"
+. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3" -TestStubDir "$Dir\stubs"
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled
@@ -436,7 +452,7 @@ $null = Test-LauncherInstalled
 PSH
         cat >"$work/harness4.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4"
+. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4" -TestStubDir "$Dir\stubs"
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled

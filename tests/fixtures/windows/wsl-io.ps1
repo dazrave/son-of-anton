@@ -4,7 +4,7 @@ param([string]$Dir, [string]$Script)
 . "$PSScriptRoot\guard.ps1"
 $refused = Initialize-Harness $Dir
 if ($refused) { "harness-refused=$refused"; return }
-. $Script -NoRun -StateDir "$Dir\st-io"
+. $Script -NoRun -StateDir "$Dir\st-io" -TestStubDir "$Dir\stubs"
 $stub = "$Dir\stubs\wsl.exe"
 $script:WslProgram = $stub
 $log = "$Dir\io-args.log"

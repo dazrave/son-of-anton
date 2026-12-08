@@ -24,6 +24,12 @@
 .PARAMETER NoRun
     Only load the functions (used by the tests). Does nothing else.
 
+.PARAMETER TestStubDir
+    For the tests only. A folder holding stand-in programs and the file
+    soa-test-stubs.marker. wsl.exe is then the stand-in in that folder, and
+    nothing outside that folder is started. Without the marker file this stops.
+    Never needed in real use (no environment variable can do this).
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File install-windows.ps1
 #>
@@ -37,7 +43,9 @@ param(
     [switch]$NoRun,
     # Set only by Setup-Windows.bat: use install.sh and windows\* lying next to this
     # script (a real downloaded copy). Without it everything is downloaded afresh.
-    [switch]$UseLocalFiles
+    [switch]$UseLocalFiles,
+    # Tests only, see above.
+    [string]$TestStubDir = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -156,6 +164,7 @@ function ConvertTo-ArgumentString([string[]]$ProgramArgs) {
 # return ONLY its exit code, as one number. Output goes to the screen, never
 # into what this function returns.
 function Invoke-Native([string]$Program, [string[]]$ProgramArgs) {
+    Assert-ProgramAllowed $Program
     $quoted = ConvertTo-ArgumentString $ProgramArgs
     $p = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -Wait -PassThru -ErrorAction Stop
     return [int]$p.ExitCode
@@ -200,8 +209,32 @@ function Get-WslPath {
     if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
     return ''
 }
-# TEST ONLY: SOA_WSL_EXE points the whole script at a stand-in wsl.exe.
-$script:WslProgram = $(if ($env:SOA_WSL_EXE) { $env:SOA_WSL_EXE } else { Get-WslPath })
+$script:WslProgram = Get-WslPath
+
+# TEST ONLY, and only through the -TestStubDir parameter (never an environment
+# variable, so nothing left in a real user's settings can swap wsl.exe). With it,
+# wsl.exe is the stand-in in that folder and any program outside the folder is
+# refused, so a test that forgets to point at a stand-in fails instead of
+# reaching a real program. The folder must hold soa-test-stubs.marker.
+$script:TestStubDir = ''
+function Enable-TestStubs([string]$Folder) {
+    $full = [IO.Path]::GetFullPath($Folder)
+    if (-not (Test-Path -LiteralPath (Join-Path $full 'soa-test-stubs.marker') -PathType Leaf)) {
+        throw "TEST MODE refused: $full has no soa-test-stubs.marker file."
+    }
+    $script:TestStubDir = $full
+    $script:WslProgram = Join-Path $full 'wsl.exe'
+}
+function Assert-ProgramAllowed([string]$Program) {
+    if (-not $script:TestStubDir) { return }
+    $full = ''
+    try { $full = [IO.Path]::GetFullPath($Program) } catch { }
+    $root = $script:TestStubDir.TrimEnd('\') + '\'
+    if (-not $full -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "TEST MODE: refusing to start '$Program', which is not inside $script:TestStubDir"
+    }
+}
+if ($TestStubDir) { Enable-TestStubs $TestStubDir }
 $script:WslTimeoutMs = 180000
 $script:WslPatienceMs = 20000
 $script:StillWorking = 0
@@ -221,6 +254,7 @@ function Invoke-WslCapture([string[]]$WslArgs) {
         return $result
     }
     try {
+        Assert-ProgramAllowed $script:WslProgram
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $script:WslProgram
         $psi.Arguments = (ConvertTo-ArgumentString $WslArgs)
@@ -412,6 +446,7 @@ function Stop-ForRestart {
 # is safe). Every test harness sets it.
 function Start-ElevatedWsl {
     if ($env:SOA_TEST_NO_ELEVATE) { Stop-Setup 'Test mode: not asking for administrator rights.' }
+    Assert-ProgramAllowed $script:WslProgram
     if (-not (Test-WslProgram)) { Stop-Setup 'wsl.exe was not found in the Windows folder, so WSL cannot be switched on here. This Windows may be too old or damaged for WSL.' }
     try {
         $p = Start-Process -FilePath $script:WslProgram -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru -ErrorAction Stop
@@ -443,7 +478,7 @@ function Resolve-FeatureMarker([string]$Value) {
     }
     if ($after -and $verdict -eq 'different') {
         Save-Value 'feature-on' ''
-        Stop-Setup 'Windows did not switch WSL on, even after a restart. Open "Turn Windows features on or off", tick "Virtual Machine Platform" and "Windows Subsystem for Linux", restart your PC, then run this again.'
+        Stop-Setup 'Windows did not switch WSL on, even after a restart. Two things to check. First, open "Turn Windows features on or off", tick "Virtual Machine Platform" and "Windows Subsystem for Linux", and restart. Second, virtualization may be switched off in your computer''s own start-up settings (BIOS or UEFI): look for a setting called Virtualization, Intel VT-x or AMD-V and switch it on. Then run this again.'
     }
     if (-not $after) { Save-Value 'feature-on' ('after:' + $(if ($now) { $now } else { 'unreadable' })) }
     Warn 'WSL was switched on earlier, but it does not report itself ready yet. That is normal before Ubuntu is installed.'
@@ -767,8 +802,17 @@ function Get-BrainNameRaw {
 
 function Get-BrainName { return (ConvertTo-ShortcutName (Get-BrainNameRaw)) }
 
+# The one rule for "Windows Terminal is here": the Store copy in your own
+# WindowsApps folder. windows\launch.bat applies the same test (if exist on the
+# same path), so a portable or scoop copy counts in neither place.
+function Test-StoreTerminal {
+    if (-not $env:LOCALAPPDATA) { return $false }
+    $wt = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
+    return ((Test-Path -LiteralPath $wt) -or [IO.File]::Exists($wt))
+}
+
 function Install-TerminalIfWanted {
-    if (Get-Command wt.exe -ErrorAction SilentlyContinue) { Ok 'Windows Terminal is installed.'; return }
+    if (Test-StoreTerminal) { Ok 'Windows Terminal is installed.'; return }
     Say 'Windows Terminal makes this look nicer (colours and tabs). Without it a plain window is used.'
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { Say 'It can be added later from the Microsoft Store.'; return }
     if (-not (Confirm-Step 'Install Windows Terminal now?' $true)) { return }

@@ -6,7 +6,7 @@ param([string]$Dir, [string]$Script)
 . "$PSScriptRoot\guard.ps1"
 $refused = Initialize-Harness $Dir
 if ($refused) { "harness-refused=$refused"; return }
-. $Script -NoRun -StateDir "$Dir\st-states"
+. $Script -NoRun -StateDir "$Dir\st-states" -TestStubDir "$Dir\stubs"
 $script:WslProgram = "$Dir\stubs\wsl.exe"
 $realCapture = ${function:Invoke-WslCapture}
 $u16 = New-Object Text.UnicodeEncoding($false, $false)

@@ -8,13 +8,15 @@ rem "--exec" matters: without it the outer shell would eat the $ in the command.
 rem Programs are started by their full path, never found by name, because a name
 rem is looked for in the current folder first. wsl.exe is the one in the Windows
 rem folder; Windows Terminal is the one the Store puts in your own WindowsApps
-rem folder. (SOA_WSL_EXE and SOA_WT_EXE are for the tests only.)
+rem folder. These two lines are fixed on purpose: nothing from the environment
+rem can change which program runs. (The tests run a copy with the two lines
+rem swapped for stand-ins.)
 
 set "BRAIN=Son of Anton"
 if exist "%~dp0brain-name.txt" set /p BRAIN=<"%~dp0brain-name.txt"
 
-if not defined SOA_WSL_EXE set "SOA_WSL_EXE=%SystemRoot%\System32\wsl.exe"
-if not defined SOA_WT_EXE set "SOA_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+set "SOA_WSL_EXE=%SystemRoot%\System32\wsl.exe"
+set "SOA_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
 
 rem Windows Terminal takes the folder with -d and then runs this file by its
 rem plain name from there, so no path is ever re-quoted by Terminal or cmd (that
@@ -23,7 +25,7 @@ set "WTDIR=%~dp0."
 if not defined WT_SESSION if not defined SOA_PLAIN (
     if exist "%SOA_WT_EXE%" (
         set "SOA_PLAIN=1"
-        start "" "%SOA_WT_EXE%" -w soa new-tab --title "%BRAIN%" -d "%WTDIR:;=\;%" %ComSpec% /c %~nx0
+        start "" "%SOA_WT_EXE%" -w soa new-tab --title "%BRAIN%" -d "%WTDIR:;=\;%" "%ComSpec%" /c %~nx0
         exit /b
     )
 )

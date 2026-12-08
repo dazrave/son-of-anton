@@ -19,7 +19,9 @@ Write down the result of each, and the exit codes where asked.
    Linux warning text appears in either.
 
 3. **Arguments reach Linux unchanged.**
-   In PowerShell: `. .\install-windows.ps1 -NoRun`, then
+   Open PowerShell in the unzipped project folder. Run
+   `Set-ExecutionPolicy -Scope Process Bypass` first (a clean Windows blocks scripts, and this
+   only changes this one window). Then `. .\install-windows.ps1 -NoRun`, then
    `(Invoke-WslCapture @('-d','Ubuntu','--exec','bash','-c','printf "%s|" "$@"','x','a b','q"r','C:\x\','é&%^!')).Text`.
    Must see: `a b|q"r|C:\x\|é&%^!|`.
 
@@ -34,12 +36,17 @@ Write down the result of each, and the exit codes where asked.
    Block the switch-on (for example run on a VM where the "Virtual Machine Platform" feature
    is blocked by policy, or answer the prompt with Yes while the Store is blocked). Run setup,
    restart, run it, restart, run it. Must see: after the second restart a plain message
-   "Windows did not switch WSL on, even after a restart" with the one thing to try, and no
-   endless restart requests (at most one switch-on per two boots).
+   "Windows did not switch WSL on, even after a restart" with two things to try (Windows
+   features, and virtualization in the computer's own start-up settings), and no endless
+   restart requests (at most one switch-on per two boots).
 
 6. **Virtualization off.**
    Turn off nested virtualization in the VM settings and run through. Must see: one restart
    request, then a clear failure at the Ubuntu step each run with a restart hint, and no loop.
+   Write down whether the "Windows did not switch WSL on, even after a restart" message
+   appears after the second restart, and whether its second point (virtualization in the
+   computer's own start-up settings, BIOS or UEFI) is the one that fixes it. It must not send
+   the person only to "Windows features".
 
 7. **Damaged progress file.**
    Part way through, delete `%LOCALAPPDATA%\SonOfAnton\setup-state.txt`; then make it read-only;
@@ -77,3 +84,23 @@ Write down the result of each, and the exit codes where asked.
     In the brain settings give the brain the names `Zoë`, `CON`, and a name with emoji. Run
     setup. Must see: the Desktop shortcut is `Zoë`, `Son of Anton`, and the name with its letters
     (or `Son of Anton` if nothing is left) and every one opens Son of Anton.
+
+13. **32-bit PowerShell.**
+    Run setup from `C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe` on 64-bit Windows.
+    Must see: it still finds and uses `wsl.exe` (it takes the `Sysnative` folder) and gets as far
+    as it does from 64-bit PowerShell. In that window `. .\install-windows.ps1 -NoRun` then
+    `Get-WslPath` must print a path under `...\Sysnative\wsl.exe`.
+
+14. **The Store Terminal alias, as `launch.bat` and setup both see it.**
+    With the Store Windows Terminal installed, run in `cmd.exe`:
+    `if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" (echo yes) else (echo no)` and in
+    PowerShell `Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe"`. Both must say yes
+    (if they disagree, setup and the shortcut will disagree). Then turn the alias off under
+    Settings, Apps, Advanced app settings, App execution aliases, and run both again: both must
+    say no, setup must offer to install Terminal, and the shortcut must open a plain console. A
+    portable or scoop copy of Windows Terminal must count as "not installed" in both places.
+
+15. **A redirected or network profile.**
+    Sign in with `LOCALAPPDATA` redirected to another drive, then to a UNC share
+    (`\\server\share\AppData\Local`), and run setup and the shortcut. Write down what the
+    person sees at each step (a plain message is fine; a crash or a half-made state is not).

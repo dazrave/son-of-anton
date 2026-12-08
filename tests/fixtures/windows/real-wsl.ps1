@@ -1,4 +1,5 @@
-# OFF BY DEFAULT: runs only with SOA_TEST_REAL_WSL=1. It starts the REAL wsl.exe
+# OFF BY DEFAULT: runs only when the test script passes -AllowReal (it does so only
+# when SOA_TEST_REAL_WSL=1 is set in the shell that runs the test). It starts the REAL wsl.exe
 # (the one in the Windows folder) and so a real Ubuntu if it is stopped. What it
 # runs there: `wsl -l -q`, one `bash -c printf` call, then nine `bash -l` login
 # shells as the default Linux user (so that user's /etc/profile and ~/.profile
@@ -7,9 +8,9 @@
 # one `wslpath` call. Nothing is installed, removed or changed in Ubuntu or Windows
 # except those ran.txt files. PATH is System32 only.
 # Usage: -Dir <work folder> -Script <install-windows.ps1>
-param([string]$Dir, [string]$Script)
+param([string]$Dir, [string]$Script, [switch]$AllowReal)
 . "$PSScriptRoot\guard.ps1"
-$refused = Initialize-Harness $Dir -RealWsl
+$refused = Initialize-Harness $Dir -RealWsl -AllowReal:$AllowReal
 if ($refused) { "harness-refused=$refused"; return }
 . $Script -NoRun -StateDir "$Dir\st-real"
 $e = [string][char]0xE9

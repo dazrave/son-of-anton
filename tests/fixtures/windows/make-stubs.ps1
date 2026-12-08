@@ -1,5 +1,5 @@
 # Builds tiny stand-in programs for the Windows tests (real compiled .exe files
-# in a folder the test made): wsl.exe (logs its arguments and prints what a file
+# in a folder the test made): wsl.exe (answers --soa-stand-in with SOA-STAND-IN-WSL; logs its arguments and prints what a file
 # says, writes a file to standard error, can sleep), and wt.exe (logs, then runs the "<shell> /c ..." part of its command line in
 # the folder given by -d, the way Windows Terminal does; checked against the real
 # one for names with & ; ( ) ' and %). Usage: make-stubs.ps1 -Dir <work folder>   (builds <work folder>\stubs)
@@ -13,6 +13,7 @@ $wsl = @'
 using System; using System.IO; using System.Text;
 public static class P {
   public static int Main(string[] a) {
+    if (a.Length == 1 && a[0] == "--soa-stand-in") { Console.Out.Write("SOA-STAND-IN-WSL"); return 0; }
     string log = Environment.GetEnvironmentVariable("SOA_STUB_LOG");
     if (!string.IsNullOrEmpty(log)) {
       var sb = new StringBuilder();
@@ -61,3 +62,5 @@ foreach ($pair in @(@('wsl', $wsl), @('wt', $wt))) {
     $exe = Join-Path $Out ($pair[0] + '.exe')
     Add-Type -TypeDefinition $pair[1] -OutputAssembly $exe -OutputType ConsoleApplication -ErrorAction Stop
 }
+# The marker that lets install-windows.ps1 -TestStubDir use this folder (it refuses a folder without it).
+Set-Content -LiteralPath (Join-Path $Out 'soa-test-stubs.marker') -Value 'stand-in programs for the tests; nothing here is real' -Encoding ASCII
