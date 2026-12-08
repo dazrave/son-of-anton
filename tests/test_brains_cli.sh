@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# More than one brain (lane 2i, A19): --brain, SOA_BRAIN inherited by a chat's
+# `soa msg` and `soa second-opinion`, and what is refused.
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154
+source "$(dirname "$0")/helpers.sh"
+t_sandbox
+source "$(dirname "$0")/msg_world.sh"
+source "$(dirname "$0")/brains_lib.sh"
+t_load
+ui_init
+soa="$SOA_ROOT/bin/soa"
+
+# Two brains with two different online copies: A = $BR (origin), B = $BR3 (origin3).
+new_world
+ORIGIN3="$T_TMP/origin3.git"; BR3="$HOME/Work/brain three"
+git init -q --bare "$ORIGIN3"; git -C "$ORIGIN3" symbolic-ref HEAD refs/heads/main
+git clone -q "$ORIGIN3" "$T_TMP/seed3" 2>/dev/null; git -C "$T_TMP/seed3" symbolic-ref HEAD refs/heads/main
+mkdir -p "$T_TMP/seed3/notes"; printf 'x\n' >"$T_TMP/seed3/notes/a.md"
+git -C "$T_TMP/seed3" add -A && git -C "$T_TMP/seed3" commit -q -m first && git -C "$T_TMP/seed3" push -q -u origin main
+git clone -q "$ORIGIN3" "$BR3" 2>/dev/null
+printf 'a\t%s\tOffice\nb\t%s\tHome\n' "$BR" "$BR3" >"$CFG1/brains.tsv"
+printf 'BRAIN_DIR=%s\nBRAIN_NAME=Home\nSETUP_DONE=yes\n' "$BR3" >"$CFG1/config"   # the usual brain is B
+export SOA_CONFIG_DIR="$CFG1"
+online3() { git -C "$ORIGIN3" ls-tree --name-only refs/heads/main -- messages/ 2>/dev/null; }
+
+# ---- soa msg in a chat belongs to the chat's brain -----------------------------------
+t_case 'msg: a message sent from a chat in brain A lands in A even though the usual brain is now B'
+printf 'hello from a\n' | SOA_BRAIN=a "$soa" msg send --as voice --to network-engineer >/dev/null 2>&1
+assert_eq "$(online_files | grep -c '\.md$')|$(online3 | grep -c '\.md$')" '1|0'
+t_case 'msg: with no SOA_BRAIN it is the usual brain (B), as before'
+printf 'hello from b\n' | env -u SOA_BRAIN "$soa" msg send --as voice --to network-engineer >/dev/null 2>&1
+assert_eq "$(online_files | grep -c '\.md$')|$(online3 | grep -c '\.md$')" '1|1'
+t_case 'msg: SOA_BRAIN names a brain that is not on the list: refused, plain line, non-zero'
+out="$(printf 'lost\n' | SOA_BRAIN=gone "$soa" msg send --as voice --to network-engineer 2>&1)"; rc=$?
+assert_eq "$([ "$rc" -ne 0 ] && echo bad || echo ok)" bad
+assert_contains "$out" "not on this computer's list"
+t_case 'msg: and it did not fall back to either brain'
+assert_eq "$(online_files | grep -c '\.md$')|$(online3 | grep -c '\.md$')" '1|1'
+t_case 'msg: a SOA_BRAIN that is not even a safe word is refused the same way'
+out="$(printf 'x\n' | SOA_BRAIN='../a' "$soa" msg list 2>&1)"; rc=$?
+assert_eq "$([ "$rc" -ne 0 ] && echo refused)" refused
+t_case 'msg: list reads the brain the chat is in'
+assert_contains "$(SOA_BRAIN=a "$soa" msg list 2>&1)" 'network-engineer'
+assert_contains "$(SOA_BRAIN=b "$soa" msg list 2>&1)" 'network-engineer'
+t_case 'second opinion: SOA_BRAIN not on the list is refused too, and nothing starts'
+: >"$STUB_LOG"
+out="$(SOA_BRAIN=gone "$soa" second-opinion --ai claude --ask "$T_TMP/q.md" 2>&1)"; rc=$?
+assert_eq "$([ "$rc" -ne 0 ] && echo refused)|$(t_stub_log)" 'refused|'
+assert_contains "$out" "not on this computer's list"
+
+# ---- a chat started from a window carries its brain -----------------------------------
+printf '#!/bin/sh\nprintf "BRAIN=%%s\\n" "$SOA_BRAIN" >>"%s/env.log"\n' "$T_TMP" >"$T_TMP/bin/claude"; chmod +x "$T_TMP/bin/claude"
+config_set CAREFUL ask
+t_case 'window: a chat started from a window sees that window brain in SOA_BRAIN'
+printf '1\nx0' | "$soa" --no-update --brain a >/dev/null 2>&1
+assert_eq "$(cat "$T_TMP/env.log" 2>/dev/null)" 'BRAIN=a'
+rm -f "$T_TMP/env.log"
+
+# ---- --brain ------------------------------------------------------------------------------
+cfg_before="$(cat "$CFG1/config")"
+t_run_keys '0' --brain a
+t_case '--brain ID: opens in that brain'
+assert_contains "$T_OUT" 'Office'
+assert_rc "$T_RC" 0
+t_case '--brain ID: the usual brain is NOT changed'
+assert_eq "$(cat "$CFG1/config")" "$cfg_before"
+t_run_keys '0' --brain office
+t_case '--brain NAME: an exact name works, ASCII case ignored'
+assert_contains "$T_OUT" 'Office'
+t_run_keys '0' --brain nope
+t_case '--brain: an unknown brain is refused, listing the brains by name, exit 1'
+assert_rc "$T_RC" 1
+assert_contains "$T_OUT" 'I do not know a brain called nope'
+assert_contains "$T_OUT" 'Office'
+assert_contains "$T_OUT" 'Home'
+t_case '--brain: a brain name that more than one brain has is not guessed'
+printf 'a\t%s\tTwin\nb\t%s\tTwin\n' "$BR" "$BR3" >"$CFG1/brains.tsv"
+t_run_keys '0' --brain twin
+assert_rc "$T_RC" 1
+t_case '--brain: but its id still works'
+t_run_keys '0' --brain b
+assert_rc "$T_RC" 0
+t_case '--brain with nothing after it is refused'
+t_run_keys '0' --brain
+assert_rc "$T_RC" 2
+t_case '--brain is in --help'
+assert_contains "$("$soa" --help)" '--brain'
+printf 'a\t%s\tOffice\nb\t%s\tHome\n' "$BR" "$BR3" >"$CFG1/brains.tsv"
+t_case 'inherited SOA_BRAIN: a normal start uses it'
+T_OUT="$(printf '0' | SOA_BRAIN=a "$soa" --no-update 2>&1)"
+assert_contains "$T_OUT" 'Office'
+t_case 'inherited SOA_BRAIN: a bad one is ignored with one plain line and the usual brain opens'
+T_OUT="$(printf '0' | SOA_BRAIN=zzz "$soa" --no-update 2>&1)"; rc=$?
+assert_eq "$rc" 0
+assert_contains "$T_OUT" 'is not on the list, so I opened your usual brain'
+assert_contains "$T_OUT" 'Home'
+t_case '--brain wins over an inherited SOA_BRAIN'
+T_OUT="$(printf '0' | SOA_BRAIN=b "$soa" --no-update --brain a 2>&1)"
+assert_contains "$T_OUT" 'Office'
+
+t_finish
