@@ -75,7 +75,9 @@ Son of Anton installer
   --no-start   do not open Son of Anton when finished
   --setup-only open only the first-time setup, then stop (if supported)
   --only node  just install Node and npm (some AIs need them), then stop
-  --check      check the install is healthy (changes nothing); exit 0 = healthy
+  --check      check the install is healthy; exit 0 = healthy. The normal
+               health check writes and removes a few temporary files; with
+               --dry-run it only looks (files present, link right, version).
   --help       this text
 
 Run it again any time: it only does what is still missing.
@@ -144,7 +146,7 @@ find_missing() {
     local t
     MISSING_REQUIRED=()
     for t in git curl jq; do have "$t" || MISSING_REQUIRED+=("$t"); done
-    have gh || NEED_GH=1
+    gh --version >/dev/null 2>&1 || NEED_GH=1
     if ! bash_ok; then
         if [ "$(os_name)" = Darwin ]; then NEED_BASH=1; MISSING_REQUIRED+=(bash)
         else
@@ -214,117 +216,180 @@ pkg_install() {
     esac
 }
 
-# ---- GitHub's tool, always from GitHub's own package source -----------------
-# Steps follow https://github.com/cli/cli/blob/trunk/docs/install_linux.md
-# (apt, dnf, zypper). Arch (github-cli) and Homebrew (gh) carry it in their
-# own official repositories. An already-configured source is left alone.
+# ---- GitHub's tool ----------------------------------------------------------
+# On a system with no trace of it, this follows GitHub's own steps from
+# https://github.com/cli/cli/blob/trunk/docs/install_linux.md (apt, dnf,
+# zypper) and writes down which files it added. If there is ANY other trace
+# of a set-up (enabled or not, commented or not) nothing is changed: the
+# person is pointed to GitHub's own instructions instead. Arch (github-cli,
+# a community-maintained package) and Homebrew (gh) are used as they are.
+
+GH_TRACE_RE='cli\.github\.com|githubcli|gh-cli|github-cli'
+GH_HELP_URL='https://github.com/cli/cli/blob/trunk/docs/install_linux.md'
+GH_SKIPPED=0
 
 etc_path() { printf '%s%s\n' "${SOA_ETC:-}" "$1"; }
 
-# Only real, enabled source files count: *.list lines starting with "deb"
-# (not comments), and *.sources files that are not switched off. Backup and
-# leftover files (.bak, .save, .dpkg-old ...) are ignored.
-apt_source_enabled() {
-    local dir f
-    dir="$(etc_path /etc/apt/sources.list.d)"
-    for f in "$dir"/*.list; do
-        [ -f "$f" ] || continue
-        grep -Eq '^[[:space:]]*deb[[:space:]].*cli\.github\.com/packages' "$f" && return 0
-    done
-    for f in "$dir"/*.sources; do
-        [ -f "$f" ] || continue
-        grep -Eq '^URIs:.*cli\.github\.com/packages' "$f" || continue
-        grep -Eqi '^Enabled:[[:space:]]*no' "$f" || return 0
-    done
-    return 1
+gh_marker() { printf '%s\n' "$(state_dir)/github-helper-setup"; }
+
+# Does this file mention the helper, by its name or inside? A file that
+# cannot be read counts as a mention (never read as "nothing there").
+gh_file_mentions() {
+    local f="$1" rel="$2" rc
+    printf '%s\n' "$rel" | grep -qiE "$GH_TRACE_RE" && return 0
+    grep -IqiE "$GH_TRACE_RE" "$f" 2>/dev/null; rc=$?
+    [ "$rc" -ne 1 ]
 }
 
-# Does apt's chosen "gh" come from GitHub's own source?
-apt_gh_from_vendor() {
-    local policy cand
-    policy="$(apt-cache policy gh 2>/dev/null)" || return 1
-    cand="$(printf '%s\n' "$policy" | sed -n 's/^ *Candidate: *//p')"
-    [ -n "$cand" ] && [ "$cand" != '(none)' ] || return 1
-    printf '%s\n' "$policy" | awk -v v="$cand" 'index($0, " " v " ") && $0 !~ /:\/\// {f=1; next} f && /:\/\// {print; next} f {f=0}' | grep -q 'cli\.github\.com'
+# Print every file (or folder that cannot be listed) that mentions it.
+gh_trace_files() {
+    local d f list
+    f="$(etc_path /etc/apt/sources.list)"
+    if [ -e "$f" ] || [ -L "$f" ]; then gh_file_mentions "$f" sources.list && printf '%s\n' "$f"; fi
+    for d in /etc/apt/sources.list.d /etc/apt/keyrings /usr/share/keyrings /etc/yum.repos.d /etc/zypp/repos.d; do
+        d="$(etc_path "$d")"
+        { [ -e "$d" ] || [ -L "$d" ]; } || continue
+        if ! list="$(find "$d" ! -type d 2>/dev/null)"; then printf '%s\n' "$d"; continue; fi
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            gh_file_mentions "$f" "${f#"$d"/}" && printf '%s\n' "$f"
+        done <<<"$list"
+    done
+    return 0
+}
+
+# The package manager's own list of sources (status 0 = it mentions the
+# helper, or the list could not be read).
+gh_trace_command() {
+    local out
+    case "$PKG" in
+        dnf) out="$(dnf repolist --all 2>/dev/null)" || return 0 ;;
+        zypper) out="$(zypper --non-interactive lr -u 2>/dev/null)" || return 0 ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$out" | grep -qiE "$GH_TRACE_RE"
+}
+
+# Did this installer make exactly these files, and are they unchanged?
+gh_marker_ours() {
+    local files="$1" m crc size path now listed=''
+    m="$(gh_marker)"
+    [ -f "$m" ] || return 1
+    while read -r crc size path; do
+        [ -n "$path" ] || continue
+        [ -f "$path" ] || return 1
+        now="$(cksum 2>/dev/null <"$path")" || return 1
+        [ "$now" = "$crc $size" ] || return 1
+        listed="$listed$path"$'\n'
+    done <"$m"
+    [ -n "$listed" ] || return 1
+    [ "$(printf '%s' "$listed" | sort)" = "$(printf '%s\n' "$files" | sort)" ]
+}
+
+# none (a clean slate), ours (an interrupted set-up of this installer) or
+# foreign (anything else: leave it alone).
+gh_setup_state() {
+    local files
+    files="$(gh_trace_files)"
+    if [ -z "$files" ]; then
+        if gh_trace_command; then echo foreign; else echo none; fi
+        return 0
+    fi
+    if gh_marker_ours "$files"; then echo ours; else echo foreign; fi
+}
+
+# gh_write_marker DEST SOURCE ...: note which files were added (DEST), taking
+# the checksum from SOURCE (the same content, readable now).
+gh_write_marker() {
+    local m tmp dest src crc
+    m="$(gh_marker)"
+    if [ "$DRY" = 1 ]; then dry "note in $m which files were added"; return 0; fi
+    mkdir -p "$(dirname "$m")" || return 1
+    tmp="$m.new.$$"
+    : >"$tmp" || return 1
+    while [ "$#" -ge 2 ]; do
+        dest="$1" src="$2"; shift 2
+        if crc="$(cksum 2>/dev/null <"$src")"; then printf '%s %s\n' "$crc" "$dest" >>"$tmp"
+        else printf 'missing 0 %s\n' "$dest" >>"$tmp"; fi
+    done
+    mv -f "$tmp" "$m"
+}
+
+gh_left_alone() {
+    warn "This computer already has some set-up for GitHub's helper that I did not make, so I have left it alone."
+    say "Install it with GitHub's own instructions, then run this again:"
+    say "$GH_HELP_URL"
 }
 
 gh_apt_repo() {
-    local dir key list tmp arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    local dir key list tmp tmp2 arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
     dir="$(etc_path /etc/apt/keyrings)"
     key="$dir/githubcli-archive-keyring.gpg"
     list="$(etc_path /etc/apt/sources.list.d)/github-cli.list"
     if [ "$DRY" = 1 ]; then
         dry "download GitHub's package key ($url) to $key"
         dry "add GitHub's apt source in $list"
+        gh_write_marker
         return 0
     fi
     tmp="$(mktemp)" || return 1
+    tmp2="$(mktemp)" || { rm -f "$tmp"; return 1; }
     arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
-    as_root mkdir -p -m 755 "$dir" || return 1
-    curl -fsSL -o "$tmp" "$url" || { rm -f "$tmp"; return 1; }
-    if ! as_root cp "$tmp" "$key" || ! as_root chmod go+r "$key"; then rm -f "$tmp"; return 1; fi
-    as_root mkdir -p -m 755 "$(dirname "$list")" || return 1
-    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp"
-    if [ -e "$list" ] || [ -L "$list" ]; then
-        say "An older $list that is not switched on was found; it is kept as $list.soa-backup"
-        as_root mv "$list" "$(free_name "$list" soa-backup)" || { rm -f "$tmp"; return 1; }
-    fi
-    as_root cp "$tmp" "$list" || { rm -f "$tmp"; return 1; }
-    rm -f "$tmp"
+    curl -fsSL -o "$tmp" "$url" || { rm -f "$tmp" "$tmp2"; return 1; }
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp2"
+    gh_write_marker "$key" "$tmp" "$list" "$tmp2" || { rm -f "$tmp" "$tmp2"; return 1; }
+    as_root mkdir -p -m 755 "$dir" "$(dirname "$list")" || { rm -f "$tmp" "$tmp2"; return 1; }
+    if ! as_root cp "$tmp" "$key" || ! as_root chmod go+r "$key" || ! as_root cp "$tmp2" "$list"; then rm -f "$tmp" "$tmp2"; return 1; fi
+    rm -f "$tmp" "$tmp2"
 }
 
-dnf_repo_enabled() { dnf repolist --enabled 2>/dev/null | grep -q '^gh-cli'; }
+gh_apt() {
+    [ "$1" = ours ] || gh_apt_repo || return 1
+    as_root apt-get update || return 1
+    pkg_install gh
+}
 
 gh_dnf() {
-    local dnf5=0
+    local dnf5=0 repo
+    repo="$(etc_path /etc/yum.repos.d/gh-cli.repo)"
     dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
-    if ! dnf_repo_enabled; then
-        if [ -f "$(etc_path /etc/yum.repos.d/gh-cli.repo)" ]; then
-            say "GitHub's source is set up but switched off. Switching it on."
-            if [ "$dnf5" = 1 ]; then as_root dnf config-manager setopt gh-cli.enabled=1 || return 1
-            else as_root dnf config-manager --set-enabled gh-cli || return 1; fi
-        elif [ "$dnf5" = 1 ]; then
+    if [ "$1" != ours ]; then
+        if [ "$dnf5" = 1 ]; then
             as_root dnf install -y dnf5-plugins || return 1
             as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
         else
             as_root dnf install -y 'dnf-command(config-manager)' || return 1
             as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
         fi
+        gh_write_marker "$repo" "$repo" || return 1
     fi
     # "--repo" makes sure the package comes from GitHub's source and no other.
     as_root dnf install -y --repo gh-cli gh
 }
 
-zypper_repo_enabled() { zypper --non-interactive lr -E 2>/dev/null | grep -q 'gh-cli'; }
-
 gh_zypper() {
-    if ! zypper_repo_enabled; then
-        if [ -f "$(etc_path /etc/zypp/repos.d/gh-cli.repo)" ]; then
-            say "GitHub's source is set up but switched off. Switching it on."
-            as_root zypper --non-interactive modifyrepo --enable gh-cli || return 1
-        else
-            as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
-        fi
+    local repo
+    repo="$(etc_path /etc/zypp/repos.d/gh-cli.repo)"
+    if [ "$1" != ours ]; then
+        as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
+        gh_write_marker "$repo" "$repo" || return 1
     fi
     as_root zypper --non-interactive --gpg-auto-import-keys ref || return 1
     as_root zypper --non-interactive install --repo gh-cli gh
 }
 
-gh_apt() {
-    apt_source_enabled || gh_apt_repo || return 1
-    as_root apt-get update || return 1
-    if [ "$DRY" = 0 ] && ! apt_gh_from_vendor; then
-        warn "The \"gh\" package apt would pick is not from GitHub's own source, so I did not install it."
-        return 1
-    fi
-    pkg_install gh
-}
-
+# Status 0 = installed, 3 = left alone (someone else's set-up), else failed.
 install_gh() {
+    local state=none
     case "$PKG" in
-        apt-get) gh_apt ;;
-        dnf) gh_dnf ;;
-        zypper) gh_zypper ;;
+        apt-get|dnf|zypper)
+            state="$(gh_setup_state)"
+            if [ "$state" = foreign ]; then gh_left_alone; return 3; fi ;;
+    esac
+    case "$PKG" in
+        apt-get) gh_apt "$state" ;;
+        dnf) gh_dnf "$state" ;;
+        zypper) gh_zypper "$state" ;;
         pacman) say 'On Arch the GitHub tool comes from the Arch community-maintained package "github-cli".'; pkg_install github-cli ;;
         *) pkg_install "$(pkg_names gh)" ;;
     esac
@@ -352,7 +417,12 @@ step_helpers() {
         CHANGED=1
     fi
     if [ "$NEED_GH" = 1 ]; then
-        if install_gh; then CHANGED=1; else warn 'The GitHub tool could not be installed. You can add it later; Son of Anton still works.'; fi
+        install_gh
+        case $? in
+            0) CHANGED=1 ;;
+            3) GH_SKIPPED=1 ;;
+            *) GH_SKIPPED=1; warn 'The GitHub tool could not be installed. You can add it later; Son of Anton still works.' ;;
+        esac
     fi
     [ "$DRY" = 1 ] || verify_helpers || return 1
     tick 'Helpers are installed.'
@@ -383,7 +453,13 @@ verify_helpers() {
 
 # ---- the launcher itself ----------------------------------------------------
 
-dir_is_empty() { [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
+# Empty only when the listing worked AND showed nothing. A folder that cannot
+# be listed is not "empty": it is treated as someone else's.
+dir_is_empty() {
+    local out
+    out="$(ls -A "$1" 2>/dev/null)" || return 1
+    [ -z "$out" ]
+}
 
 state_dir() { printf '%s\n' "${SOA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/son-of-anton}"; }
 
@@ -433,12 +509,14 @@ launcher_is_ours() {
     same_url "$origin" "$SOA_REPO_URL"
 }
 
-# Healthy = the real files are there and (except in a dry run, which must not
-# write anything) it passes its own self-check.
+# Healthy = the real files are there and it passes its own self-check (which
+# writes and removes temporary files). A dry run only asks for its version.
 launcher_healthy() {
     local d="$SOA_INSTALL_DIR"
     launcher_is_ours && [ -f "$d/bin/soa" ] || return 1
-    [ "$DRY" = 1 ] && return 0
+    # A dry run only looks: the real self-check writes and removes temporary
+    # files, so here the launcher is just asked for its version.
+    if [ "$DRY" = 1 ]; then "${LAUNCH_BASH:-bash}" "$d/bin/soa" --version >/dev/null 2>&1; return $?; fi
     "${LAUNCH_BASH:-bash}" "$d/bin/soa" --selftest >/dev/null 2>&1
 }
 
@@ -549,12 +627,14 @@ bash_login_file() {
     return 1
 }
 
-# Start-up files to keep: .bashrc always, the login file when it does not
-# pull in .bashrc, and .zshrc when zsh is used or present.
+# Start-up files to keep: .bashrc, the login file bash really reads (it may
+# not read .bashrc at all; .profile is made if there is none), and .zshrc when
+# zsh is used or present.
 path_rc_files() {
     local login
     printf '%s\n' "$HOME/.bashrc"
-    if login="$(bash_login_file)" && ! grep -q 'bashrc' "$login"; then printf '%s\n' "$login"; fi
+    login="$(bash_login_file)" || login="$HOME/.profile"
+    printf '%s\n' "$login"
     case "${SHELL:-}" in *zsh) printf '%s\n' "$HOME/.zshrc"; return 0 ;; esac
     [ -f "$HOME/.zshrc" ] && printf '%s\n' "$HOME/.zshrc"
     return 0
@@ -564,9 +644,14 @@ path_rc_files() {
 add_path_line() {
     local rc="$1"
     rc_has_mark "$rc" && return 0
+    if [ -e "$rc" ] && [ ! -r "$rc" ]; then
+        warn "I could not read $rc, so I left it alone."
+        return 0
+    fi
     if [ "$DRY" = 1 ]; then dry "add ~/.local/bin to PATH in $rc"; return 0; fi
+    if [ -s "$rc" ]; then printf '\n' >>"$rc" || return 1; fi
     # shellcheck disable=SC2016  # written as text, expanded later by the shell
-    printf '\nexport PATH="$HOME/.local/bin:$PATH"  %s\n' "$SOA_PATH_MARK" >>"$rc" || return 1
+    printf 'export PATH="$HOME/.local/bin:$PATH"  %s\n' "$SOA_PATH_MARK" >>"$rc" || return 1
     CHANGED=1
     ADDED=1
 }
@@ -716,8 +801,10 @@ start_soa() {
 finish() {
     printf '\n'
     if [ "$DRY" = 1 ]; then say 'That was a dry run. Nothing was changed.'
+    elif [ "$CHANGED" = 0 ] && [ "$GH_SKIPPED" = 1 ]; then tick 'Everything else was already in place.'
     elif [ "$CHANGED" = 0 ]; then tick 'Everything was already in place. Nothing needed changing.'
     else tick 'Son of Anton is installed.'; fi
+    if [ "$GH_SKIPPED" = 1 ]; then warn 'Linking GitHub will not work until its helper (gh) is installed.'; fi
     if [ "$DRY" = 1 ] || [ "$NO_START" = 1 ]; then return 0; fi
     start_soa
 }

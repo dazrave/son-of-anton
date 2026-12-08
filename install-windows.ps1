@@ -19,7 +19,7 @@
     Where the shortcut goes. Default: your Desktop.
 
 .PARAMETER Reset
-    Forget saved progress and start from the first stage.
+    Forget which stages were done and start from the first stage. It still waits for a pending restart first, and it never runs next to another setup window.
 
 .PARAMETER NoRun
     Only load the functions (used by the tests). Does nothing else.
@@ -73,10 +73,18 @@ function Confirm-Step([string]$Question, [bool]$Default = $true) {
 
 # ---- saved progress ----------------------------------------------------------
 
+# The saved lines. A file that is not there is an empty list; a file that is
+# there but cannot be read STOPS the setup (it is never read as "empty", which
+# a later save would then write over the real progress).
+function Read-StateLines {
+    if (-not (Test-Path -LiteralPath $StateFile)) { return @() }
+    try { return @(Get-Content -LiteralPath $StateFile -ErrorAction Stop) }
+    catch { Stop-Setup "Could not read your saved progress in $StateFile (it was left as it is). Close anything using it, then run this again." }
+}
+
 function Get-Saved {
-    if (-not (Test-Path -LiteralPath $StateFile)) { return @{} }
     $saved = @{}
-    foreach ($line in Get-Content -LiteralPath $StateFile) {
+    foreach ($line in Read-StateLines) {
         if ($line -match '^([a-z-]+)=(.*)$') { $saved[$Matches[1]] = $Matches[2] }
     }
     return $saved
@@ -106,10 +114,7 @@ function Move-IntoPlace([string]$Temp, [string]$Target) {
 function Save-Value([string]$Key, [string]$Value) {
     if ($DryRun) { Dry "remember $Key=$Value in $StateFile"; return }
     New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
-    $kept = @()
-    if (Test-Path -LiteralPath $StateFile) {
-        $kept = @(Get-Content -LiteralPath $StateFile | Where-Object { $_ -notmatch "^$Key=" })
-    }
+    $kept = @(Read-StateLines | Where-Object { $_ -notmatch "^$Key=" })
     $temp = "$StateFile.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
@@ -446,8 +451,11 @@ function Get-InstallScript {
 # The real thing: the Linux installer's own health check on the installed
 # copy (helpers present, launcher passes its self-check, linked, updates not
 # paused). A launcher that only answers --version is NOT enough.
+# In a dry run it only looks (the normal check writes and removes a few
+# temporary files).
 function Test-LauncherInstalled {
-    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', 'bash ~/.local/share/son-of-anton/install.sh --check')
+    $flags = if ($DryRun) { '--check --dry-run' } else { '--check' }
+    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', "bash ~/.local/share/son-of-anton/install.sh $flags")
     return ($r.Code -eq 0)
 }
 
@@ -566,9 +574,11 @@ function Invoke-Setup {
     Write-Host ''
     Write-Host '  Son of Anton: setup for Windows' -ForegroundColor Green
     if ($DryRun) { Write-Host '  DRY RUN: every action is shown, nothing is changed.' -ForegroundColor Yellow }
-    if ($Reset -and -not $DryRun -and (Test-Path -LiteralPath $StateFile)) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction Stop }
     if (-not $DryRun) { Enter-SetupLock }
     Assert-NoPendingRestart
+    # Only now, holding the lock and with no restart pending: forget which
+    # stages were done (everything else in the saved progress is kept).
+    if ($Reset) { Save-Value 'done' '' }
     $saved = Get-Saved
     for ($i = 0; $i -lt $Stages.Count; $i++) {
         $stage = $Stages[$i]

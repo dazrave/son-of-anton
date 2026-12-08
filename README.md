@@ -101,7 +101,7 @@ The same one line as Linux works in the Terminal app. It needs [Homebrew](https:
 
 ### What the installer does
 
-It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. On Debian, Ubuntu, Fedora and openSUSE the GitHub tool comes from GitHub's own package source (the installer checks that the package really comes from it). On Arch it comes from Arch's community-maintained package, and on a Mac from Homebrew. Some AIs also need Node (a program that runs them). You do not need to think about that: when you add an AI that needs it, Son of Anton offers to install Node for you and asks first. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
+It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. On a fresh Debian, Ubuntu, Fedora or openSUSE system the installer follows GitHub's own instructions for the GitHub tool. It never changes a set-up that is already there: if it finds any trace of one that it did not make, it leaves it alone, tells you, and points you to GitHub's own instructions (everything else still installs; linking GitHub just will not work until you add the tool). On Arch the GitHub tool comes from Arch's community-maintained package, and on a Mac from Homebrew. Some AIs also need Node (a program that runs them). You do not need to think about that: when you add an AI that needs it, Son of Anton offers to install Node for you and asks first. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
 
 You can run it again at any time. If everything is already in place it says `Nothing needed changing.` If something is broken (a missing file, or an update that stopped), running it again checks the installed copy, moves a broken one aside to a folder named `son-of-anton.backup-<date>` (nothing is deleted) and fetches a fresh one.
 
@@ -284,7 +284,7 @@ jq --version && git --version
 ```
 Expect a path ending `.local/bin/soa`, `son of anton <short id>`, and `Self-check passed.`
 If `soa` is not found, run `export PATH="$HOME/.local/bin:$PATH"` and try again; new terminals pick it up automatically.
-`bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (it only looks; it changes nothing). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
+`bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (the normal health check writes and removes a few temporary files; with `--dry-run` it only looks). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
 
 **5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the five steps. Afterwards check:
 

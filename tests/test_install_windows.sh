@@ -328,6 +328,107 @@ assert_contains "$hout" 'feature1=fail'
         [ "${#a}" -lt "${#b}" ] && t_ok || t_bad 'wrong order'
         t_case 'the setup lock is taken for real runs'
         assert_contains "$body" 'Enter-SetupLock'
+        # ---- round 3: reset order, state read failure, dry-run probe ----
+        cat >"$work/harness2.ps1" <<'PSH'
+param([string]$Dir)
+. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2"
+$Stages = @()
+function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'B1' }
+function Dump { ((Get-Content -LiteralPath $StateFile) -join ',') }
+
+# a second window is already running: the reset is refused, the state is intact
+Seed
+function Get-BootStamp { 'B2' }
+Enter-SetupLock
+$before = Dump
+try { Invoke-Setup; "reset-concurrent=ran" } catch { "reset-concurrent=" + $_.Exception.Message }
+Exit-SetupLock
+"reset-concurrent-state-same=" + ((Dump) -eq $before)
+
+# a restart is still pending: the reset says restart first, the state is intact
+Seed
+function Get-BootStamp { 'B1' }
+$before = Dump
+try { Invoke-Setup; "reset-pending=ran" } catch { "reset-pending=" + $_.Exception.Message }
+Exit-SetupLock
+"reset-pending-state-same=" + ((Dump) -eq $before)
+
+# no restart pending: only the stage list is forgotten
+Seed
+function Get-BootStamp { 'B2' }
+Invoke-Setup | Out-Null
+Exit-SetupLock
+$s = Get-Saved
+"reset-ok-done=[" + $s['done'] + "] note=" + $s['note']
+"reset-ok-file-kept=" + (Test-Path -LiteralPath $StateFile)
+
+# a state file that cannot be read stops everything and is never overwritten
+Seed
+$before = Dump
+$held = [IO.File]::Open($StateFile, 'Open', 'ReadWrite', 'None')
+try { $null = Get-Saved; "read-fail-get=accepted" } catch { "read-fail-get=" + $_.Exception.Message }
+try { Save-Value 'other' 'two'; "read-fail-save=accepted" } catch { "read-fail-save=" + $_.Exception.Message }
+try { Invoke-Setup; "read-fail-setup=ran" } catch { "read-fail-setup=" + $_.Exception.Message }
+$held.Dispose()
+Exit-SetupLock
+"read-fail-state-same=" + ((Dump) -eq $before)
+"read-fail-temp-left=" + @(Get-ChildItem -LiteralPath $StateDir -Filter '*.tmp').Count
+Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue
+"state-missing-is-empty=" + ((Get-Saved).Count -eq 0)
+PSH
+        cat >"$work/harness3.ps1" <<'PSH'
+param([string]$Dir)
+. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3"
+$script:seen = ''
+function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
+$null = Test-LauncherInstalled
+"dry-probe=" + $script:seen
+PSH
+        cat >"$work/harness4.ps1" <<'PSH'
+param([string]$Dir)
+. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4"
+$script:seen = ''
+function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
+$null = Test-LauncherInstalled
+"real-probe=" + $script:seen
+PSH
+        h2="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness2.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        h3="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness3.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        h4="$(cd /mnt/c && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\harness4.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        printf '%s\n%s\n%s\n' "$h2" "$h3" "$h4" >"${SOA_HOUT_DUMP2:-/dev/null}"
+        t_case 'reset: a concurrent reset is refused'
+        assert_contains "$h2" 'reset-concurrent=STOP: Another Son of Anton setup window is already running'
+        t_case 'reset: a refused concurrent reset leaves the state intact'
+        assert_contains "$h2" 'reset-concurrent-state-same=True'
+        t_case 'reset: before the restart it still says restart first'
+        assert_contains "$h2" 'reset-pending=STOP: Windows still needs a restart'
+        t_case 'reset: before the restart the state is left intact'
+        assert_contains "$h2" 'reset-pending-state-same=True'
+        t_case 'reset: with the lock held and no restart pending, only the done list is forgotten'
+        assert_contains "$h2" 'reset-ok-done=[] note=keep'
+        t_case 'reset: the state file is kept, not deleted'
+        assert_contains "$h2" 'reset-ok-file-kept=True'
+        t_case 'state read failure: Get-Saved stops instead of returning empty'
+        assert_contains "$h2" 'read-fail-get=STOP: Could not read your saved progress'
+        t_case 'state read failure: Save-Value stops instead of writing over it'
+        assert_contains "$h2" 'read-fail-save=STOP: Could not read your saved progress'
+        t_case 'state read failure: a whole setup run stops'
+        assert_contains "$h2" 'read-fail-setup=STOP: Could not read your saved progress'
+        t_case 'state read failure: the file is kept exactly as it was'
+        assert_contains "$h2" 'read-fail-state-same=True'
+        t_case 'state read failure: no temp file is left'
+        assert_contains "$h2" 'read-fail-temp-left=0'
+        t_case 'a state file that is simply missing still reads as empty'
+        assert_contains "$h2" 'state-missing-is-empty=True'
+        t_case 'dry run: the launcher probe is the read-only one'
+        assert_contains "$h3" 'install.sh --check --dry-run'
+        t_case 'real run: the launcher probe is the normal health check'
+        assert_contains "$h4" 'install.sh --check'
+        assert_not_contains "$h4" '--dry-run'
+        t_case 'the reset happens after the lock and the restart check'
+        body="$(sed -n '/^function Invoke-Setup/,/^}/p' "$PS1")"
+        a="${body%%Enter-SetupLock*}"; b="${body%%Assert-NoPendingRestart*}"; c="${body%%\$Reset)*}"
+        [ "${#a}" -lt "${#b}" ] && [ "${#b}" -lt "${#c}" ] && t_ok || t_bad 'wrong order'
         rm -rf "$work" "$ldir"
     fi
 fi
