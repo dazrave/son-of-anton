@@ -154,10 +154,115 @@ for ai in Claude Codex Gemini Grok Antigravity; do
     t_case "the AI table lists $ai"
     assert_contains "$text" "| $ai |"
 done
-t_case 'Gemini needs a paid key or business licence'
-assert_contains "$text" 'paid Google key, or a business licence'
-t_case 'Antigravity is for free and personal accounts'
-assert_contains "$text" "Google's tool for free and personal Google accounts"
+# ---- the AI table is generated from the providers, so they cannot drift ----
+# Each row is rebuilt from what the provider files say (label, sign-in routes,
+# capabilities) and must appear in the README word for word.
+export SOA_PROVIDERS_DIR="$SOA_ROOT/providers"
+unset SOA_EXTRA_LIB
+t_load
+yn() { case " $2 " in *" $1 "*) printf 'Yes' ;; *) printf 'No' ;; esac; }
+routes_words() {
+    local ids="$1" out='' r
+    for r in account key existing; do
+        case " $ids " in *" $r "*) out+="${out:+, }$r" ;; esac
+    done
+    out="${out/existing/already set up}"
+    printf '%s' "$(tr '[:lower:]' '[:upper:]' <<<"${out:0:1}")${out:1}"
+}
+ai_row() {   # ID -> the part of the README row the providers decide
+    local id="$1" caps ids
+    caps="$("prov_${id}_caps")"
+    ids="$("prov_${id}_sign_in_methods" | cut -d'|' -f1 | tr '\n' ' ')"
+    printf '| %s | ' "$("prov_${id}_label")"
+    printf '%s | %s | %s | %s |' "$(routes_words "$ids")" "$(yn second_opinion "$caps")" "$(yn older_chats "$caps")" "$(yn careful "$caps")"
+}
+table="$(sed -n '/^| AI | Made by/,/^$/p' "$README")"
+for id in claude codex gemini grok antigravity; do
+    want="$(ai_row "$id")"
+    # The row ends with these cells; the cost cell sits between the first two
+    # and the rest, so cut it out before comparing.
+    row="$(grep -m1 "^| $("prov_${id}_label") |" <<<"$table")"
+    have="$(awk -F'|' '{ printf "|%s|%s|%s|%s|%s|", $2, $5, $6, $7, $8 }' <<<"$row" | sed 's/ *| */ | /g; s/^ | /| /; s/ | $/ |/')"
+    t_case "the AI table row for $id matches its provider file (routes, pair up, older chats, careful)"
+    assert_eq "$have" "$want"
+done
+t_case 'the table has one row per provider file, no more'
+rows="$(grep -c '^| [A-Za-z]* | [A-Za-z]* | ' <<<"$table")"
+nfiles="$(find "$SOA_ROOT/providers" -name '*.sh' | wc -l)"
+assert_eq "$((rows))" "$((nfiles))"
+t_case 'the table says what each AI costs only as free account, paid plan or pay as you go'
+bad=''
+while IFS='|' read -r _ name _ cost _; do
+    case "$name" in *AI*|*---*) continue ;; esac
+    rest="$(tr '[:upper:]' '[:lower:]' <<<"$cost")"
+    for ok in 'paid business plan' 'free account' 'paid plan' 'pay as you go' 'with a key'; do rest="${rest//$ok/}"; done
+    rest="$(sed -E 's/(,| or )//g' <<<"$rest" | tr -d ' ')"
+    [ -z "$rest" ] || bad+=" [$name:$cost]"
+done <<<"$table"
+[ -z "$bad" ] && t_ok || t_bad "unexpected cost words:$bad"
+t_case 'no price or currency anywhere in the README'
+if grep -qE '[$£€][0-9]|[0-9] ?(USD|GBP|EUR)|per month|/month' "$README"; then t_bad 'a price'; else t_ok; fi
+t_case 'only an AI whose own sign-in text says it is free is called a free account'
+bad=''
+for id in claude codex gemini grok antigravity; do
+    label="$("prov_${id}_label")"
+    cost="$(grep -m1 "^| $label |" <<<"$table" | cut -d'|' -f4)"
+    case "$cost" in *'Free account'*) "prov_${id}_sign_in_methods" | grep -qi 'free' || bad+=" $label" ;; esac
+done
+[ -z "$bad" ] && t_ok || t_bad "free but the provider does not say so:$bad"
+t_case 'the README names the three ways to sign in the way the providers do'
+assert_contains "$text" 'Sign in with my account'
+assert_contains "$text" 'Use a key'
+assert_contains "$text" 'Use what is already set up on this computer'
+for id in claude codex gemini grok antigravity; do
+    t_case "$id offers the account, key and already-set-up routes the README describes"
+    ids="$("prov_${id}_sign_in_methods" | cut -d'|' -f1 | sort | tr '\n' ' ')"
+    assert_eq "$ids" 'account existing key '
+done
+t_case 'Pair up names the AIs that can be the second one, and only them'
+second=''
+for id in claude codex gemini grok antigravity; do
+    case " $("prov_${id}_caps") " in *' second_opinion '*) second+="$("prov_${id}_label") " ;; esac
+done
+assert_eq "$second" 'Claude Codex '
+assert_contains "$text" 'Today that is Claude and Codex'
+t_case 'Careful mode text names the AI that cannot ask first'
+none=''
+for id in claude codex gemini grok antigravity; do
+    case " $("prov_${id}_caps") " in *' careful '*) ;; *) none+="$("prov_${id}_label") " ;; esac
+done
+assert_eq "$none" 'Antigravity '
+assert_contains "$text" 'cannot do "ask first" at all (Antigravity'
+
+# ---- "run the installer again": one place, one wording ---------------------
+t_case 'every "installer again" message in the launcher uses the README wording'
+bad=''
+while IFS= read -r line; do
+    case "$line" in *'Son of Anton installer again'*) ;; *) bad+=" [$line]" ;; esac
+done < <(grep -rn 'installer again' "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$SOA_ROOT/bin" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#')
+[ -z "$bad" ] && t_ok || t_bad "$bad"
+t_case 'there is at least one such message (so the check above is not empty)'
+grep -rq 'Son of Anton installer again' "$SOA_ROOT/lib"; assert_rc $? 0
+t_case 'the README has one section called Running the installer again'
+assert_eq "$(grep -c '^## Running the installer again$' "$README")" 1
+again="${text#*## Running the installer again}"
+again="${again%%## The first time you open it*}"
+t_case 'that section uses the same words as the messages'
+assert_contains "$again" 'run the Son of Anton installer again'
+t_case 'that section says how on Linux and how on Windows'
+assert_contains "$again" '**On Linux:**'
+assert_contains "$again" '**On Windows:**'
+assert_contains "$again" '#on-linux'
+assert_contains "$again" '#on-windows'
+t_case 'the README shows the install lines that section points to'
+assert_contains "$text" 'install.sh -o "$f"'
+assert_contains "$text" 'install-windows.ps1'
+t_case 'every README line that says to run the installer again says it the same way'
+bad=''
+while IFS= read -r line; do
+    case "$line" in *'Son of Anton installer again'*|*'run the installer again'*|*'Run the installer again'*|*'Running the installer again'*) ;; *) bad+=" [$line]" ;; esac
+done < <(grep -i 'installer again' "$README")
+[ -z "$bad" ] && t_ok || t_bad "$bad"
 
 t_case 'the helper section keeps the installer file when it fails'
 assert_contains "$text" '--yes --no-start && rm -f "$SOA_INSTALLER"'

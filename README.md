@@ -32,16 +32,17 @@ That is the real menu (your brain's name is at the top). You press one key. You 
 ## Contents
 
 1. [Install in 3 steps](#install-in-3-steps)
-2. [The first time you open it](#the-first-time-you-open-it)
-3. [What each menu item does](#what-each-menu-item-does)
-4. [Adding an AI](#adding-an-ai)
-5. [Your brain](#your-brain)
-6. [Adding a project](#adding-a-project)
-7. [Pair up: a second opinion](#pair-up-a-second-opinion)
-8. [Careful mode, honestly](#careful-mode-honestly)
-9. [If something goes wrong](#if-something-goes-wrong)
-10. [Setting this up with an AI helper](#setting-this-up-with-an-ai-helper)
-11. [Updating and removing](#updating-and-removing)
+2. [Running the installer again](#running-the-installer-again)
+3. [The first time you open it](#the-first-time-you-open-it)
+4. [What each menu item does](#what-each-menu-item-does)
+5. [Adding an AI](#adding-an-ai)
+6. [Your brain](#your-brain)
+7. [Adding a project](#adding-a-project)
+8. [Pair up: a second opinion](#pair-up-a-second-opinion)
+9. [Careful mode, honestly](#careful-mode-honestly)
+10. [If something goes wrong](#if-something-goes-wrong)
+11. [Setting this up with an AI helper](#setting-this-up-with-an-ai-helper)
+12. [Updating and removing](#updating-and-removing)
 
 ## Install in 3 steps
 
@@ -111,6 +112,13 @@ To see what it would do without changing anything, add `--dry-run`:
 f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
 ```
 
+## Running the installer again
+
+Son of Anton sometimes says "Please run the Son of Anton installer again." This is how. It is safe to do at any time. It only fixes what is missing or broken, and it never touches your brain or your notes.
+
+- **On Linux:** open a terminal and paste the same line as in [Install, Step 2, On Linux](#on-linux). Press Enter and follow the screens.
+- **On Windows:** open PowerShell and paste the same line as in [Install, Step 2, On Windows](#on-windows). Press Enter and follow the screens. It checks the copy of Son of Anton inside Ubuntu and repairs it if it needs to.
+
 ## The first time you open it
 
 Five short steps, shown as `Step 1 of 5` and so on. Each one can be skipped and done later in Settings.
@@ -129,7 +137,7 @@ You only do this once.
 |---|---|---|
 | `1` | New chat | Starts a fresh chat with your AI, inside your brain. |
 | `2` | Carry on | Reopens the last chat. It tells you which one before it starts. |
-| `3` | Older chats | Pick any earlier chat to reopen. |
+| `3` | Older chats | Pick any earlier chat to reopen. Only some AIs can do this (see [Adding an AI](#adding-an-ai)). |
 | `4` | Work on a project | Choose one of your projects. The AI reads up on it first. |
 | `5` | Pair up | Your main AI works as usual and a second AI checks the work. |
 | `S` | Settings | Add an AI, GitHub sign-in, brain, careful mode and more. |
@@ -143,25 +151,31 @@ After 1 to 5 it asks which AI (skipped if you only have one) and which model. Pr
 
 An AI here means a helper program. You can have several.
 
-| AI | Made by | What you need |
-|---|---|---|
-| Claude | Anthropic | A Claude account (free or paid plan), or a key you pay for as you go. |
-| Codex | OpenAI | A ChatGPT account (free or paid plan), or an OpenAI key you pay for as you go. |
-| Gemini | Google | A paid Google key, or a business licence. Not for free personal accounts. |
-| Grok | xAI | An xAI account or key. |
-| Antigravity | Google | Google's tool for free and personal Google accounts. |
+| AI | Made by | What it costs | Ways to sign in | Pair up (second AI) | Older chats | Careful mode |
+|---|---|---|---|---|---|---|
+| Claude | Anthropic | Paid plan, or pay as you go with a key | Account, key, already set up | Yes | Yes | Yes |
+| Codex | OpenAI | Paid plan, or pay as you go with a key | Account, key, already set up | Yes | Yes | Yes |
+| Gemini | Google | Paid business plan, or pay as you go with a key | Account, key, already set up | No | No | Yes |
+| Grok | xAI | Paid plan, or pay as you go with a key | Account, key, already set up | No | No | Yes |
+| Antigravity | Google | Free account, paid plan, or pay as you go with a key | Account, key, already set up | No | No | No |
 
-<!-- check at merge: reconcile this table with the providers that were actually built -->
+How to read the table:
+- **Ways to sign in** are explained in the steps below.
+- **Pair up (second AI)** says whether it can be the second AI in [Pair up](#pair-up-a-second-opinion). Any AI can be the main one.
+- **Older chats** says whether you can reopen an earlier chat from the menu. Every AI here can start a new chat and carry on the last one.
+- **Careful mode** says whether Son of Anton can switch on the AI's own "ask before acting" setting. See [Careful mode, honestly](#careful-mode-honestly).
+- Gemini is not for free personal Google accounts. Antigravity is Google's tool for those.
 
 Which of these show up depends on what your copy of Son of Anton includes. Anything it cannot offer yet shows as "not available yet".
 
 1. Open **Settings**, then **Add an AI** (press `S`, then `1`).
 2. You see each AI with its state: ready, installed but not signed in, not installed, or not available yet.
 3. Choose one. It tells you what it will install and asks first. Some AIs need Node (a program that runs them). If yours does and it is missing, Son of Anton offers to install it and asks first.
-4. It installs. If there is more than one way to sign in, it asks **How do you want to sign in?** and says in one line who each way suits and whether it costs money:
-   - **Sign in with my account** (free or paid plan). A browser window opens and you log in. No key to look after.
+4. It installs. Then it asks **How do you want to sign in?** and says in one line who each way suits and whether it costs money. Each AI words the choices a little differently, but the three ways are:
+   - **Sign in with my account** (a free account or a paid plan, depending on the AI). A browser window opens and you log in. No key to look after.
    - **Use a key** (pay as you go). A key is a long secret password that lets the AI bill your account for what you use. You type it in a hidden box, so nothing shows on screen, and it is never printed or put into your notes.
-5. It checks it works. You see a tick and a short `link established` line. That AI now appears in the menu.
+   - **Use what is already set up on this computer.** For a sign-in, key or company setup you added yourself. Son of Anton does not look at it or check it. If the AI asks you to sign in later, it was not set up.
+5. When it finishes you see a tick. Son of Anton cannot prove a key or an account works until you start a chat, and it says so. Once the AI is ready it appears in the menu.
 
 **Where a key is kept.** When the AI's own tool can store the key itself, that is used. Only when the tool can read nothing but an environment setting does Son of Anton keep the key, in a private file in your settings folder (`~/.config/son-of-anton/keys`, readable only by you). It is handed only to that AI.
 
@@ -208,7 +222,7 @@ Behind the scenes the main AI asks with this command, which saves each answer in
 soa second-opinion --ai codex --ask handoff/ASK-website.md
 ```
 
-You do not type that yourself. Only AIs that have a read-only mode can be the second one.
+You do not type that yourself. Only AIs that have a read-only mode can be the second one. Today that is Claude and Codex, as the table in [Adding an AI](#adding-an-ai) shows.
 
 ## Careful mode, honestly
 
@@ -217,7 +231,7 @@ Careful mode decides whether the AI asks before it changes files or runs command
 - **Ask first** (the default): the AI asks before acting.
 - **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it in **Settings, Careful mode**, after it explains and you say yes.
 
-Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all, the menu tells you before it starts. A second opinion is always read-only, in both modes.
+Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all (Antigravity, in the table above), the menu tells you and asks before it starts it. A second opinion is always read-only, in both modes.
 
 ## If something goes wrong
 
