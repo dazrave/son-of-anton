@@ -47,13 +47,8 @@ assert_contains "$(tr '\n' ' ' <"$STUB_LOG")" 'ARG=resume ARG=--last'
 
 # ---- 3 typed-ahead input survives Back at step one
 t_case 'wizard: input typed ahead survives Back at the first step'
+t_stub_wizard_steps
 setup_git_name_step() { if [ -z "${went:-}" ]; then went=1; return "$SOA_BACK"; fi; return 0; }
-setup_github_step() { return 0; }
-brain_link_step() { return 0; }
-name_setup_step() { return 0; }
-talk_setup_step() { return 0; }
-setup_wizard_ai_step() { return 0; }
-setup_shortcut_step() { return 0; }
 printf 'AB' >"$T_TMP/typed"
 rest=''
 { setup_wizard >/dev/null; IFS= read -rn2 rest; } <"$T_TMP/typed"

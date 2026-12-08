@@ -500,11 +500,19 @@ typed ahead is lost. A step that sends the person back must have read a key.
 succeeded; otherwise it says setup could not be saved and returns 1
 (`soa --setup-only` then exits non-zero).
 
-Wizard (`lib/setup.sh`), shown as `Step N of 5`, in this order:
+Wizard (`lib/setup.sh`), shown as `Step N of 8`, in this order:
 `setup_git_name_step` (2b), `setup_github_step` (2b), `brain_link_step`
-(2b), `setup_wizard_ai_step` (core: ticks off a ready AI, else calls
-`setup_ai_first_run` from 2a), `setup_shortcut_step` (2d). Each returns 0
-done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
+(2b), `name_setup_step`, `talk_setup_step`, `setup_wizard_ai_step` (core:
+ticks off a ready AI, else calls `setup_ai_first_run` from 2a),
+`careful_setup_step` (core, "How careful"), `setup_shortcut_step` (2d).
+`careful_setup_step` and Settings `5 Careful mode` call one function,
+`_careful_screen setup|settings`, so the question, the notes and the "Just go"
+warning are the same text. In setup Enter keeps `Ask first`; `Just go` needs
+the same explicit yes, and anything else leaves `Ask first`; Esc or `0`
+returns `SOA_BACK`; end of input returns 1 (skipped, CAREFUL untouched). It
+returns 0 when a choice was saved or kept. If the setting cannot be written it says so in one plain line and returns 1 (Settings, Careful mode returns 1 too); it never claims a choice that was not saved. End of input anywhere, including at the "Turn off the questions?" warning, writes nothing and returns 1 with `UI_EOF` still 1. For each set up AI without the
+`careful` capability it first prints the same line `careful_ok` uses.
+Each step returns 0 done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
 this later in Settings").
 
 Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` (2a) ·
@@ -749,7 +757,7 @@ Files: `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`,
 `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`.
 
 Functions:
-- `setup_shortcut_step` (wizard step 6 of 6: 0 / `SOA_BACK` / 1). On WSL it says
+- `setup_shortcut_step` (wizard step 8 of 8: 0 / `SOA_BACK` / 1). On WSL it says
   the Windows setup makes the shortcut and returns 0.
 
 Acceptance cases:
@@ -771,7 +779,7 @@ Acceptance cases:
    Windows Terminal (plain console).
 8. README (A11): two-sentence introduction, a 3-step install per system, a
    text mock-up of the real main menu and tables of the real main, Settings
-   and Helpers rows, the six first-time setup steps, adding an AI, linking or
+   and Helpers rows, the eight first-time setup steps, adding an AI, linking or
    making a brain, adding a project, Pair up, how your AI talks, keeping the
    computer tidy, helpers and messages, five likely problems, a known limits
    list, and a step-by-step "Setting this up with an AI helper" section with
@@ -974,7 +982,7 @@ Files: `lib/brain-values.sh` (shared writer), `lib/name.sh`,
 `tests/test_name*.sh`. Core touches, each small: both files in
 `SOA_LANE_LIBS` (`lib/load.sh`, after `brain`, before `talk`), one wizard step
 `name_setup_step` (`lib/setup.sh`, between the brain step and
-`talk_setup_step`, so the wizard now has 7 steps) and one Settings row `N`,
+`talk_setup_step`, so the wizard then had 7 steps, and 8 once `careful_setup_step` was added after `setup_wizard_ai_step`) and one Settings row `N`,
 `{{NAME_LINE}}` in front of `{{TALK}}` in `briefs/solo.md`, `project.md`,
 `pair.md` and `helper.md` (never in the second AI's path: it has no brief),
 a guarded `name_block_load` call in the four callers that render them,

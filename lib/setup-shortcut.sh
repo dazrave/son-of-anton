@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wizard step 5: a shortcut named after the brain. On Linux it is a .desktop
+# The shortcut step: a shortcut named after the brain. On Linux it is a .desktop
 # entry (apps menu, and the Desktop folder when there is one). On Windows
 # the Windows setup makes it instead.
 
