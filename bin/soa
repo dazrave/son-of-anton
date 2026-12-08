@@ -89,7 +89,7 @@ fi
 
 if ! [ -t 0 ] && [ "${SOA_INPUT:-}" != pipe ]; then
     [ -n "${SOA_NOTICE:-}" ] && printf '%s\n' "$SOA_NOTICE"
-    echo 'Son of Anton is ready. Open it in a terminal window to see the menu.'
+    printf '%s is ready. Open it in a terminal window to see the menu.\n' "$(soa_name)"
     exit 0
 fi
 

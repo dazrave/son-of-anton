@@ -24,6 +24,7 @@ menu_last_time() {
 menu_header() {
     local last
     ui_clear
+    name_load
     printf '\n'
     ui_banner "$(config_get BRAIN_NAME)"
     printf '\n'

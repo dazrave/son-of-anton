@@ -100,9 +100,11 @@ ui_item() {
         "$UI_BRIGHT$label" "$gap" '' "$UI_DIM" "$note" "$UI_RESET")"
 }
 
-# Brain name in a box with "son of anton" beneath.
+# Brain name in a box with the assistant's name beneath ("son of anton" unless
+# the person chose a name of their own, see name.sh).
 ui_banner() {
-    local name="$1" len left right
+    local name="$1" len left right title pad
+    title="$(soa_name_title)"
     len=${#name}
     left=$(( (UI_INNER - len) / 2 ))
     right=$(( UI_INNER - len - left ))
@@ -111,7 +113,9 @@ ui_banner() {
     ui_box_top
     printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
     ui_box_bottom
-    printf '  %*s%s%s%s\n' $(( (UI_INNER + 2 - 12) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
+    pad=$(( (UI_INNER + 2 - ${#title}) / 2 ))
+    [ "$pad" -lt 0 ] && pad=0
+    printf '  %*s%s%s%s\n' "$pad" '' "$UI_MID" "$title" "$UI_RESET"
 }
 
 ui_say()  { printf '  %s%s%s\n' "$UI_BRIGHT" "$1" "$UI_RESET"; }

@@ -182,7 +182,7 @@ tidy_report() {
     ui_say 'Your own old items in /tmp (over 7 days):'
     _tidy_old_tmp
     _tidy_docker
-    ui_note 'Son of Anton never deletes any of these.'
+    ui_note "$(soa_name) never deletes any of these."
     ui_pause
     return 0
 }

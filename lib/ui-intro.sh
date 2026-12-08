@@ -60,9 +60,11 @@ _intro_rain() {
 }
 
 _intro_reveal() {
-    local word='son of anton' noise='01#%&*+=/<>?' pass i out row col
+    local word noise='01#%&*+=/<>?' pass i out row col
+    word="$(soa_name_title)"
     row=$(( INTRO_H / 2 ))
     col=$(( (INTRO_W - ${#word}) / 2 ))
+    [ "$col" -ge 1 ] || col=1
     for pass in 3 2 1 0; do
         out=''
         for ((i = 0; i < ${#word}; i++)); do

@@ -55,10 +55,10 @@ soa_npm_ai_install() {
     local bin="$1" package="$2" label="$3" found="$HOME/.local/bin/$1"
     command -v "$bin" >/dev/null 2>&1 && return 0
     if [ -e "$found" ] || [ -L "$found" ]; then
-        soa_npm_is_ours "$found" "$package" || { _bad "There is already a file called $bin in .local/bin that Son of Anton did not install, so I will not replace it."; return 1; }
+        soa_npm_is_ours "$found" "$package" || { _bad "There is already a file called $bin in .local/bin that $(soa_name) did not install, so I will not replace it."; return 1; }
     fi
     soa_need_node && soa_npm_install "$package" || return 1
-    found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label was added, but this window cannot see it yet. Close Son of Anton and open it again."; return 1; }
+    found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label was added, but this window cannot see it yet. Close $(soa_name) and open it again."; return 1; }
     soa_npm_is_ours "$found" "$package" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
 }
 
@@ -76,7 +76,7 @@ soa_npm_ai_update() {
         soa_npm_install "$package" || return 1
         found="$(command -v "$bin" 2>/dev/null)"
         if ! soa_npm_is_ours "$found" "$package"; then
-            _bad "$label was updated, but the copy of $label that runs is still not the one Son of Anton manages. Update that one the way it was installed."
+            _bad "$label was updated, but the copy of $label that runs is still not the one $(soa_name) manages. Update that one the way it was installed."
             return 1
         fi
         return 0
