@@ -22,7 +22,10 @@ mk_world() {
             [ -e "$T_TMP/sys/$name" ] || [ -L "$T_TMP/sys/$name" ] || ln -s "$f" "$T_TMP/sys/$name"
         done
     done
-    for hide in git curl jq gh; do
+    # curl never touches the network here: it logs and writes a dummy file.
+    printf '#!/usr/bin/env bash\necho "curl $*" >>"$PM_LOG"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && printf KEY >"$2"; shift; done\nexit 0\n' >"$T_TMP/real/curl"
+    chmod +x "$T_TMP/real/curl"
+    for hide in git jq gh; do
         f="$(command -v "$hide" 2>/dev/null)"
         [ "$hide" = jq ] && f="$T_JQ"
         if [ -n "$f" ]; then ln -s "$f" "$T_TMP/real/$hide"
@@ -32,6 +35,8 @@ mk_world() {
     rm -f "$T_TMP/bin/jq"
     export PM_LOG="$T_TMP/pm.log"
     : >"$PM_LOG"
+    # Like a stock Ubuntu: the login profile reads .bashrc.
+    printf '[ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$HOME/.profile"
     git clone -q --bare "$SOA_ROOT" "$T_TMP/origin.git"
     T_ANS="$T_TMP/answers"
     : >"$T_ANS"
@@ -59,7 +64,8 @@ EOF
 }
 
 mk_sudo() {
-    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\nexec "$@"\n' >"$T_TMP/bin/sudo"
+    # Only the package-manager stubs run; anything else (mkdir, cp ...) is just logged.
+    printf '#!/usr/bin/env bash\necho "sudo $*" >>"$PM_LOG"\n[ -x "%s/bin/$1" ] && exec "$@"\nexit 0\n' "$T_TMP" >"$T_TMP/bin/sudo"
     chmod +x "$T_TMP/bin/sudo"
 }
 
@@ -75,7 +81,7 @@ answers() { printf '%s\n' "$@" >"$T_ANS"; }
 # Run install.sh with a clean, stubbed world. Output in IO, status in IRC.
 run_install() {
     IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" \
-        SOA_REPO_URL="$T_TMP/origin.git" SOA_TTY="$T_ANS" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm \
+        SOA_REPO_URL="$T_TMP/origin.git" SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm \
         SOA_FAST=1 SHELL=/bin/bash "${EXTRA_ENV[@]}" bash "$INSTALL" "$@" </dev/null 2>&1)"
     IRC=$?
 }
@@ -245,10 +251,10 @@ t_cleanup
 # ---------------------------------------------------------------- Node on request
 mk_world; mk_apt
 answers y
-run_install --no-start --with-node
-t_case 'with Node: apt gets nodejs and npm'
+run_install --only node
+t_case 'only node: apt gets nodejs and npm'
 assert_contains "$(cat "$PM_LOG")" 'nodejs'
-t_case 'with Node: plan says why'
+t_case 'only node: says why'
 assert_contains "$IO" 'Node'
 t_cleanup
 
@@ -326,6 +332,247 @@ assert_contains "$IO" '--dry-run'
 run_install --bogus
 t_case 'unknown option is refused'
 [ "$IRC" -ne 0 ] && t_ok || t_bad 'exit 0'
+t_cleanup
+
+# ---------------------------------------------------------------- cut-off downloads (item 5)
+mk_world; mk_apt
+last_line="$(tail -1 "$INSTALL")"
+cut_ok=1
+for ((n = 0; n < ${#last_line}; n++)); do
+    : >"$PM_LOG"
+    body="$(head -n -1 "$INSTALL"; printf '%s' "${last_line:0:n}")"
+    out="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
+        bash -s -- --yes <<<"$body" 2>&1)"
+    if [ -s "$PM_LOG" ] || [ -e "$HOME/.local" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; printf 'ran when cut at %s: %s\n' "$n" "$out" | head -3; fi
+done
+t_case 'a download cut off anywhere in the last line runs nothing'
+assert_eq "$cut_ok" 1
+cut_ok=1
+for lines in 12 40 120 200; do
+    : >"$PM_LOG"
+    out="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
+    if [ -s "$PM_LOG" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; fi
+done
+t_case 'a download cut off at a line boundary runs nothing'
+assert_eq "$cut_ok" 1
+t_case 'the last line ends with the end marker as its last argument'
+assert_contains "$last_line" '"$END_MARK"'
+t_cleanup
+
+# ---------------------------------------------------------------- backups never overwrite (item 6)
+mk_world; mk_apt
+mkdir -p "$HOME/.local/bin"
+printf 'mine\n' >"$HOME/.local/bin/soa"; printf 'older\n' >"$HOME/.local/bin/soa.old"
+answers y y
+run_install --no-start
+t_case 'an existing soa.old is never overwritten'
+assert_eq "$(cat "$HOME/.local/bin/soa.old")" 'older'
+t_case 'the replaced file is kept under another free name'
+assert_eq "$(cat "$HOME/.local/bin/soa.old.1")" 'mine'
+t_cleanup
+
+# ---------------------------------------------------------------- repair (item 9)
+mk_world; mk_apt
+answers y
+run_install --no-start
+SD="$HOME/.local/state/son-of-anton"
+INST="$HOME/.local/share/son-of-anton"
+mkdir -p "$SD"; : >"$SD/updates-paused"; : >"$SD/bad-update"
+answers
+run_install --no-start
+t_case 'a healthy copy with the paused flag: the flag is cleared and it says so'
+assert_contains "$IO" 'paused-updates flag was cleared'
+t_case 'the paused marker is gone'
+[ ! -e "$SD/updates-paused" ] && [ ! -e "$SD/bad-update" ] && t_ok || t_bad 'still there'
+
+rm -f "$INST/bin/soa"
+: >"$SD/updates-paused"
+run_install --no-start
+t_case 'missing launcher files: a fresh copy is fetched'
+assert_file "$INST/bin/soa"
+t_case 'the old copy is moved aside, not deleted'
+bk="$(find "$HOME/.local/share" -maxdepth 1 -name "son-of-anton.backup-*" | head -1)"
+[ -n "$bk" ] && [ -d "$bk/.git" ] && t_ok || t_bad 'no backup folder'
+t_case 'repair clears the updater paused state'
+[ ! -e "$SD/updates-paused" ] && t_ok || t_bad 'still paused'
+t_case 'repaired copy passes its own self-check'
+bash "$INST/bin/soa" --selftest >/dev/null 2>&1 && t_ok || t_bad 'selftest fails'
+
+echo 'this is ( not valid bash' >>"$INST/lib/ui.sh"
+run_install --no-start
+t_case 'a copy that fails its self-check is replaced (second backup, nothing deleted)'
+assert_eq "$(find "$HOME/.local/share" -maxdepth 1 -name 'son-of-anton.backup-*' | wc -l | tr -d ' ')" 2
+t_case 'and the new copy is good'
+bash "$INST/bin/soa" --selftest >/dev/null 2>&1 && t_ok || t_bad 'selftest fails'
+
+git -C "$INST" remote set-url origin https://example.invalid/other.git
+run_install --no-start
+t_case 'a copy from somewhere else is replaced too'
+assert_eq "$(git -C "$INST" remote get-url origin)" "$T_TMP/origin.git"
+t_cleanup
+
+mk_world; mk_apt
+answers y
+run_install --no-start
+mkdir -p "$HOME/.local/state/son-of-anton/locks"
+( exec 8>>"$HOME/.local/state/son-of-anton/locks/install.lock"; flock 8; sleep 6 ) &
+holder=$!
+sleep 1
+EXTRA_ENV=(SOA_INSTALL_LOCK_WAIT=1)
+run_install --no-start
+t_case 'the install lock is respected: busy means a plain message and a stop'
+assert_contains "$IO" 'Another installer or update is running'
+EXTRA_ENV=(X_UNUSED=1)
+wait "$holder"
+t_cleanup
+
+# ---------------------------------------------------------------- GitHub tool from GitHub's own source (items 7, 12)
+mk_world; mk_apt
+answers y
+run_install --no-start
+t_case 'apt: GitHub package key is fetched'
+assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_case 'apt: the official source line is written'
+assert_contains "$(cat "$PM_LOG")" 'github-cli.list'
+t_case 'apt: gh installed after the source is added'
+assert_contains "$(tail -3 "$PM_LOG")" 'install -y gh'
+t_cleanup
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
+printf 'deb https://cli.github.com/packages stable main\n' >"$T_TMP/etc/etc/apt/sources.list.d/github-cli.list"
+answers y
+run_install --no-start
+t_case 'apt: an already-configured source is left alone (no key download)'
+assert_not_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
+t_case 'apt: an already-configured source still installs gh'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+t_cleanup
+
+mk_world; mk_apt
+answers y
+run_install --dry-run --no-start
+t_case 'dry run in the apt branch: shows the key step'
+assert_contains "$IO" "download GitHub's package key"
+t_case 'dry run in the apt branch: downloads nothing'
+assert_not_contains "$(cat "$PM_LOG")" 'curl'
+t_case 'dry run in the apt branch: writes nothing under /etc'
+[ ! -e "$T_TMP/etc" ] && t_ok || t_bad "$(find "$T_TMP/etc")"
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+answers y
+run_install --no-start
+t_case 'dnf: adds GitHub repository through config-manager'
+assert_contains "$(cat "$PM_LOG")" 'config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo'
+t_case 'dnf: gh installed after'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+t_cleanup
+
+mk_world; mk_pm zypper; mk_sudo
+answers y
+run_install --no-start
+t_case 'zypper: adds the GitHub repository'
+assert_contains "$(cat "$PM_LOG")" 'addrepo https://cli.github.com/packages/rpm/gh-cli.repo'
+t_case 'zypper: installs gh'
+assert_contains "$(cat "$PM_LOG")" 'install gh'
+t_cleanup
+
+mk_world; mk_pm pacman; mk_sudo
+answers y
+run_install --no-start
+t_case 'pacman: uses the github-cli package'
+assert_contains "$(cat "$PM_LOG")" 'github-cli'
+t_cleanup
+
+# ---------------------------------------------------------------- --only node (item 8)
+mk_world; mk_apt
+answers y
+run_install --only node
+t_case 'only node: succeeds'
+assert_rc "$IRC" 0
+t_case 'only node: asked first, then installed nodejs and npm'
+assert_contains "$(cat "$PM_LOG")" 'install -y nodejs npm'
+t_case 'only node: does not download or link the launcher'
+[ ! -e "$HOME/.local/share/son-of-anton" ] && [ ! -e "$HOME/.local/bin/soa" ] && t_ok || t_bad 'did launcher steps'
+t_case 'only node: the user bin folder exists and is on PATH for new shells'
+[ -d "$HOME/.local/bin" ] && grep -q 'added by Son of Anton' "$HOME/.bashrc" && t_ok || t_bad 'no PATH setup'
+t_case 'only node: git, curl and jq are not touched'
+assert_not_contains "$(cat "$PM_LOG")" 'install -y git'
+log_before="$(cat "$PM_LOG")"
+answers
+run_install --only node
+t_case 'only node again: idempotent, nothing installed, nothing asked'
+assert_eq "$(cat "$PM_LOG")" "$log_before"
+t_case 'only node again: says it is already there'
+assert_contains "$IO" 'already installed'
+t_cleanup
+
+mk_world; mk_apt
+answers n
+run_install --only node
+t_case 'only node: saying no installs nothing and fails'
+[ "$IRC" -ne 0 ] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC"
+run_install --only coffee
+t_case '--only with an unknown value is refused'
+[ "$IRC" -ne 0 ] && t_ok || t_bad 'exit 0'
+t_cleanup
+
+# ---------------------------------------------------------------- PATH (item 11)
+mk_world; mk_apt
+answers y
+run_install --no-start
+t_case 'a fresh login shell finds soa after install'
+fresh="$(env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" bash -lic 'command -v soa' 2>/dev/null | tail -1)"
+assert_eq "$fresh" "$HOME/.local/bin/soa"
+t_cleanup
+
+mk_world; mk_apt
+answers y
+IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$HOME/.local/bin:$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+    SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --no-start </dev/null 2>&1)"
+t_case 'a PATH that already has the folder does not stop the start-up file being set'
+assert_contains "$(cat "$HOME/.bashrc" 2>/dev/null)" 'added by Son of Anton'
+t_cleanup
+
+mk_world; mk_apt
+printf '# mine\n' >"$HOME/.zshrc"
+printf '\nexport PATH="$HOME/.local/bin:$PATH"  # added by Son of Anton\n' >"$HOME/.bashrc"
+answers y
+IO="$(cd "$HOME" && env -i HOME="$HOME" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+    SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/usr/bin/zsh bash "$INSTALL" --no-start </dev/null 2>&1)"
+t_case 'a bash mark does not stop zsh being set up (checked per file)'
+assert_contains "$(cat "$HOME/.zshrc")" 'added by Son of Anton'
+t_case 'the zsh file keeps what was there'
+assert_contains "$(cat "$HOME/.zshrc")" '# mine'
+t_case 'bash file not duplicated'
+assert_eq "$(grep -c 'added by Son of Anton' "$HOME/.bashrc")" 1
+t_cleanup
+
+# ---------------------------------------------------------------- --setup-only
+mk_world; mk_apt
+answers y
+run_install --setup-only
+t_case 'setup-only with a soa that lacks the option: opens the normal menu and says to choose 0'
+assert_contains "$IO" 'choose 0 (Close)'
+t_cleanup
+
+mk_world; mk_apt
+work="$T_TMP/patched"
+git clone -q "$SOA_ROOT" "$work"
+python3 - "$work/bin/soa" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+t = t.replace("  --version        show which version this is\n", "  --version        show which version this is\n  --setup-only     first-time setup only\n")
+t = t.replace("if [ \"${1:-}\" = second-opinion ]; then", "if [ \"${1:-}\" = --setup-only ]; then echo SETUP-ONLY-RAN; exit 0; fi\nif [ \"${1:-}\" = second-opinion ]; then", 1)
+open(p, "w").write(t)
+PY
+git -C "$work" -c user.name=t -c user.email=t@example.invalid commit -qam 'setup-only' && rm -rf "$T_TMP/origin.git" && git clone -q --bare "$work" "$T_TMP/origin.git"
+answers y
+run_install --setup-only
+t_case 'setup-only with a soa that has the option: calls it'
+assert_contains "$IO" 'SETUP-ONLY-RAN'
 t_cleanup
 
 t_case 'install.sh passes bash -n'

@@ -8,13 +8,19 @@
 # your answers from the terminal, not from the script.
 #
 # Options: --dry-run (show, change nothing), --yes (answer yes to the
-# install question), --with-node (also install Node, which some AIs need),
-# --no-start (do not open Son of Anton at the end), --help.
+# install question), --no-start (do not open Son of Anton at the end),
+# --setup-only (open only the first-time setup, when this version of soa
+# has it), --only node (just make sure Node and npm are installed; the
+# launcher calls this when you add an AI that needs Node), --help.
+#
+# The very last line carries an end marker. If a download is cut short the
+# marker is missing and nothing runs.
 #
 # Written for old bash (3.2 on a Mac) as well as new: no associative
 # arrays, no mapfile, no "set -u".
 #
-# Test hooks (not for people): SOA_REPO_URL, SOA_TTY, SOA_BASH, SOA_UNAME.
+# Test hooks (not for people): SOA_REPO_URL, SOA_TTY, SOA_BASH, SOA_UNAME,
+# SOA_ETC (prefix for /etc), SOA_INSTALL_LOCK_WAIT.
 
 set -o pipefail
 
@@ -24,7 +30,9 @@ SOA_BIN_DIR="$HOME/.local/bin"
 SOA_PATH_MARK='# added by Son of Anton'
 STEP_TOTAL=5
 
-DRY=0 ASSUME_YES=0 WITH_NODE=0 NO_START=0
+DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 ONLY=''
+END_MARK='--installer-complete'
+GH_RPM_REPO='https://cli.github.com/packages/rpm/gh-cli.repo'
 CHANGED=0 HAVE_TTY=0
 PKG='' MISSING_REQUIRED=() NEED_GH=0 NEED_BASH=0 LINK_OK=1
 
@@ -63,8 +71,9 @@ Son of Anton installer
 
   --dry-run    show what would happen, change nothing
   --yes        say yes to "install these?" without asking
-  --with-node  also install Node (some AIs, such as Codex, need it)
   --no-start   do not open Son of Anton when finished
+  --setup-only open only the first-time setup, then stop (if supported)
+  --only node  just install Node and npm (some AIs need them), then stop
   --help       this text
 
 Run it again any time: it only does what is still missing.
@@ -134,9 +143,6 @@ find_missing() {
     MISSING_REQUIRED=()
     for t in git curl jq; do have "$t" || MISSING_REQUIRED+=("$t"); done
     have gh || NEED_GH=1
-    if [ "$WITH_NODE" = 1 ]; then
-        have node && have npm || MISSING_REQUIRED+=(node)
-    fi
     if ! bash_ok; then
         if [ "$(os_name)" = Darwin ]; then NEED_BASH=1; MISSING_REQUIRED+=(bash)
         else
@@ -206,32 +212,67 @@ pkg_install() {
     esac
 }
 
-# GitHub's own apt repository, set up exactly as their install guide says
-# (https://github.com/cli/cli/blob/trunk/docs/install_linux.md), with curl
-# in place of wget. Only used when apt has no "gh" of its own.
+# ---- GitHub's tool, always from GitHub's own package source -----------------
+# Steps follow https://github.com/cli/cli/blob/trunk/docs/install_linux.md
+# (apt, dnf, zypper). Arch (github-cli) and Homebrew (gh) carry it in their
+# own official repositories. An already-configured source is left alone.
+
+etc_path() { printf '%s%s\n' "${SOA_ETC:-}" "$1"; }
+
+apt_source_present() { grep -rqs 'cli.github.com' "$(etc_path /etc/apt/sources.list.d)" 2>/dev/null; }
+
 gh_apt_repo() {
-    local key=/etc/apt/keyrings/githubcli-archive-keyring.gpg tmp arch
-    local url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    local dir key list tmp arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    dir="$(etc_path /etc/apt/keyrings)"
+    key="$dir/githubcli-archive-keyring.gpg"
+    list="$(etc_path /etc/apt/sources.list.d)/github-cli.list"
+    if [ "$DRY" = 1 ]; then
+        dry "download GitHub's package key ($url) to $key"
+        dry "add GitHub's apt source in $list"
+        return 0
+    fi
     tmp="$(mktemp)" || return 1
     arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
-    as_root mkdir -p -m 755 /etc/apt/keyrings || return 1
-    curl -fsSL -o "$tmp" "$url" || return 1
-    as_root cp "$tmp" "$key" && as_root chmod go+r "$key" || return 1
-    as_root mkdir -p -m 755 /etc/apt/sources.list.d || return 1
-    printf 'deb [arch=%s signed-by=%s] https://cli.github.com/packages stable main\n' "$arch" "$key" >"$tmp"
-    as_root cp "$tmp" /etc/apt/sources.list.d/github-cli.list || return 1
+    as_root mkdir -p -m 755 "$dir" || return 1
+    curl -fsSL -o "$tmp" "$url" || { rm -f "$tmp"; return 1; }
+    if ! as_root cp "$tmp" "$key" || ! as_root chmod go+r "$key"; then rm -f "$tmp"; return 1; fi
+    as_root mkdir -p -m 755 "$(dirname "$list")" || return 1
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp"
+    as_root cp "$tmp" "$list" || { rm -f "$tmp"; return 1; }
     rm -f "$tmp"
-    as_root apt-get update
+}
+
+gh_dnf() {
+    if [ ! -f "$(etc_path /etc/yum.repos.d/gh-cli.repo)" ]; then
+        if dnf --version 2>/dev/null | head -1 | grep -qi dnf5; then
+            as_root dnf install -y dnf5-plugins || return 1
+            as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
+        else
+            as_root dnf install -y 'dnf-command(config-manager)' || return 1
+            as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
+        fi
+    fi
+    pkg_install gh
+}
+
+gh_zypper() {
+    if [ ! -f "$(etc_path /etc/zypp/repos.d/gh-cli.repo)" ]; then
+        as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
+    fi
+    as_root zypper --non-interactive --gpg-auto-import-keys ref || return 1
+    pkg_install gh
 }
 
 install_gh() {
-    local names
-    if [ "$PKG" = apt-get ] && have apt-cache && ! apt-cache policy gh 2>/dev/null | grep -q 'Candidate: [0-9]'; then
-        gh_apt_repo || return 1
-    fi
-    names="$(pkg_names gh)"
-    # shellcheck disable=SC2086  # one or two plain package names
-    pkg_install $names
+    case "$PKG" in
+        apt-get)
+            apt_source_present || gh_apt_repo || return 1
+            as_root apt-get update || return 1
+            pkg_install gh ;;
+        dnf) gh_dnf ;;
+        zypper) gh_zypper ;;
+        *) pkg_install "$(pkg_names gh)" ;;
+    esac
 }
 
 install_required() {
@@ -269,6 +310,7 @@ check_new_bash() {
     local nb
     nb="$(brew --prefix 2>/dev/null)/bin/bash"
     if bash_ok "$nb"; then
+        LAUNCH_BASH="$nb"
         tick 'A newer bash is installed.'
         note 'Open a new Terminal window after this so it is picked up first.'
     else
@@ -288,31 +330,119 @@ verify_helpers() {
 
 dir_is_empty() { [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
 
-step_download() {
-    progress 3 'Downloading Son of Anton'
-    if [ -d "$SOA_INSTALL_DIR/.git" ]; then
-        tick 'Son of Anton is already downloaded. It updates itself each time it starts.'
-        return 0
+state_dir() { printf '%s\n' "${SOA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/son-of-anton}"; }
+
+# Hold the same "install" lock the launcher's updater uses (flock, or a
+# lock folder where flock is missing). Dry runs take no lock.
+with_install_lock() {
+    local dir wait="${SOA_INSTALL_LOCK_WAIT:-30}" rc tries
+    if [ "$DRY" = 1 ]; then "$@"; return $?; fi
+    dir="$(state_dir)/locks"
+    mkdir -p "$dir" || return 1
+    if have flock; then
+        exec 9>>"$dir/install.lock" || return 1
+        if ! flock -w "$wait" 9; then exec 9>&-; return 75; fi
+        "$@"; rc=$?
+        exec 9>&-
+        return "$rc"
     fi
-    if [ -e "$SOA_INSTALL_DIR" ] && ! dir_is_empty "$SOA_INSTALL_DIR"; then
-        warn "The folder $SOA_INSTALL_DIR already exists and is not a Son of Anton copy."
-        say 'I will not touch it. Please move or rename it and run this again.'
-        return 1
-    fi
-    run mkdir -p "$(dirname "$SOA_INSTALL_DIR")" || return 1
-    if ! run git clone --quiet "$SOA_REPO_URL" "$SOA_INSTALL_DIR"; then
+    tries=$((wait * 10))
+    until mkdir "$dir/install.lock.d" 2>/dev/null; do
+        [ "$tries" -le 0 ] && return 75
+        tries=$((tries - 1)); sleep 0.1
+    done
+    "$@"; rc=$?
+    rmdir "$dir/install.lock.d" 2>/dev/null
+    return "$rc"
+}
+
+# A name next to BASE that does not exist yet: BASE.SUFFIX, BASE.SUFFIX.1, ...
+free_name() {
+    local base="$1" suffix="$2" n=0 cand
+    cand="$base.$suffix"
+    while [ -e "$cand" ] || [ -L "$cand" ]; do n=$((n + 1)); cand="$base.$suffix.$n"; done
+    printf '%s\n' "$cand"
+}
+
+same_url() {
+    local a="${1%/}" b="${2%/}"
+    [ "${a%.git}" = "${b%.git}" ]
+}
+
+# Is the installed copy the real launcher, from the expected address, and
+# does it pass its own self-check?
+launcher_healthy() {
+    local d="$SOA_INSTALL_DIR" origin
+    [ -d "$d/.git" ] && [ -f "$d/bin/soa" ] || return 1
+    origin="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 1
+    same_url "$origin" "$SOA_REPO_URL" || return 1
+    "${LAUNCH_BASH:-bash}" "$d/bin/soa" --selftest >/dev/null 2>&1
+}
+
+# The updater's "paused" and "bad update" markers; true if any was removed.
+clear_paused() {
+    local f removed=1
+    for f in updates-paused bad-update; do
+        [ -e "$(state_dir)/$f" ] || continue
+        run rm -f "$(state_dir)/$f" && removed=0
+    done
+    return "$removed"
+}
+
+# Download a fresh copy next to the old one, then swap (old one is moved
+# aside to a backup folder, never deleted).
+fresh_copy() {
+    local d="$SOA_INSTALL_DIR" tmp backup
+    tmp="$(free_name "$d" "new")"
+    run mkdir -p "$(dirname "$d")" || return 1
+    if ! run git clone --quiet "$SOA_REPO_URL" "$tmp"; then
         warn 'The download did not work. Please check your internet and run this again.'
         return 1
     fi
+    if [ -e "$d" ]; then
+        backup="$(free_name "$d" "backup-$(date +%Y%m%d-%H%M%S)")"
+        run mv "$d" "$backup" || return 1
+        say "Your old copy was moved aside to $backup (nothing was deleted)."
+    fi
+    run mv "$tmp" "$d" || return 1
     CHANGED=1
-    tick 'Downloaded.'
+}
+
+launcher_locked() {
+    local d="$SOA_INSTALL_DIR"
+    if launcher_healthy; then
+        if clear_paused; then CHANGED=1; tick 'The launcher is healthy. Its paused-updates flag was cleared.'
+        else tick 'Son of Anton is already downloaded and healthy. It updates itself each time it starts.'; fi
+        return 0
+    fi
+    if [ -e "$d" ] && ! dir_is_empty "$d" && [ ! -d "$d/.git" ]; then
+        warn "The folder $d already exists and is not a Son of Anton copy."
+        say 'I will not touch it. Please move or rename it and run this again.'
+        return 1
+    fi
+    [ -d "$d/.git" ] && warn 'The installed copy is damaged or from somewhere else. Fetching a fresh one.'
+    fresh_copy || return 1
+    clear_paused
+    [ "$DRY" = 1 ] || launcher_healthy || { warn 'The fresh copy did not pass its self-check. Please run this again.'; return 1; }
+    tick 'Downloaded and checked.'
+}
+
+step_download() {
+    local rc
+    progress 3 'Downloading Son of Anton'
+    with_install_lock launcher_locked
+    rc=$?
+    if [ "$rc" -eq 75 ]; then
+        warn 'Another installer or update is running. Please wait a minute and run this again.'
+    fi
+    return "$rc"
 }
 
 link_target() { printf '%s\n' "$SOA_INSTALL_DIR/bin/soa"; }
 
-# Replace a different file only after asking; keep it as soa.old.
+# Replace a different file only after asking; keep it under a free name.
 step_link() {
-    local link="$SOA_BIN_DIR/soa" target
+    local link="$SOA_BIN_DIR/soa" target backup
     progress 4 'Linking the soa command'
     target="$(link_target)"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
@@ -321,12 +451,14 @@ step_link() {
     fi
     if [ -e "$link" ] || [ -L "$link" ]; then
         warn "There is already a different file at $link."
-        if ! ask_yes 'Replace it? (your old one is kept as soa.old)' n; then
+        if ! ask_yes 'Replace it? (your old one is kept next to it, named soa.old)' n; then
             say "OK, I left it as it is. Start Son of Anton with: $target"
             LINK_OK=0
             return 0
         fi
-        run mv "$link" "$link.old" || return 1
+        backup="$(free_name "$link" old)"
+        run mv "$link" "$backup" || return 1
+        say "Your old file is kept as $backup"
     fi
     run mkdir -p "$SOA_BIN_DIR" || return 1
     run ln -s "$target" "$link" || return 1
@@ -334,42 +466,94 @@ step_link() {
     tick 'The soa command is ready.'
 }
 
-path_has_bin() { case ":$PATH:" in *":$SOA_BIN_DIR:"*) return 0 ;; esac; return 1; }
+rc_has_mark() { [ -f "$1" ] && grep -qF "$SOA_PATH_MARK" "$1"; }
 
-# One rc file: add the PATH line if our mark is not there yet.
+# Start-up files to keep: bash always, zsh when it is used or present.
+path_rc_files() {
+    printf '%s\n' "$HOME/.bashrc"
+    case "${SHELL:-}" in *zsh) printf '%s\n' "$HOME/.zshrc"; return 0 ;; esac
+    [ -f "$HOME/.zshrc" ] && printf '%s\n' "$HOME/.zshrc"
+    return 0
+}
+
+# One start-up file: add the PATH line if our mark is not in it yet.
 add_path_line() {
     local rc="$1"
-    [ -f "$rc" ] && grep -qF "$SOA_PATH_MARK" "$rc" && return 0
+    rc_has_mark "$rc" && return 0
     if [ "$DRY" = 1 ]; then dry "add ~/.local/bin to PATH in $rc"; return 0; fi
     # shellcheck disable=SC2016  # written as text, expanded later by the shell
     printf '\nexport PATH="$HOME/.local/bin:$PATH"  %s\n' "$SOA_PATH_MARK" >>"$rc" || return 1
     CHANGED=1
+    ADDED=1
 }
 
-rc_has_mark() { [ -f "$1" ] && grep -qF "$SOA_PATH_MARK" "$1"; }
+# Does a brand-new login shell find soa?
+fresh_shell_finds_soa() {
+    local sh=bash
+    case "${SHELL:-}" in *zsh) have zsh && sh=zsh ;; esac
+    "$sh" -lic 'command -v soa' >/dev/null 2>&1
+}
+
+# Make the folder, and make every start-up file mention it; each file is
+# checked on its own, whatever PATH this shell happens to have.
+ensure_path() {
+    local rc ADDED=0
+    run mkdir -p "$SOA_BIN_DIR" || return 1
+    while IFS= read -r rc; do add_path_line "$rc" || return 1; done < <(path_rc_files)
+    export PATH="$SOA_BIN_DIR:$PATH"
+    if [ "$ADDED" = 1 ]; then tick 'soa will work in every new terminal window.'
+    else tick 'The soa command is already easy to find.'; fi
+}
 
 step_path() {
     progress 5 'Making soa easy to find'
-    if rc_has_mark "$HOME/.bashrc" || path_has_bin; then
-        tick 'The soa command is already easy to find.'
-    else
-        add_path_line "$HOME/.bashrc" || return 1
-        case "${SHELL:-}" in *zsh) add_path_line "$HOME/.zshrc" ;; esac
-        tick 'soa will work in every new terminal window.'
+    ensure_path || return 1
+    [ "$DRY" = 1 ] || [ "$LINK_OK" = 0 ] && return 0
+    fresh_shell_finds_soa && return 0
+    warn 'A new terminal window may not find soa yet.'
+    # shellcheck disable=SC2016  # shown as text for the person to type
+    note 'If it says "command not found", type: export PATH="$HOME/.local/bin:$PATH"'
+}
+
+# ---- only Node ---------------------------------------------------------------
+
+# For the launcher: "install.sh --only node". Asks first, safe to repeat.
+only_node() {
+    STEP_TOTAL=2
+    progress 1 'Looking around'
+    detect_pkg
+    if have node && have npm; then
+        tick 'Node and npm are already installed.'
+        ensure_path || return 1
+        return 0
     fi
-    export PATH="$SOA_BIN_DIR:$PATH"
+    [ -n "$PKG" ] || { MISSING_REQUIRED=(node); no_pkg_message; return 1; }
+    MISSING_REQUIRED=(node)
+    printf '\n'
+    say 'Some AIs need Node (a program that runs them). It will be installed with'
+    say "your system's package manager ($PKG). Your computer may ask for your password."
+    confirm_install || return 1
+    progress 2 'Installing Node'
+    install_required || { warn 'Installing Node did not work.'; return 1; }
+    [ "$DRY" = 1 ] || { have node && have npm; } || { warn 'Node is still missing after installing.'; return 1; }
+    tick 'Node is installed.'
+    ensure_path
 }
 
 # ---- main -------------------------------------------------------------------
 
 parse_args() {
     local a
-    for a in "$@"; do
+    while [ "$#" -gt 0 ]; do
+        a="$1"; shift
         case "$a" in
             --dry-run) DRY=1 ;;
             --yes) ASSUME_YES=1 ;;
-            --with-node) WITH_NODE=1 ;;
             --no-start) NO_START=1 ;;
+            --setup-only) SETUP_ONLY=1 ;;
+            --only)
+                [ "${1:-}" = node ] || { printf 'Unknown value for --only (only "node" is known).\n' >&2; exit 2; }
+                ONLY=node; shift ;;
             -h|--help) usage; exit 0 ;;
             *) printf 'Unknown option: %s\n\n' "$a" >&2; usage >&2; exit 2 ;;
         esac
@@ -385,14 +569,8 @@ no_pkg_message() {
     fi
 }
 
-# Step 1: look around, say what will happen, and ask.
-step_look() {
-    progress 1 'Looking around'
-    detect_pkg
-    find_missing || return 1
-    if nothing_to_install; then tick 'git, curl, jq and the GitHub tool are in place.'; return 0; fi
-    if [ -z "$PKG" ]; then no_pkg_message; return 1; fi
-    print_plan
+# Ask "Go ahead?"; refuses cleanly when there is nobody to ask.
+confirm_install() {
     [ "$DRY" = 1 ] && return 0
     [ "$ASSUME_YES" = 1 ] && return 0
     if [ "$HAVE_TTY" = 0 ]; then
@@ -406,6 +584,17 @@ step_look() {
     return 1
 }
 
+# Step 1: look around, say what will happen, and ask.
+step_look() {
+    progress 1 'Looking around'
+    detect_pkg
+    find_missing || return 1
+    if nothing_to_install; then tick 'git, curl, jq and the GitHub tool are in place.'; return 0; fi
+    if [ -z "$PKG" ]; then no_pkg_message; return 1; fi
+    print_plan
+    confirm_install
+}
+
 start_soa() {
     local bin
     bin="$SOA_BIN_DIR/soa"
@@ -413,6 +602,10 @@ start_soa() {
     if [ "$HAVE_TTY" = 1 ]; then
         printf '\n'
         say 'Opening Son of Anton...'
+        if [ "$SETUP_ONLY" = 1 ] && "$bin" --help 2>/dev/null | grep -q -- '--setup-only'; then
+            exec "$bin" --setup-only <&3 3<&-
+        fi
+        [ "$SETUP_ONLY" = 1 ] && note 'When the menu appears, choose 0 (Close) to finish.'
         exec "$bin" <&3 3<&-
     fi
     say 'Now open a terminal window and type: soa'
@@ -427,11 +620,24 @@ finish() {
     start_soa
 }
 
+# The last argument must be the end marker (see the bottom of this file).
+check_complete() {
+    local last='' a
+    for a in "$@"; do last="$a"; done
+    if [ "$last" != "$END_MARK" ]; then
+        printf '\n  This installer looks cut off (the download was not complete). Nothing was done.\n  Please download it again.\n' >&2
+        exit 1
+    fi
+}
+
 main() {
+    check_complete "$@"
+    set -- "${@:1:$(($# - 1))}"
     parse_args "$@"
     setup_look
     open_tty
     printf '\n  %sSon of Anton: installer%s\n' "$C_GREEN" "$C_OFF"
+    if [ "$ONLY" = node ]; then only_node || exit 1; exit 0; fi
     step_look || exit 1
     step_helpers || exit 1
     step_download || exit 1
@@ -440,4 +646,4 @@ main() {
     finish
 }
 
-main "$@"
+main "$@" "$END_MARK"
