@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Stub GitHub CLI for tests. Never contacts anything. "GitHub" is a folder of
+# bare repositories ($STUB_GH_REMOTES, default next to the log). Signed in
+# when the file $STUB_GH_HOME/gh-signed-in exists.
+home="${STUB_GH_HOME:-$(dirname "${STUB_LOG:-/tmp/x}")}"
+remotes="${STUB_GH_REMOTES:-$home/github}"
+{
+    echo "BIN=gh"
+    echo "CWD=$PWD"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    echo "END"
+} >>"${STUB_LOG:-/dev/null}"
+signed() { [ -e "$home/gh-signed-in" ]; }
+case "${1:-} ${2:-}" in
+    'auth status') signed && { echo 'Logged in to github.com'; exit 0; }; echo 'You are not logged in' >&2; exit 1 ;;
+    'auth login') : >"$home/gh-signed-in"; echo '! First copy your one-time code: ABCD-1234'; exit "${STUB_GH_LOGIN_RC:-0}" ;;
+    'auth setup-git') exit "${STUB_GH_SETUP_GIT_RC:-0}" ;;
+    'api user') signed || exit 1; echo 'tester'; exit 0 ;;
+    'repo list')
+        signed || exit 1
+        if [ -f "$home/repos.json" ]; then cat "$home/repos.json"; else echo '[]'; fi
+        exit 0 ;;
+    'repo view') signed || exit 1; if [ "${STUB_GH_PUBLIC:-0}" = 1 ]; then echo false; else echo true; fi; exit 0 ;;
+    'repo clone')
+        signed || exit 1
+        repo="${3:?}"; dest="${4:?}"
+        git clone --quiet "$remotes/${repo##*/}.git" "$dest" ;;
+    'repo create')
+        signed || exit 1
+        [ "${STUB_GH_CREATE_FAIL:-0}" = 1 ] && { echo 'name already exists' >&2; exit 1; }
+        name="${3:?}"; src=''
+        shift 3
+        while [ $# -gt 0 ]; do
+            [ "$1" = --source ] && src="$2"
+            shift
+        done
+        mkdir -p "$remotes"
+        git init -q --bare "$remotes/$name.git"
+        if [ "${STUB_GH_REMOTE_REJECT:-0}" = 1 ]; then printf '#!/bin/sh\nexit 1\n' >"$remotes/$name.git/hooks/pre-receive"; chmod +x "$remotes/$name.git/hooks/pre-receive"; fi
+        git -C "$src" remote add origin "$remotes/$name.git" ;;
+    *) echo "stub gh: unsupported: $*" >&2; exit 2 ;;
+esac
