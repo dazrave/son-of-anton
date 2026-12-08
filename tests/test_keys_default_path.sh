@@ -39,7 +39,7 @@ run_with_everything() { # run_with_everything AI
 
 for ai in claude codex gemini grok; do
     run_with_everything "$ai"
-    want="$(printf '%s\n' $SHARED ${OWN[$ai]} | sort)"
+    want="$(tr ' ' '\n' <<<"$SHARED ${OWN[$ai]}" | sort)"
     t_case "default path, $ai: sees the shared names and its own, and nothing of the other AIs"
     assert_eq "$(cat "$T_TMP/seen.$ai" 2>/dev/null)" "$want"
 done
@@ -55,7 +55,7 @@ t_case 'second opinion: shared names reach the second AI as well'
 rm -f "$T_TMP/seen.codex"
 printf 'Q\n' >"$T_TMP/ask.txt"
 ( for v in $ALL; do export "$v=x"; done; STUB_ANSWER=fine soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" >/dev/null 2>&1 )
-want="$(printf '%s\n' $SHARED ${OWN[codex]} | sort)"
+want="$(tr ' ' '\n' <<<"$SHARED ${OWN[codex]}" | sort)"
 assert_eq "$(cat "$T_TMP/seen.codex" 2>/dev/null)" "$want"
 
 # ---- inside a set: the shared cloud names still pass through, for every AI -----------

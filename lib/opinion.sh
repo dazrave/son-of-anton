@@ -158,6 +158,7 @@ _opinion_save() {
 
 # Safe to run more than once, and on every way out: finished, time limit, signal.
 _opinion_cleanup() {
+    [ -z "${OP_WORK:-}" ] || find "$OP_WORK" -maxdepth 1 -type f -name 'opinion-probe.*' -delete 2>/dev/null
     [ -z "${OP_TMP:-}" ] || rm -f "$OP_TMP"
     [ -z "${OP_SAVE:-}" ] || rm -f "$OP_SAVE"
     OP_TMP='' OP_SAVE=''
@@ -172,6 +173,22 @@ _opinion_on_signal() {
     [ -z "${SOA_LIMITED_PID:-}" ] || _kill_group "$SOA_LIMITED_PID"
     _opinion_cleanup
     exit "$1"
+}
+
+# soa_with_lock, but waiting in short steps so a signal is acted on within a
+# fraction of a second (a wait inside flock would put it off until the end).
+# Returns 75 when the lock stayed busy for WAIT seconds.
+_opinion_with_lock() {
+    local name="$1" wait_s="$2" rc until_s
+    shift 2
+    until_s=$((SECONDS + wait_s))
+    while :; do
+        soa_with_lock "$name" 0 "$@"
+        rc=$?
+        [ "$rc" -eq 75 ] || return "$rc"
+        [ "$SECONDS" -lt "$until_s" ] || return 75
+        sleep 0.2
+    done
 }
 
 # One time limit means one: every wait below draws on what is left of it.
@@ -209,7 +226,7 @@ _opinion_locked() {
     if [ "$(_opinion_left)" -lt "$SOA_OPINION_MIN_RUN" ]; then
         return 76
     fi
-    soa_with_lock brain "$(_opinion_wait_for "$SOA_BRAIN_LOCK_WAIT")" _opinion_prepare
+    _opinion_with_lock brain "$(_opinion_wait_for "$SOA_BRAIN_LOCK_WAIT")" _opinion_prepare
     rc=$?
     case "$rc" in
         0) ;;
@@ -222,9 +239,10 @@ _opinion_locked() {
     started="$(date +%s)"
     SOA_EXTRA_OPTS=()
     # The add-ons check (Codex) draws on the same time.
+    SOA_PROBE_DIR="$OP_WORK"
     SOA_PROBE_LIMIT="$(_opinion_wait_for 20)"
     [ "$SOA_PROBE_LIMIT" -ge 1 ] || SOA_PROBE_LIMIT=1
-    export SOA_PROBE_LIMIT
+    export SOA_PROBE_LIMIT SOA_PROBE_DIR
     provider_call "$OP_AI" command second_opinion "$(config_get CAREFUL)" "$OP_MODEL" "$OP_DIR" '' - || { _opinion_cleanup; return 2; }
     entry="$(history_add "$started" "$OP_AI" "$OP_SLUG" second '' "$OP_MODEL")" || entry=''
     remaining="$(_opinion_left)"
@@ -247,7 +265,7 @@ _opinion_locked() {
     fi
     if [ "$rc" -eq 0 ] && [ -s "$OP_TMP" ]; then
         cat "$OP_TMP"
-        if soa_with_lock brain "$(_opinion_save_wait)" _opinion_save; then
+        if _opinion_with_lock brain "$(_opinion_save_wait)" _opinion_save; then
             printf '\n(Saved in your brain: handoff/%s)\n' "${OP_OUT##*/}"
         else
             printf '\nI could not save the answer in your brain (handoff/%s). It is shown above.\n' "${OP_OUT##*/}" >&2
@@ -304,12 +322,12 @@ soa_opinion_main() {
 _opinion_run_locked() {
     local rc wait_s="$SOA_OPINION_WAIT"
     [[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s="$OP_LIMIT"
-    soa_with_lock second 0 _opinion_locked
+    _opinion_with_lock second 0 _opinion_locked
     rc=$?
     if [ "$rc" -eq 75 ]; then
         wait_s="$(_opinion_wait_for "$wait_s")"
         printf 'Another second opinion is still running; waiting for it to finish.\n'
-        soa_with_lock second "$wait_s" _opinion_locked
+        _opinion_with_lock second "$wait_s" _opinion_locked
         rc=$?
     fi
     if [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then

@@ -179,7 +179,7 @@ assert_rc "$rc" 2
 t_case 'no cache folder: the second AI was not asked'
 assert_eq "$(grep -c '^BIN=' "$STUB_LOG" 2>/dev/null)" '0'
 t_case 'no cache folder: nothing was made in the root folder'
-assert_eq "$(ls /opinion-answer.* 2>/dev/null | wc -l)" '0'
+assert_eq "$(find / -maxdepth 1 -name 'opinion-answer.*' 2>/dev/null | wc -l)" '0'
 
 # ---- R1: a helper in a NEW session does not hold any launcher lock ---------------------
 t_stub codex <<EOS
@@ -214,6 +214,64 @@ out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2
 assert_rc "$rc" 0
 [ $((SECONDS - start)) -le 10 ] && t_ok || t_bad 'it waited'
 # Only the helpers this test made are stopped, by their own pids.
-for f in "$T_TMP/stray.pid"; do [ -s "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+[ -s "$T_TMP/stray.pid" ] && kill "$(cat "$T_TMP/stray.pid")" 2>/dev/null
+
+rm -f "$(history_file)"
+# ---- S8: a signal during a wait acts within about a second --------------------------------
+stuck_probe_codex() {
+    t_stub codex <<EOS
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo "\$\$" >"$T_TMP/mcp.pid"; exec sleep 60 ;; esac
+case "\${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+cat >/dev/null; echo 'the answer'
+EOS
+}
+for sig in TERM INT; do
+    # (a) waiting for another second opinion
+    slow_codex
+    marker="$T_TMP/hold-s8"; : >"$marker"
+    ( soa_with_lock second 0 t_wait_for bash -c "[ ! -e '$marker' ]" ) &
+    holder=$!
+    t_wait_for bash -c "! soa_with_lock second 0 true"
+    rm -f "$T_TMP/soa.pid" "$T_TMP/s8.out"
+    SOA_OPINION_LIMIT=90 t_sigint_default bash -c 'echo $$ >"$1"; shift; exec "$@"' x "$T_TMP/soa.pid" "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" >"$T_TMP/s8.out" 2>&1 &
+    job=$!
+    t_wait_for grep -q 'waiting for it to finish' "$T_TMP/s8.out"
+    pid="$(cat "$T_TMP/soa.pid")"
+    start=$SECONDS
+    kill -"$sig" "$pid" 2>/dev/null
+    t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
+    wait "$job" 2>/dev/null; rc=$?
+    took=$((SECONDS - start))
+    t_case "S8 $sig during the lock wait: it ends within about a second"
+    [ "$took" -le 3 ] && t_ok || t_bad "took $took s"
+    t_case "S8 $sig during the lock wait: with a failing status"
+    [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
+    t_case "S8 $sig during the lock wait: nothing is left behind"
+    assert_eq "$(leftovers)" '0'
+    rm -f "$marker"; wait "$holder" 2>/dev/null
+    # (b) during the Codex add-ons check
+    stuck_probe_codex
+    rm -f "$T_TMP/soa.pid" "$T_TMP/s8.out" "$T_TMP/mcp.pid"
+    SOA_OPINION_LIMIT=90 t_sigint_default bash -c 'echo $$ >"$1"; shift; exec "$@"' x "$T_TMP/soa.pid" "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" >"$T_TMP/s8.out" 2>&1 &
+    job=$!
+    t_wait_for test -s "$T_TMP/mcp.pid"
+    pid="$(cat "$T_TMP/soa.pid")"
+    start=$SECONDS
+    kill -"$sig" "$pid" 2>/dev/null
+    t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
+    wait "$job" 2>/dev/null; rc=$?
+    took=$((SECONDS - start))
+    t_case "S8 $sig during the add-ons check: it ends within about a second"
+    [ "$took" -le 3 ] && t_ok || t_bad "took $took s"
+    t_case "S8 $sig during the add-ons check: the stuck check is stopped too"
+    t_wait_for bash -c "! kill -0 \$(cat $T_TMP/mcp.pid) 2>/dev/null"; assert_rc $? 0
+    t_case "S8 $sig during the add-ons check: nothing is left and the locks are free"
+    assert_eq "$(leftovers)" '0'
+    second_lock_free; assert_rc $? 0
+    t_case "S8 $sig during the add-ons check: no history line"
+    assert_eq "$(hist_lines)" '0'
+done
+slow_codex
 
 t_finish
