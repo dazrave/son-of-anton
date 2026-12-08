@@ -164,9 +164,8 @@ function ConvertTo-ArgumentString([string[]]$ProgramArgs) {
 # return ONLY its exit code, as one number. Output goes to the screen, never
 # into what this function returns.
 function Invoke-Native([string]$Program, [string[]]$ProgramArgs) {
-    Assert-ProgramAllowed $Program
     $quoted = ConvertTo-ArgumentString $ProgramArgs
-    $p = Start-Process -FilePath $Program -ArgumentList $quoted -NoNewWindow -Wait -PassThru -ErrorAction Stop
+    $p = Start-Program $Program $quoted 'attached'
     return [int]$p.ExitCode
 }
 
@@ -236,6 +235,29 @@ function Assert-ProgramAllowed([string]$Program) {
         throw "TEST MODE: refusing to start '$Program', which is not inside $script:StubFolder"
     }
 }
+
+# The ONE place in this script that starts a program. In test mode it throws before
+# starting anything outside the stand-in folder. Modes: 'capture' (output read by us,
+# returns the running process), 'attached' (shares this window, waits), 'elevated'
+# (asks for administrator rights, waits). A test reads this file and fails if a
+# program is started anywhere else.
+function Start-Program([string]$Program, [string]$Arguments, [string]$Mode) {
+    Assert-ProgramAllowed $Program
+    if ($Mode -eq 'capture') {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $Program
+        $psi.Arguments = $Arguments
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        return [Diagnostics.Process]::Start($psi)
+    }
+    if ($Mode -eq 'attached') { return (Start-Process -FilePath $Program -ArgumentList $Arguments -NoNewWindow -Wait -PassThru -ErrorAction Stop) }
+    if ($Mode -eq 'elevated') { return (Start-Process -FilePath $Program -ArgumentList $Arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop) }
+    throw "Start-Program: unknown mode '$Mode'"
+}
 if ($TestStubDir) { Enable-TestStubs $TestStubDir }
 $script:WslTimeoutMs = 180000
 $script:WslPatienceMs = 20000
@@ -256,16 +278,7 @@ function Invoke-WslCapture([string[]]$WslArgs) {
         return $result
     }
     try {
-        Assert-ProgramAllowed $script:WslProgram
-        $psi = New-Object Diagnostics.ProcessStartInfo
-        $psi.FileName = $script:WslProgram
-        $psi.Arguments = (ConvertTo-ArgumentString $WslArgs)
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardInput = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $p = [Diagnostics.Process]::Start($psi)
+        $p = Start-Program $script:WslProgram (ConvertTo-ArgumentString $WslArgs) 'capture'
         $p.StandardInput.Close()
         $outStream = New-Object IO.MemoryStream
         $errStream = New-Object IO.MemoryStream
@@ -451,8 +464,9 @@ function Start-ElevatedWsl {
     Assert-ProgramAllowed $script:WslProgram
     if (-not (Test-WslProgram)) { Stop-Setup 'wsl.exe was not found in the Windows folder, so WSL cannot be switched on here. This Windows may be too old or damaged for WSL.' }
     try {
-        $p = Start-Process -FilePath $script:WslProgram -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        $p = Start-Program $script:WslProgram '--install --no-distribution' 'elevated'
     } catch {
+        if ($_.Exception.Message -like 'TEST MODE*') { throw }
         Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on. Run this again and choose Yes when Windows asks.'
     }
     if ($null -eq $p) { Stop-Setup 'The permission prompt was cancelled, so WSL was not switched on.' }

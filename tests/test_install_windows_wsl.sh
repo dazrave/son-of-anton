@@ -72,9 +72,17 @@ assert_not_contains "$CODE" 'env:SOA_WSL_EXE'; assert_not_contains "$CODE" 'env:
 t_case 'N3: the setup script has one test seam, the -TestStubDir parameter, which needs the marker file and refuses any program outside that folder'
 assert_contains "$CODE" '[string]$TestStubDir'; assert_contains "$CODE" 'soa-test-stubs.marker'
 assert_contains "$CODE" 'function Assert-ProgramAllowed'
-assert_contains "$(sed -n '/^function Invoke-Native/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
-assert_contains "$(sed -n '/^function Invoke-WslCapture/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+assert_contains "$(sed -n '/^function Invoke-Native/,/^}/p' "$PS1")" 'Start-Program'
+assert_contains "$(sed -n '/^function Invoke-WslCapture/,/^}/p' "$PS1")" 'Start-Program'
 assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" 'Assert-ProgramAllowed'
+t_case 'one function starts programs: Start-Program (guarded); nothing else in the setup script starts one'
+SP_BODY="$(sed -n '/^function Start-Program/,/^}/p' "$PS1")"
+assert_contains "$SP_BODY" 'Assert-ProgramAllowed $Program'
+OUTSIDE="$(awk '/^function Start-Program/{skip=1} !skip{print} skip&&/^}/{skip=0}' "$PS1")"
+for tok in 'Start-Process' 'Process]::Start' 'ProcessStartInfo' 'Invoke-Expression' 'Invoke-Item' 'Start-Job' 'cmd /c' 'cmd.exe' 'ShellExecute' '.Invoke(' 'iex '; do
+    assert_not_contains "$OUTSIDE" "$tok"
+done
+assert_not_contains "$(printf '%s\n' "$OUTSIDE" | grep -E '^[[:space:]]*(\$[A-Za-z_:]+ *= *)?& ' | grep -v 'StageProof\|StageActions')" '&'
 t_case 'N8: launch.bat quotes %ComSpec%'
 assert_contains "$LB" '"%ComSpec%" /c %~nx0'
 t_case 'N7: setup and launch.bat use the same test for Windows Terminal (the Store alias path)'
@@ -163,7 +171,7 @@ assert_contains "$cp_" 'decoy-cwd-started=exe DIR\stubs\wsl.exe'
 t_case 'N3: test mode (-TestStubDir) makes the stand-in the only wsl.exe by itself; no marker, or a program outside the folder, is refused'
 assert_contains "$cp_" 'test-mode-wsl-is-stand-in=True'
 assert_contains "$cp_" 'no-marker-refused=TEST MODE refused:'
-assert_contains "$cp_" 'outside-stubs-refused=True'; assert_contains "$cp_" 'outside-stubs-not-started=True'; assert_contains "$cp_" 'outside-stubs-native=True'
+assert_contains "$cp_" 'outside-stubs-direct=True'; assert_contains "$cp_" 'outside-stubs-refused=True'; assert_contains "$cp_" 'outside-stubs-not-started=True'; assert_contains "$cp_" 'outside-stubs-native=True'
 t_case 'N4: a planted SOA_WSL_EXE or SOA_WT_EXE changes nothing in a run that is not in test mode'
 assert_contains "$cp_" 'planted-env-ignored=True'; assert_contains "$cp_" 'test-mode-restored=True'
 t_case 'S2: with no wsl.exe in the Windows folder it says so'

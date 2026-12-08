@@ -33,17 +33,6 @@ $real = Join-Path (Join-Path $env:SystemRoot 'System32') 'wsl.exe'
 "test-mode-wsl-is-stand-in=" + ($script:WslProgram -eq "$Dir\stubs\wsl.exe")
 # a folder without the marker file is refused, outright
 try { & { . $Script -NoRun -StateDir "$Dir\st-cap-x" -TestStubDir $Dir }; "no-marker-refused=started" } catch { "no-marker-refused=" + $_.Exception.Message.Replace($Dir, 'DIR') }
-# a program outside the stand-in folder is refused in test mode, never started
-$script:WslProgram = "$Dir\decoy-cwd\wsl.exe"
-New-Item -ItemType Directory -Force -Path "$Dir\decoy-cwd" | Out-Null
-Copy-Item -LiteralPath "$Dir\stubs\wsl.exe" -Destination "$Dir\decoy-cwd\wsl.exe" -Force
-Remove-Item -LiteralPath "$Dir\cap.log" -ErrorAction SilentlyContinue
-$env:SOA_STUB_LOG = "$Dir\cap.log"
-$r0 = Invoke-WslCapture @('x')
-"outside-stubs-refused=" + (($r0.Code -ne 0) -and ($r0.Err -like 'TEST MODE: refusing to start*'))
-"outside-stubs-not-started=" + (-not (Test-Path -LiteralPath "$Dir\cap.log"))
-try { $null = Invoke-Native "$Dir\decoy-cwd\wsl.exe" @('x'); "outside-stubs-native=started" } catch { "outside-stubs-native=" + ($_.Exception.Message -like 'TEST MODE: refusing to start*') }
-$script:WslProgram = "$Dir\stubs\wsl.exe"
 # a wsl.exe or wt.exe planted through the environment changes nothing in a real (non-test) run:
 # the variables are not read anywhere, so the program is still the one in the Windows folder
 $env:SOA_WSL_EXE = "$Dir\decoy-cwd\wsl.exe"; $env:SOA_WT_EXE = "$Dir\decoy-cwd\wt.exe"
@@ -53,6 +42,19 @@ Remove-Item Env:SOA_WSL_EXE, Env:SOA_WT_EXE
 # the two checks above load the script into this same script scope, so load it again in test mode
 . $Script -NoRun -StateDir "$Dir\st-cap" -TestStubDir "$Dir\stubs"
 "test-mode-restored=" + ($script:StubFolder -eq "$Dir\stubs" -and $script:WslProgram -eq "$Dir\stubs\wsl.exe")
+# a program outside the stand-in folder is refused in test mode, never started
+# (test mode was switched on again just above)
+$script:WslProgram = "$Dir\decoy-cwd\wsl.exe"
+New-Item -ItemType Directory -Force -Path "$Dir\decoy-cwd" | Out-Null
+Copy-Item -LiteralPath "$Dir\stubs\wsl.exe" -Destination "$Dir\decoy-cwd\wsl.exe" -Force
+Remove-Item -LiteralPath "$Dir\cap.log" -ErrorAction SilentlyContinue
+$env:SOA_STUB_LOG = "$Dir\cap.log"
+$r0 = Invoke-WslCapture @('x')
+"outside-stubs-refused=" + (($r0.Code -ne 0) -and ($r0.Err -like 'TEST MODE: refusing to start*'))
+"outside-stubs-not-started=" + (-not (Test-Path -LiteralPath "$Dir\cap.log"))
+try { $null = Start-Program "$Dir\decoy-cwd\wsl.exe" 'x' 'capture'; "outside-stubs-direct=started" } catch { "outside-stubs-direct=" + ($_.Exception.Message -like 'TEST MODE: refusing to start*') }
+try { $null = Invoke-Native "$Dir\decoy-cwd\wsl.exe" @('x'); "outside-stubs-native=started" } catch { "outside-stubs-native=" + ($_.Exception.Message -like 'TEST MODE: refusing to start*') }
+$script:WslProgram = "$Dir\stubs\wsl.exe"
 $planted = "$Dir\decoy-cwd"
 New-Item -ItemType Directory -Force -Path $planted | Out-Null
 Copy-Item -LiteralPath $stub -Destination "$planted\wsl.exe" -Force
