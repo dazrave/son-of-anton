@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stub Grok CLI for tests. Never contacts anything.
+case "${1:-}" in
+    --version|-v) echo 'grok 9.9.9'; exit 0 ;;
+    update) echo 'grok updated'; exit "${STUB_UPDATE_RC:-0}" ;;
+esac
+{
+    echo "BIN=grok"
+    echo "CWD=$PWD"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    [ -n "${XAI_API_KEY:-}" ] && echo "ENVSET=XAI_API_KEY"
+    echo "END"
+} >>"${STUB_LOG:-/dev/null}"
+exit "${STUB_CHAT_RC:-0}"

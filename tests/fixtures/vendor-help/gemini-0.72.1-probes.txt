@@ -1,0 +1,40 @@
+Signed out, throwaway home, standard input not a terminal (so the tool stops at
+its own check after it has parsed every argument):
+
+$ gemini --approval-mode=default --prompt-interactive=-hello
+Error: The --prompt-interactive flag cannot be used when input is piped from stdin.
+
+$ gemini --approval-mode=yolo --resume=latest --include-directories=/tmp --prompt-interactive=hi
+Error: The --prompt-interactive flag cannot be used when input is piped from stdin.
+No previous sessions found for this project.
+
+$ gemini --bogus-flag
+Unknown arguments: bogus-flag, bogusFlag
+Usage: gemini [options] [command]
+
+Under a pseudo-terminal the first two layouts opened the tool's own interactive
+screen (so nothing was rejected); the unknown flag was rejected as above.
+
+Leading-dash and "--" prompt cases, run on 0.72.1 itself (throwaway home, signed
+out, standard input not a terminal, nothing signed in):
+
+$ gemini --prompt-interactive=-hello
+Error: The --prompt-interactive flag cannot be used when input is piped from stdin.
+
+$ gemini --prompt-interactive=--yolo
+Error: The --prompt-interactive flag cannot be used when input is piped from stdin.
+
+$ gemini --prompt-interactive --hello
+Not enough arguments following: prompt-interactive
+
+$ gemini --approval-mode=default -- -hello
+Please set an Auth method in your <home>/.gemini/settings.json or specify one of the following environment variables ...
+
+$ gemini --approval-mode=default -- hello
+Please set an Auth method in your <home>/.gemini/settings.json or specify one of the following environment variables ...
+
+Reading: a value glued with "=" is taken whole, even when it starts with "-"
+or is a flag name (the tool goes on to its stdin check); the same text after a
+space is read as a flag. A prompt after "--" is accepted by the parser. That
+such a prompt is then DROPPED was seen on 0.29.5 only and is not captured for
+0.72.1.

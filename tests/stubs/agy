@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Stub Antigravity CLI (agy) for tests. Never contacts anything.
+case "${1:-}" in
+    --version) echo '9.9.9'; exit 0 ;;
+    usage)
+        if [ "${STUB_AGY_SIGNED_IN:-1}" = 1 ]; then echo 'quota ok'; exit 0; fi
+        echo 'Please sign in'; exit 1 ;;
+    update) echo 'agy updated'; exit "${STUB_UPDATE_RC:-0}" ;;
+esac
+{
+    echo "BIN=agy"
+    echo "CWD=$PWD"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    [ -n "${GEMINI_API_KEY:-}" ] && echo "ENVSET=GEMINI_API_KEY"
+    echo "END"
+} >>"${STUB_LOG:-/dev/null}"
+exit "${STUB_CHAT_RC:-0}"
