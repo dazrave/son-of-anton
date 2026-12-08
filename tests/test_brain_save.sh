@@ -168,7 +168,7 @@ git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m r && git -C "$OTHER" push
 remote_head="$(git -C "$ORIGIN" rev-parse main)"
 printf 'local\n' >"$BR/notes/daily/l.md"
 out="$(save 'yy')"
-assert_contains "$out" 'GitHub has newer notes'
+assert_contains "$out" 'has newer notes'
 t_case 'send: the rejected send left GitHub untouched'
 assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$remote_head"
 
@@ -405,7 +405,7 @@ out="$(save 'yn')"
 t_case 'upstream: a branch that is not online yet says so'
 assert_contains "$out" 'is not there yet'
 t_case 'upstream: it is not reported as already sent'
-assert_not_contains "$out" 'already on GitHub'
+assert_not_contains "$out" 'Everything is already at'
 t_case 'upstream: the destination is shown with its branch'
 assert_contains "$out" '(branch feature)'
 save 'y' >/dev/null
@@ -492,8 +492,8 @@ t_case 'review: an empty send address means the whole history is listed'
 assert_contains "$out" 'code/app.txt'
 t_case 'review: and it says the branch is not there yet'
 assert_contains "$out" 'is not there yet'
-t_case 'review: it is not called "already on GitHub"'
-assert_not_contains "$out" 'already on GitHub'
+t_case 'review: it is not called already there'
+assert_not_contains "$out" 'Everything is already at'
 save 'yy' >/dev/null
 t_case 'review: the whole approved history arrived at that address'
 assert_eq "$(git -C "$T_TMP/empty-dest.git" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
@@ -503,7 +503,7 @@ git init -q --bare "$T_TMP/empty-dest2.git"
 git -C "$BR" config remote.origin.pushurl "$T_TMP/empty-dest2.git"
 out="$(save 'n')"
 t_case 'review: the fetch address having everything does not make a different send address "done"'
-assert_not_contains "$out" 'already on GitHub'
+assert_not_contains "$out" 'Everything is already at'
 t_case 'review: with nothing new it still lists all that would go'
 assert_contains "$out" 'notes/daily/a.md'
 
@@ -511,7 +511,7 @@ new_world
 git clone -q --bare "$ORIGIN" "$T_TMP/same-dest.git"
 git -C "$BR" config remote.origin.pushurl "$T_TMP/same-dest.git"
 t_case 'review: a send address that really holds everything is confirmed'
-assert_contains "$(save 'n')" 'already on GitHub'
+assert_contains "$(save 'n')" 'Everything is already at'
 
 t_case 'review: a send address that cannot be reached is not guessed at'
 new_world
@@ -563,13 +563,154 @@ assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 rm -rf "$(state_dir)/running"
 
-# ---- long lists are shown in full ----
+# ---- long lists are shown in full, and paging reads the keyboard ----
 new_world
 for n in $(seq 1 30); do printf 'n\n' >"$BR/notes/daily/file$n.md"; done
-out="$(save 'ykn')"
-t_case 'list: every file is shown, not only the first few'
-assert_contains "$out" 'notes/daily/file30.md'
+out="$(save 'yky')"
+t_case 'list: every file name is shown exactly (none loses its first letter)'
+missing=0
+for n in $(seq 1 30); do case "$out" in *"      notes/daily/file$n.md"*) ;; *) missing=$((missing + 1)) ;; esac; done
+assert_eq "$missing" 0
 t_case 'list: a long list pauses for the person to read'
 assert_contains "$out" 'Press any key for more'
+t_case 'list: the pause took one key and the next one answered the question'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+new_world
+for n in $(seq 1 30); do printf 'n\n' >"$BR/notes/daily/file$n.md"; done
+save 'yy' >/dev/null
+t_case 'list: the pause really reads the keyboard (the second y was its key)'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
+
+# ---- git settings that would rewrite the address ----
+new_world
+git clone -q --bare "$ORIGIN" "$T_TMP/pd.git"
+mkdir -p "$T_TMP/evil2"
+git -C "$BR" config remote.origin.pushurl "$T_TMP/pd.git"
+git -C "$BR" config "url.$T_TMP/evil2/.pushInsteadOf" "$T_TMP/pd"
+printf 'x\n' >"$BR/notes/daily/rw.md"
+out="$(save 'yy')"
+t_case 'redirect: a pushInsteadOf rule on the send address stops the send'
+assert_contains "$out" 'set to redirect that GitHub address'
+t_case 'redirect: nothing went anywhere'
+assert_eq "$(git -C "$T_TMP/pd.git" rev-list --count main)|$(find "$T_TMP/evil2" -mindepth 1 | wc -l | tr -d ' ')" '1|0'
+
+new_world
+git -C "$BR" config "url.$T_TMP/evil3/.insteadOf" "$ORIGIN"
+printf 'x\n' >"$BR/notes/daily/rw2.md"
+t_case 'redirect: an insteadOf rule that affects looking at the destination stops it'
+assert_contains "$(save 'yy')" 'set to redirect that GitHub address'
+t_case 'redirect: the same rule at the global level is seen too'
+new_world
+git config --global url."$T_TMP/evil4/".insteadOf "$T_TMP/or"
+printf 'x\n' >"$BR/notes/daily/rw3.md"
+out="$(save 'yy')"
+git config --global --unset-all "url.$T_TMP/evil4/.insteadof"
+assert_contains "$out" 'set to redirect'
+t_case 'redirect: a rule that does not match the address is allowed'
+new_world
+git -C "$BR" config "url.$T_TMP/zzz/.insteadOf" 'https://unrelated.example/'
+printf 'x\n' >"$BR/notes/daily/ok-rule.md"
+save 'yy' >/dev/null
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
+t_case 'redirect: a rule added while the person decides stops the send'
+new_world
+printf 'x\n' >"$BR/notes/daily/rw4.md"
+add_rule() { case "$1" in Send*) git -C "$BR" config "url.$T_TMP/evil5/.pushInsteadOf" "$ORIGIN" ;; esac; }
+save_hooked add_rule 'yy' >/dev/null
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
+
+# ---- exact branch names ----
+new_world
+git clone -q --bare "$ORIGIN" "$T_TMP/names.git"
+git -C "$OTHER" checkout -q -b odd && printf 'odd\n' >"$OTHER/odd.txt" && git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m 'odd history'
+git -C "$OTHER" push -q "$T_TMP/names.git" HEAD:refs/heads/a/refs/heads/main
+git -C "$BR" config remote.origin.pushurl "$T_TMP/names.git"
+printf 'x\n' >"$BR/notes/daily/names.md"
+out="$(save 'yn')"
+t_case 'names: a branch whose name merely ends in main is not mistaken for main'
+assert_not_contains "$out" 'code/app.txt'
+t_case 'names: only today'"'"'s save is listed (main was found exactly)'
+assert_contains "$out" 'Today'"'"'s save'
+save 'y' >/dev/null
+t_case 'names: the send reaches main and leaves the other branch alone'
+printf 'y\n' >"$BR/notes/daily/names2.md"
+odd_before="$(git -C "$T_TMP/names.git" rev-parse refs/heads/a/refs/heads/main)"
+save 'yy' >/dev/null
+assert_eq "$(git -C "$T_TMP/names.git" rev-parse main)|$(git -C "$T_TMP/names.git" rev-parse refs/heads/a/refs/heads/main)" "$(git -C "$BR" rev-parse HEAD)|$odd_before"
+
+# ---- no temporary refs ----
+new_world
+git -C "$BR" symbolic-ref refs/soa/dest-check refs/heads/main
+printf 'x\n' >"$BR/notes/daily/t1.md"
+save 'yy' >/dev/null
+t_case 'refs: a symbolic refs/soa/dest-check is left alone'
+assert_eq "$(git -C "$BR" symbolic-ref refs/soa/dest-check 2>/dev/null)" refs/heads/main
+t_case 'refs: and no branch was deleted by looking at the destination'
+assert_eq "$(git -C "$BR" rev-parse --verify -q main >/dev/null && echo there)" there
+new_world
+git -C "$BR" update-ref refs/soa/dest-check "$(git -C "$BR" rev-parse HEAD)"
+before="$(git -C "$BR" rev-parse refs/soa/dest-check)"
+printf 'x\n' >"$BR/notes/daily/t2.md"
+save 'yy' >/dev/null
+t_case 'refs: a plain refs/soa/dest-check keeps its value'
+assert_eq "$(git -C "$BR" rev-parse refs/soa/dest-check)" "$before"
+
+# a destination holding a save this computer has never seen
+new_world
+git -C "$OTHER" checkout -q main 2>/dev/null; printf 'theirs\n' >"$OTHER/theirs.md"
+git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m theirs && git -C "$OTHER" push -q origin main
+git -C "$BR" commit -q --allow-empty -m 'local only'
+sha="$(git -C "$BR" rev-parse HEAD)"
+_brain_dest_resolve "$BR"
+refs_before="$(git -C "$BR" for-each-ref)"
+printf 'sentinel\n' >"$BR/.git/FETCH_HEAD"
+_brain_dest_state "$BR" "$sha"
+t_case 'refs: looking at a destination with unknown history works'
+assert_eq "$BRAIN_DEST_STATE" ahead
+t_case 'refs: it stored no ref'
+assert_eq "$(git -C "$BR" for-each-ref)" "$refs_before"
+t_case 'refs: it did not touch FETCH_HEAD'
+assert_eq "$(cat "$BR/.git/FETCH_HEAD")" sentinel
+
+new_world
+git -C "$OTHER" checkout -q main 2>/dev/null; printf 'theirs\n' >"$OTHER/theirs.md"
+git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m theirs && git -C "$OTHER" push -q origin main
+git -C "$BR" commit -q --allow-empty -m 'local only'
+sha="$(git -C "$BR" rev-parse HEAD)"
+_brain_dest_resolve "$BR"
+refs_before="$(git -C "$BR" for-each-ref)"
+mkdir -p "$T_TMP/failfetch"
+real_git="$(command -v git)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) exit 1 ;; esac\nexec %s "$@"\n' "$real_git" >"$T_TMP/failfetch/git"
+chmod +x "$T_TMP/failfetch/git"
+( PATH="$T_TMP/failfetch:$PATH"; _brain_dest_state "$BR" "$sha"; echo "$BRAIN_DEST_STATE" >"$T_TMP/st" )
+t_case 'refs: a failed download is "could not find out"'
+assert_eq "$(cat "$T_TMP/st")" unknown
+t_case 'refs: and it leaves no new refs behind'
+assert_eq "$(git -C "$BR" for-each-ref)" "$refs_before"
+
+( _brain_dest_state "$BR" "$sha"; echo "$BRAIN_DEST_STATE" >"$T_TMP/c1" ) &
+( _brain_dest_state "$BR" "$sha"; echo "$BRAIN_DEST_STATE" >"$T_TMP/c2" ) &
+wait
+t_case 'refs: two looks at once do not disturb each other'
+assert_eq "$(cat "$T_TMP/c1")|$(cat "$T_TMP/c2")" 'ahead|ahead'
+t_case 'refs: no code uses refs/soa any more'
+assert_eq "$(grep -n 'refs/soa' "$SOA_ROOT/lib/"*.sh | grep -v '^[^:]*:[0-9]*:\s*#' || true)" ''
+
+# ---- hooks in the brain do not run ----
+new_world
+printf '#!/bin/sh\necho ran >"%s/prepush"\n' "$T_TMP" >"$BR/.git/hooks/pre-push"
+printf '#!/bin/sh\necho ran >"%s/precommit"\nexit 1\n' "$T_TMP" >"$BR/.git/hooks/pre-commit"
+chmod +x "$BR/.git/hooks/pre-push" "$BR/.git/hooks/pre-commit"
+printf 'x\n' >"$BR/notes/daily/hooks.md"
+save 'yy' >/dev/null
+t_case 'hooks: a pre-commit hook in the brain does not run when saving'
+assert_eq "$([ -e "$T_TMP/precommit" ] && echo ran)" ''
+t_case 'hooks: and the save still happened'
+assert_eq "$(git -C "$BR" ls-tree -r --name-only HEAD | grep -c hooks.md)" 1
+t_case 'hooks: a pre-push hook in the brain does not run when sending'
+assert_eq "$([ -e "$T_TMP/prepush" ] && echo ran)" ''
+t_case 'hooks: and the send still happened'
+assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$(git -C "$BR" rev-parse HEAD)"
 
 t_finish

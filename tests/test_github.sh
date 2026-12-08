@@ -332,7 +332,7 @@ fresh_home; keys '3' | brain_link_step >/dev/null
 out="$(keys '0' | brain_settings)"
 assert_contains "$out" "$HOME/Work/brain"
 t_case 'settings: says GitHub is not used for a local brain'
-assert_contains "$out" 'Kept on GitHub: no'
+assert_contains "$out" 'Set to send to: nowhere'
 t_case 'settings: check my folders adds a missing one'
 rm -rf "$HOME/Work/brain/memory"
 keys '2y0' | brain_settings >/dev/null
@@ -428,7 +428,7 @@ assert_contains "$(gh_calls)" '--private'
 t_case 'online: afterwards the brain is linked for later saves'
 assert_eq "$(git -C "$HOME/Work/brain" rev-parse --abbrev-ref 'main@{u}')" 'origin/main'
 t_case 'online: a brain that already has a copy is left alone'
-assert_contains "$(brain_make_online_copy)" 'already has a copy'
+assert_contains "$(brain_make_online_copy)" 'Everything is already at'
 t_case 'online: signed out, it offers to sign in first'
 fresh_home; keys '3' | brain_link_step >/dev/null
 assert_contains "$(keys 'n' | brain_make_online_copy)" 'sign in to GitHub first'
@@ -526,6 +526,19 @@ git -C "$BRN" config user.name 'Brain Only'
 out="$(keys '2Other\nn' | setup_git_name_change)"
 assert_contains "$out" 'keeps its own name'
 
+t_case 'online: it says private only when GitHub says so'
+local_brain
+out="$(keys '\ny' | STUB_GH_PUBLIC=1 brain_make_online_copy)"
+assert_contains "$out" 'could not confirm it is private'
+t_case 'online: and does not claim it then'
+assert_not_contains "$out" 'empty private copy'
+t_case 'settings: a configured address is shown as where it will be sent, not as a GitHub copy'
+local_brain
+git -C "$BRN" remote add origin "$T_TMP/somewhere.git"
+out="$(keys '0' | brain_settings)"
+assert_contains "$out" "Set to send to: $T_TMP/somewhere.git"
+t_case 'settings: it does not claim GitHub'
+assert_not_contains "$out" 'Kept on GitHub'
 t_case 'online: Brain settings offers it'
 assert_contains "$(keys '0' | brain_settings)" 'Make a private copy on GitHub'
 

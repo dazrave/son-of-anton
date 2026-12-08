@@ -20,6 +20,7 @@ case "${1:-} ${2:-}" in
         signed || exit 1
         if [ -f "$home/repos.json" ]; then cat "$home/repos.json"; else echo '[]'; fi
         exit 0 ;;
+    'repo view') signed || exit 1; if [ "${STUB_GH_PUBLIC:-0}" = 1 ]; then echo false; else echo true; fi; exit 0 ;;
     'repo clone')
         signed || exit 1
         repo="${3:?}"; dest="${4:?}"
