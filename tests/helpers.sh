@@ -20,7 +20,7 @@ t_sandbox() {
     export TMPDIR="$T_TMP/tmp"
     export HOME="$T_TMP/home"
     mkdir -p "$HOME/Work" "$T_TMP/bin"
-    export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
     unset SOA_CONFIG_DIR SOA_STATE_DIR CLAUDE_CONFIG_DIR CODEX_HOME
     export SOA_FAST=1 NO_COLOR=1 SOA_INPUT=pipe LC_ALL=C.UTF-8
     export STUB_LOG="$T_TMP/stub.log"

@@ -165,6 +165,8 @@ _session_child() {
         exit 75
     fi
     cd "$SOA_CMD_CWD" || exit 1
+    # This chat's own test folder (set up here, in the chat's own process).
+    declare -F scratch_enter >/dev/null && scratch_enter "$ai" "$SOA_CMD_CWD"
     [ -z "$stdin_file" ] || exec <"$stdin_file"
     [ -z "$stdout_file" ] || exec >"$stdout_file"
     # A saved key (if any) is added by the keys lane; core never touches it.
@@ -232,6 +234,7 @@ session_after() {
         1) ui_tick "Nice work. 1 note changed in your brain." ;;
         *) ui_tick "Nice work. $n notes changed in your brain." ;;
     esac
+    if declare -F scratch_chat_ended >/dev/null; then scratch_chat_ended; fi
 }
 
 # pair_notes MAIN SECOND: before a pair-up starts, say plainly what each AI
