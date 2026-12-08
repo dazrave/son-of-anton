@@ -50,6 +50,10 @@ source "$SOA_ROOT/lib/selftest.sh" || exit 1
 soa_load_libs || exit 1
 ui_init
 
+# A sign-in set that is named but not there stops everything, in one line that
+# stays on screen: the other sign-ins are never used in its place.
+signin_set_require || exit 2
+
 if [ "${1:-}" = second-opinion ]; then
     shift
     soa_opinion_main "$@"
@@ -98,5 +102,4 @@ if [ "$setup_only" = 1 ]; then
     exit $?
 fi
 
-signin_set_warn
 soa_start "$no_update"

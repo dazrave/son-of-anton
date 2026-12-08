@@ -73,13 +73,10 @@ signin_set_select() {
     export SOA_SIGNIN_SET="$id"
 }
 
-# Interactive start: one plain warning, then the default is used.
-signin_set_warn() {
-    signin_set_problem || return 0
-    ui_warn "I could not find the sign-in set you asked for, so I am using this computer's sign-ins."
-}
-
-# `soa second-opinion` and `soa msg`: refuse rather than use other accounts.
+# Every route (menu, chats, resume, helpers, pair-ups, msg, second-opinion,
+# setup, sign-in, key save) calls this first: a set that is named but not
+# there is refused, and nothing starts. The other sign-ins are never used in
+# its place.
 signin_set_require() {
     signin_set_problem || return 0
     printf "I could not find the sign-in set you asked for, so I did not start. I never switch to other sign-ins on my own.\n" >&2
@@ -88,8 +85,11 @@ signin_set_require() {
 
 # Where the current set keeps its keys and routes (the config folder itself
 # for the default set, so the default's files stay exactly where they were).
+# A named set that is not there gives a place that cannot exist, so nothing
+# is read from or written to the default's files in its place.
 signin_files_dir() {
     local set
+    if signin_set_problem; then printf '/dev/null/missing-sign-in-set\n'; return 0; fi
     set="$(signin_set_current)"
     if [ -n "$set" ]; then signin_set_path "$set"; else config_dir; fi
 }
@@ -268,6 +268,7 @@ signin_apply() {
 signin_call() {
     local ai="$1"
     shift
+    signin_set_require || return 1
     if [ -z "$(signin_set_current)" ] || ! signin_ai_separate "$ai"; then "$@"; return; fi
     ( signin_apply "$ai" || exit 1; "$@" )
 }

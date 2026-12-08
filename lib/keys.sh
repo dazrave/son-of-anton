@@ -157,6 +157,7 @@ keys_set() { _keys_quiet _keys_set "$@"; }
 # anything is saved, so a bad paste can never replace a good key.
 _keys_set() {
     local name="$1" shape="${2:-}" value='' extra='' more=0
+    signin_set_require || return 1
     keys_name_ok "$name" || { printf 'That is not a valid name for a saved key.\n' >&2; return 1; }
     printf '  Paste or type your key on one line. It will not be shown.\n  > ' >&2
     IFS= read -rs value || [ -n "$value" ] || { printf '\n' >&2; return 1; }
@@ -189,6 +190,7 @@ _keys_set() {
 # keys_remove NAME: status 1 when there was no such key.
 keys_remove() { _keys_quiet _keys_remove "$@"; }
 _keys_remove() {
+    signin_set_require || return 1
     keys_name_ok "$1" || return 1
     _keys_get "$1" >/dev/null || return 1
     soa_with_lock config 10 _kv_write "$(keys_file)" "$1" ''
@@ -314,6 +316,7 @@ _routes_get() {
 
 routes_set() { _keys_quiet _routes_set "$@"; }
 _routes_set() {
+    signin_set_require || return 1
     _routes_ai_ok "$1" && _routes_route_ok "$2" || return 1
     soa_with_lock config 10 _kv_write "$(routes_file)" "$1" "$2"
 }
@@ -321,6 +324,7 @@ _routes_set() {
 # routes_clear AI: forget the choice (back to "none chosen").
 routes_clear() { _keys_quiet _routes_clear "$@"; }
 _routes_clear() {
+    signin_set_require || return 1
     _routes_ai_ok "$1" || return 1
     soa_with_lock config 10 _kv_write "$(routes_file)" "$1" ''
 }

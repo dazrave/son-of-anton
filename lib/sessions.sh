@@ -176,6 +176,7 @@ _session_child() {
     local ai="$1" stdin_file="$2" stdout_file="$3"
     # A non-default sign-in set is applied here, in this chat's own process
     # only. If the AI cannot be named, nothing starts (never the default).
+    signin_set_require || exit 2
     if [ -n "$(signin_set_current)" ]; then
         [ -n "$SOA_CMD_AI" ] && signin_apply "$SOA_CMD_AI" || exit 1
     fi
