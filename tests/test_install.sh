@@ -994,7 +994,7 @@ t_cleanup
 # "config-manager --add-repo" did not exist). The stub writes its second line
 # late, so a reader that has already left it gets a broken pipe.
 mk_world; mk_pm dnf; mk_sudo
-EXTRA_ENV=(PM_VERSION='dnf5 version 5.4.6.0' PM_VERSION_MORE='dnf5 plugin API version 2.0')
+EXTRA_ENV=(PM_VERSION='dnf5 version 5.4.6' PM_VERSION_MORE='dnf5 plugin API version 2.0')
 answers y
 run_install --no-start
 t_case 'dnf5 with a multi-line --version: still treated as dnf5 (addrepo, not --add-repo)'

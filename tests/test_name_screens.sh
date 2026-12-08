@@ -133,8 +133,11 @@ setup_wizard_ai_step() { return 0; }
 setup_shortcut_step() { return 0; }
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
-t_case 'wizard: input that ends on the name step does not loop (it finishes)'
-assert_rc "$rc" 0
+t_case 'wizard: input that ends on the name step does not loop (it stops: the stopped line, exit 1, not marked done)'
+assert_rc "$rc" 1
+assert_contains "$out" 'Setup was stopped before it finished.'
+assert_not_contains "$out" 'All set.'
+assert_eq "$(config_get SETUP_DONE)" 'no'
 t_case 'wizard: the step is shown once and the question is asked once'
 assert_eq "$(printf '%s' "$out" | grep -c 'What to call it')-$(printf '%s' "$out" | grep -c 'What would you like to call it?')" '1-1'
 t_case 'wizard: nothing was written for the name'

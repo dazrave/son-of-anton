@@ -347,12 +347,14 @@ setup_github_step() { return 0; }
 brain_link_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
 setup_shortcut_step() { return 0; }
+name_setup_step() { return 0; }
 config_set BRAIN_DIR "$BR"
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
-t_case 'wizard: input that ends on this step does not loop (it finishes)'
-assert_rc "$rc" 0
-t_case 'wizard: and it shows this step once, then carries on'
+t_case 'wizard: input that ends on this step does not loop (it stops: exit 1, the stopped line)'
+assert_rc "$rc" 1
+assert_contains "$out" 'Setup was stopped before it finished.'
+t_case 'wizard: and it shows this step once'
 assert_eq "$(printf '%s' "$out" | grep -c 'How your AI talks')" '1'
 t_case 'wizard: nothing was written for the brain'
 assert_eq "$(dump)" "$(printf 'A=1\n<end>')"
