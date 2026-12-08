@@ -38,6 +38,7 @@ printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/xterm"; chmod +x "$T_TMP/bin/xterm"
 setup_git_name_step() { return 0; }
 setup_github_step() { return 0; }
 brain_link_step() { return 0; }
+talk_setup_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
 config_set BRAIN_NAME 'Wiring notes'
 mkdir -p "$HOME/Desktop"
