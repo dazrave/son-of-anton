@@ -452,6 +452,11 @@ out="$(fx_run)"; rc=$?
 git -C "$decoy_co" reset -q --hard HEAD~1
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_movebranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 
+t_case 'runner: a test file started by the runner has INT and QUIT at their defaults (a child sent INT dies of it)'
+fx_reset; fx_test sigdefault 'bash -c "kill -INT \$\$; sleep 1; echo survived" >"$T_TMP/sig.out" 2>&1; echo "int-rc=$?" >"$T_TMP/sig.rc"; bash -c "kill -QUIT \$\$; sleep 1; echo survived" >>"$T_TMP/sig.out" 2>&1; echo "quit-rc=$?" >>"$T_TMP/sig.rc"; if grep -q survived "$T_TMP/sig.out"; then echo "FAIL signals were ignored: $(cat "$T_TMP/sig.rc")"; fi'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" != *'signals were ignored'* ]] && t_ok || t_bad "rc $rc: $out"
+
 # ---- what a test file leaves running --------------------------------------------------
 t_case 'guard: a process left running in a sandbox fails that file, names the process and is stopped'
 fx_reset; fx_test leaker '( setsid sleep 47 </dev/null >/dev/null 2>&1 & )'

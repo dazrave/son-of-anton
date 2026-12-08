@@ -176,6 +176,21 @@ runner_leftovers() {
     done
 }
 
+# default_signals COMMAND...: run COMMAND with INT and QUIT at their defaults.
+# The test file is started from a background subshell (so the runner can pass
+# signals on), and a background job begins with INT ignored, which nothing
+# inside it can undo with trap. A test file must see the same dispositions as
+# when it is run directly.
+default_signals() {
+    if command -v perl >/dev/null 2>&1; then
+        perl -e '$SIG{INT} = "DEFAULT"; $SIG{QUIT} = "DEFAULT"; exec @ARGV or exit 127' -- "$@"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGQUIT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+    else
+        "$@"
+    fi
+}
+
 # kill_leftovers: stop what runner_leftovers lists, by pid (TERM, then KILL).
 kill_leftovers() {
     local line pids=() p i live
@@ -575,7 +590,7 @@ while IFS= read -r t; do
     # Run from the run folder, not from the checkout, so a stray relative path
     # in a test cannot land in the checkout. Output is read as it arrives, so a
     # signal reaches the runner at once.
-    exec {tfd}< <(cd "$RUN_DIR" || exit 99; bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
+    exec {tfd}< <(cd "$RUN_DIR" || exit 99; default_signals bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
     test_pid=$!
     out=''
     while IFS= read -r -u "$tfd" line; do out+="$line"$'\n'; done
