@@ -224,6 +224,31 @@ official native installer `https://claude.ai/install.sh` (downloaded to a
 temp file, then `bash` it); Codex `npm install -g @openai/codex@latest`.
 Update: `claude update`, `codex update`.
 
+Sign-in routes for Claude and Codex (A14), evidence in the header of each
+provider and in `tests/fixtures/vendor-help/claude-2.1.339-help.txt` and
+`codex-0.174.0-help.txt` (a test checks every emitted flag against them).
+Both declare `sign_in_methods` (`account`, `key`, `existing`), `ambient_key_env`
+and `sign_in [METHOD]`. **With no route recorded, nothing changes**: `signed_in`
+is still `claude auth status` / `codex login status`, the command is the same,
+the environment is untouched, no question and no refusal (tests in
+`tests/test_provider_claude_routes.sh` and `test_provider_codex_routes.sh`).
+
+| | Claude | Codex |
+|---|---|---|
+| account | `claude auth login --claudeai` (a Claude plan) | `codex login` (a ChatGPT plan) |
+| key | the launcher keeps `ANTHROPIC_API_KEY` (`key_env`), handed over by `keys_run_with`; Claude has no standard-input or prompt way to take a key | `codex login --with-api-key`, key on standard input, kept by Codex itself (no `key_env`; one login, so it asks before replacing an existing one) |
+| existing | counts as signed in without checking; environment untouched | the same |
+| `signed_in` | key: a key of plain shape in the environment or saved; account / none: `claude auth status` | account / key / none: `codex login status` (it cannot tell a key login from an account login; not verified) |
+| removed from the child on `account` and `key` | `ANTHROPIC_API_KEY` (not on `key`), `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID` | `OPENAI_API_KEY`, `CODEX_API_KEY` |
+| refused at start (and at sign-in) | account: `apiKeyHelper` or an env block setting a key, token, cloud switch, long-lived token or profile; key: an env block setting a token, cloud switch or another key. Looked at: user settings (`CLAUDE_CONFIG_DIR` aware), project `.claude/settings.json` and `.local.json`. Unreadable or non-JSON settings, or no `jq`, also refuse | `forced_login_method` in `<CODEX_HOME>/config.toml` that disagrees (`api` on account, `chatgpt` on key); an unreadable file or an unclear value also refuses |
+
+The route applies to second opinions too (they start through `keys_run_with`).
+Not verified, so not relied on: managed (organisation) Claude settings, a
+declined "use this key?" answer, a key saved by Claude's own `/login`, Codex
+settings from a project folder or a system file, which Codex credential wins
+when a login and a key variable are both present, and whether a free plan
+works for either.
+
 Past chats: Claude keeps `~/.claude/projects/<DIR with every
 non-alphanumeric changed to ->/<id>.jsonl` (honours `CLAUDE_CONFIG_DIR`).
 Codex keeps `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` whose first line

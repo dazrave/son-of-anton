@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Every option the Gemini, Grok and Antigravity providers put on a command line
+# Every option the Claude, Codex, Gemini, Grok and Antigravity providers put on a command line
 # must appear in the captured official `--help` of the release they were
 # checked against (tests/fixtures/vendor-help/). The captures hold no secrets
 # and no personal paths. Anything not in a capture is refused by the provider.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
-cp "$SOA_ROOT/providers/"{gemini,grok,antigravity}.sh "$T_TMP/providers/"
+cp "$SOA_ROOT/providers/"{claude,codex,gemini,grok,antigravity}.sh "$T_TMP/providers/"
 unset SOA_EXTRA_LIB GEMINI_API_KEY XAI_API_KEY
 t_load
 FX="$TESTS_DIR/fixtures/vendor-help"
@@ -66,10 +66,10 @@ check() { # AI CAPTUREFILE...
 
 t_case 'captures exist for every tool and carry the version in the file name'
 ok=1
-for f in gemini-0.72.1-help.txt grok-2.0.15-unified-help.txt grok-1.0.106-help.txt agy-1.5.25-help.txt grok-2.0.15-unified-login-help.txt; do [ -s "$FX/$f" ] || ok=0; done
+for f in claude-2.1.339-help.txt codex-0.174.0-help.txt gemini-0.72.1-help.txt grok-2.0.15-unified-help.txt grok-1.0.106-help.txt agy-1.5.25-help.txt grok-2.0.15-unified-login-help.txt; do [ -s "$FX/$f" ] || ok=0; done
 [ "$ok" = 1 ] && t_ok || t_bad 'a capture is missing'
 t_case 'no capture holds a personal path, an address or a key'
-bad="$(grep -lE '/home/|/mnt/|@[a-z0-9-]+\.[a-z]|AIza|xai-[A-Za-z0-9]{16}' "$FX"/* 2>/dev/null | tr '\n' ' ')"
+bad="$(grep -lE '/home/|/mnt/|@[a-z0-9-]+\.[a-z]|AIza|xai-[A-Za-z0-9]{16}|(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16}|sk-ant-' "$FX"/* 2>/dev/null | tr '\n' ' ')"
 assert_eq "$bad" ''
 t_case 'git diff --check is clean for every capture (no trailing space, no extra blank lines)'
 bad=''
@@ -81,6 +81,62 @@ t_case 'grok: every flag it emits is in the captured help (stock and unified bui
 assert_eq "$(check grok grok-2.0.15-unified-help.txt grok-1.0.106-help.txt)" ''
 t_case 'antigravity: every flag it emits is in the captured help'
 assert_eq "$(check antigravity agy-1.5.25-help.txt)" ''
+# Claude and Codex: every action, so resume, second opinion and the sign-in
+# routes are covered, on every route (a route can add or refuse a flag).
+gather_core() {
+    local ai="$1" careful action dir="$T_TMP" id
+    local uuid=11111111-2222-4333-8444-555555555555
+    for careful in ask go; do
+        for action in new carry_on resume second_opinion; do
+            id=''; [ "$action" = resume ] && id="$uuid"
+            provider_call "$ai" command "$action" "$careful" '' "$dir" "$id" 'hi' "$dir/extra" >/dev/null 2>&1 \
+                && printf '%s\n' "${SOA_CMD[@]}"
+            provider_call "$ai" command "$action" "$careful" '' "$dir" "$id" - >/dev/null 2>&1 \
+                && printf '%s\n' "${SOA_CMD[@]}"
+        done
+    done
+    provider_call "$ai" command new ask '' "$dir" "$uuid" 'hi' >/dev/null 2>&1 && printf '%s\n' "${SOA_CMD[@]}"
+}
+check_core() { # AI CAPTUREFILE
+    local ai="$1" flag missing='' route sub
+    sub="$(mktemp "$T_TMP/core.XXXXXX")"
+    for route in none account key existing; do
+        if [ "$route" = none ]; then rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; else routes_set "$ai" "$route"; fi
+        gather_core "$ai" >>"$sub"
+    done
+    rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+    [ "$(wc -l <"$sub")" -ge 20 ] || missing+='NOTHING-GATHERED '
+    while IFS= read -r flag; do
+        [ -n "$flag" ] || continue
+        in_capture "$2" "$flag" || missing+="$flag "
+    done < <(mapfile -t all <"$sub"; flags_of "${all[@]}" | sort -u)
+    printf '%s' "$missing"
+}
+# Words that are subcommands, not flags: each must be a command in the capture.
+t_case 'claude: every flag it emits (every action and route) is in the captured help'
+assert_eq "$(check_core claude claude-2.1.339-help.txt)" ''
+t_case 'codex: every flag it emits (every action and route) is in the captured help'
+assert_eq "$(check_core codex codex-0.174.0-help.txt)" ''
+t_case 'claude and codex: the flag finder sees flags (not passing on an empty set)'
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
+mapfile -t sample < <(gather_core codex)
+[ "$(flags_of "${sample[@]}" | sort -u | wc -l)" -ge 5 ] && t_ok || t_bad 'too few flags found'
+t_case 'claude: sign-in flags and subcommands used by the routes are in the capture (auth login --claudeai, auth status)'
+ok=1
+for w in --claudeai --console; do in_capture claude-2.1.339-help.txt "$w" || ok=0; done
+grep -q '^Usage: claude auth login' "$FX/claude-2.1.339-help.txt" && grep -q '^Usage: claude auth status' "$FX/claude-2.1.339-help.txt" || ok=0
+[ "$ok" = 1 ] && t_ok || t_bad 'missing'
+t_case 'claude: the capture shows auth login has no way to be given a key (so none is used)'
+! sed -n '/^\$ claude auth login --help/,/^\$ claude auth logout/p' "$FX/claude-2.1.339-help.txt" | grep -Eqi 'stdin|api-key|--key|token'; assert_rc $? 0
+t_case 'codex: the sign-in subcommands and flag used by the routes are in the capture (login, login status, --with-api-key, exec, resume)'
+ok=1
+in_capture codex-0.174.0-help.txt --with-api-key || ok=0
+for w in '^Usage: codex login \[OPTIONS\]' '^Usage: codex login status' '^Usage: codex exec' '^Usage: codex resume' '^Usage: codex mcp list'; do
+    grep -Eq -- "$w" "$FX/codex-0.174.0-help.txt" || ok=0
+done
+[ "$ok" = 1 ] && t_ok || t_bad 'missing'
+t_case 'codex: the capture says --with-api-key reads the key from standard input'
+grep -q 'Read the API key from stdin' "$FX/codex-0.174.0-help.txt"; assert_rc $? 0
 t_case 'the flag finder really finds flags (it is not passing on an empty set)'
 mapfile -t sample < <(gather antigravity)
 [ "$(flags_of "${sample[@]}" | sort -u | wc -l)" -ge 3 ] && t_ok || t_bad 'too few flags found'

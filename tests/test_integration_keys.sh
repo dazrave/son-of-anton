@@ -202,6 +202,97 @@ out="$(soa_opinion_main --ai gemini --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
 t_case 'second opinion: an AI that cannot give one is refused and never started'
 [ "$rc" -ne 0 ] && assert_eq "$(t_stub_log)" '' || t_bad "rc $rc"
 
+# ---- second opinion from a core AI follows its chosen route ---------------
+# Claude keeps its key in the launcher (ANTHROPIC_API_KEY); Codex keeps its own.
+CKEY='sk-ant-TESTKEYONLYFORTHISTEST0123456789'
+cat >"$T_TMP/bin/claude" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
+    auth) [ "${2:-}" = status ] && exit 0 ;;
+esac
+{
+    echo "BIN=claude"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    for v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_USE_BEDROCK; do
+        [ -n "${!v:-}" ] && echo "ENVSET=$v"
+    done
+    echo "END"
+} >>"$STUB_LOG"
+cat >/dev/null
+echo 'CLAUDE SECOND ANSWER'
+exit 0
+EOS
+chmod +x "$T_TMP/bin/claude"; hash -r
+reset
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY OPENAI_API_KEY
+routes_set claude key
+save_key ANTHROPIC_API_KEY "$CKEY"
+rm -f "$HOME/Work/brain/handoff/OPINION-brain.md"
+out="$(ANTHROPIC_AUTH_TOKEN=shellvalue CLAUDE_CODE_USE_BEDROCK=1 soa_opinion_main --ai claude --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
+t_case 'second opinion, Claude on the key route: the command finished well'
+assert_rc "$rc" 0
+t_case 'second opinion, Claude on the key route: Claude really ran, read-only, with -p'
+assert_contains "$(t_stub_log)" 'ARG=-p'
+assert_contains "$(t_stub_log)" 'ARG=--restricted'
+t_case 'second opinion, Claude on the key route: the answer was shown and saved in the brain'
+assert_contains "$out" 'CLAUDE SECOND ANSWER'
+assert_contains "$(cat "$HOME/Work/brain/handoff/OPINION-brain.md" 2>/dev/null)" 'CLAUDE SECOND ANSWER'
+t_case 'second opinion, Claude on the key route: Claude sees the saved key variable'
+assert_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_API_KEY'
+t_case 'second opinion, Claude on the key route: its other key variables were stripped'
+assert_not_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_AUTH_TOKEN'
+assert_not_contains "$(t_stub_log)" 'ENVSET=CLAUDE_CODE_USE_BEDROCK'
+t_case 'second opinion, Claude on the key route: the key is not on screen'
+assert_not_contains "$out" "$CKEY"
+t_case 'second opinion, Claude on the key route: the key is not in argv, logs, history or the brain'
+no_leak "$CKEY"
+assert_eq "$(grep -cF "$CKEY" "$HOME/.local/state/son-of-anton/history.tsv" 2>/dev/null)" '0'
+t_case 'second opinion, Claude on the account route: no key variable is delivered at all'
+routes_set claude account; : >"$STUB_LOG"
+out="$(ANTHROPIC_API_KEY="$CKEY" ANTHROPIC_AUTH_TOKEN=x soa_opinion_main --ai claude --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
+assert_rc "$rc" 0
+assert_not_contains "$(t_stub_log)" 'ENVSET='
+t_case 'second opinion, Claude on the account route: the shell key is not on screen or in the log'
+case "$out" in *"$CKEY"*) t_bad 'key printed' ;; *) no_leak "$CKEY" ;; esac
+t_case 'second opinion, Claude with no route: the environment is untouched (as before)'
+rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"; : >"$STUB_LOG"
+ANTHROPIC_API_KEY="$CKEY" soa_opinion_main --ai claude --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null
+assert_contains "$(t_stub_log)" 'ENVSET=ANTHROPIC_API_KEY'
+t_case 'second opinion, Claude: a settings file that would override the route refuses, and Claude is not started'
+routes_set claude account; mkdir -p "$HOME/.claude"; printf '{"apiKeyHelper":"x"}\n' >"$HOME/.claude/settings.json"
+: >"$STUB_LOG"
+soa_opinion_main --ai claude --ask "$T_TMP/q.md" >/dev/null 2>&1 </dev/null; rc=$?
+[ "$rc" -ne 0 ] && assert_eq "$(t_stub_log)" '' || t_bad "rc $rc"
+rm -f "$HOME/.claude/settings.json"
+t_case 'second opinion, Codex on the key route: Codex own store is used, shell key variables are stripped'
+routes_set codex key; : >"$STUB_LOG"
+cat >"$T_TMP/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --version) echo 'codex-cli 9.9.9'; exit 0 ;;
+    login) exit 0 ;;
+    mcp) [ "${2:-}" = list ] && [ "${3:-}" = --json ] && { echo '[]'; exit 0; }; exit 2 ;;
+esac
+{
+    echo "BIN=codex"
+    for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    for v in OPENAI_API_KEY CODEX_API_KEY; do [ -n "${!v:-}" ] && echo "ENVSET=$v"; done
+    echo "END"
+} >>"$STUB_LOG"
+cat >/dev/null
+echo 'CODEX SECOND ANSWER'
+exit 0
+EOS
+chmod +x "$T_TMP/bin/codex"; hash -r
+out="$(OPENAI_API_KEY="$CKEY" CODEX_API_KEY="$CKEY" soa_opinion_main --ai codex --ask "$T_TMP/q.md" 2>&1 </dev/null)"; rc=$?
+assert_rc "$rc" 0
+assert_contains "$(t_stub_log)" 'ARG=exec'
+assert_not_contains "$(t_stub_log)" 'ENVSET='
+t_case 'second opinion, Codex on the key route: the key is not on screen or in the log'
+case "$out" in *"$CKEY"*) t_bad 'key printed' ;; *) no_leak "$CKEY" ;; esac
+rm -f "$T_TMP/bin/claude" "$T_TMP/bin/codex"; hash -r
+
 # ---- Remove a saved key, from Settings ------------------------------------
 only gemini
 reset
