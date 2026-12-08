@@ -374,23 +374,6 @@ _project_ask_folder() {
 
 # ---- the opening brief --------------------------------------------------
 
-# _brief_fill FILE KEY=VALUE... : like brief_render, but a value can never be
-# read as another key, because each value goes in as a random marker first.
-_brief_fill() {
-    local file="$1" pair text i=0
-    local -a args=() marks=() values=()
-    shift
-    for pair in "$@"; do
-        marks+=("@@soa-$(new_uuid)@@")
-        values+=("${pair#*=}")
-        args+=("${pair%%=*}=${marks[i]}")
-        i=$((i + 1))
-    done
-    text="$(brief_render "$file" "${args[@]}")" || return 1
-    for i in "${!marks[@]}"; do text="${text//"${marks[i]}"/"${values[i]}"}"; done
-    printf '%s\n' "$text"
-}
-
 # PB_BRANCH, PB_CHANGES, PB_COMMITS for a project folder.
 _proj_git_facts() {
     local dir="$1" n out
@@ -417,7 +400,7 @@ project_brief() {
     _project_part "$slug" || return 1
     part="$PB_PART"
     common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
-    _brief_fill "$SOA_ROOT/briefs/project.md" \
+    brief_render "$SOA_ROOT/briefs/project.md" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part"
 }
@@ -444,7 +427,7 @@ _project_part() {
     readme="$(head -n 80 "$page")" || return 1
     notes='(no notes yet)'
     if _proj_file_readable "$notes_file"; then notes="$(tail -n 40 "$notes_file")" || return 1; fi
-    PB_PART="$(_brief_fill "$SOA_ROOT/briefs/project-part.md" "MARK=$mark" \
+    PB_PART="$(brief_render "$SOA_ROOT/briefs/project-part.md" "MARK=$mark" \
         "PROJECT_NAME=$(_fence "$mark" NAME "${PH_NAME:-$slug}")" "PROJECT_DIR=$(_fence "$mark" FOLDER "$dir")" \
         "PAGE_PATH=$page" "NOTES_PATH=$notes_file" "BRANCH=$(_fence "$mark" BRANCH "$PB_BRANCH")" \
         "CHANGES=$(_fence "$mark" CHANGES "$PB_CHANGES")" "COMMITS=$(_fence "$mark" COMMITS "$PB_COMMITS")" \

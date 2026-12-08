@@ -23,7 +23,7 @@ pair_brief() {
         name="$slug"
         flag=" --project $slug"
     fi
-    _brief_fill "$SOA_ROOT/briefs/pair.md" \
+    brief_render "$SOA_ROOT/briefs/pair.md" \
         "AI_NAME=$(provider_call "$main" label)" "SECOND_NAME=$(provider_call "$second" label)" \
         "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part" "ASK_FILE=handoff/ASK-$name.md" \
