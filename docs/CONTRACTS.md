@@ -1127,6 +1127,12 @@ against screens captured from the launcher before this change,
 `tests/fixtures/one-brain/`). The one new row they can see is "Add another
 brain" on the Settings, Brain screen, which is how a second brain is made.
 
+**A brain's folder is never worked out again (review D11).** Once a brain is on the
+list its folder is recorded: the silent migration writes the real folder (links
+resolved, at that moment) into the list and, when `BRAIN_DIR` was empty, into
+`BRAIN_DIR`. Changing the Projects folder in Settings afterwards leaves every brain
+where it is and says "Your brain stays where it is: FOLDER".
+
 **A window is in one brain.** `SOA_WIN_ID` (shell variable) is the brain id this window
 is in; `brains_settle` also exports `SOA_BRAIN=<id>`, so every chat, helper and
 second opinion started from the window inherits it. `brain_dir`, `brain_name` and

@@ -236,21 +236,30 @@ _brains_copy_projects() {
 
 # Under the config lock: the default brain gets a row when it has none.
 _brains_migrate_locked() {
-    local ddir name id first=0
-    brains_default_id >/dev/null && return 0
-    ddir="$(_brains_default_dir)"
+    local ddir name id first=0 raw
+    ddir="$(resolve_path "$(_brains_default_dir)")" || ddir="$(_brains_default_dir)"
+    if brains_default_id >/dev/null; then
+        # A brain on the list is never worked out from the Projects folder again.
+        raw="$(config_read_raw BRAIN_DIR)" || raw=''
+        [ -n "$raw" ] || _config_write_many BRAIN_DIR "$ddir"
+        return 0
+    fi
     [ "${#BRAINS_ID[@]}" -eq 0 ] && first=1
     name="$(_brains_row_name "$(config_get BRAIN_NAME)")"
     id="$(brains_unique_id "$name")"
     BRAINS_ID+=("$id") BRAINS_DIR+=("$ddir") BRAINS_NAME+=("$name")
     _brains_write_rows || return 1
     [ "$first" = 1 ] && _brains_copy_projects "$id"
+    raw="$(config_read_raw BRAIN_DIR)" || raw=''
+    [ -n "$raw" ] || _config_write_many BRAIN_DIR "$ddir"
     return 0
 }
 
 # Silent: a person with one brain sees nothing of this.
 brains_migrate() {
-    brains_default_id >/dev/null && return 0
+    local raw
+    raw="$(config_read_raw BRAIN_DIR)" || raw=''
+    [ -n "$raw" ] && brains_default_id >/dev/null && return 0
     soa_with_lock config 10 _brains_migrate_locked
 }
 

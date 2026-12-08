@@ -111,6 +111,7 @@ settings_projects_home() {
     dir="${UI_ANSWER/#\~/$HOME}"
     case "$dir" in /*) ;; *) ui_warn 'Please give a full folder path, starting with /'; return 0 ;; esac
     config_set PROJECTS_HOME "$dir" && ui_tick "Projects will be kept in $dir"
+    [ -z "$(brain_dir)" ] || ui_note "Your brain stays where it is: $(brain_dir)"
 }
 
 # What each ready AI may do without asking in MODE, in chats and as a second opinion.

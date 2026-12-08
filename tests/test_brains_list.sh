@@ -194,4 +194,24 @@ t_case 'tidy: a project listed in two brains is counted once'
 printf 'pa\t%s\n' "$HOME/Work/pa" >>"$(config_dir)/brains/b/projects.tsv"
 assert_eq "$(_tidy_worktrees 2>&1 | grep -c 'pa-extra')" 1
 
+# ---- a brain on the list never moves with the Projects folder (review D11) -----------
+rm -rf "$(config_dir)"; mkdir -p "$(config_dir)" "$HOME/Elsewhere"
+t_case 'D11: with no brain step done, the brain is first worked out from the Projects folder'
+assert_eq "$(brain_dir)" "$HOME/Work/brain"
+brains_migrate
+t_case 'D11: the silent migration writes the real folder into the list and into BRAIN_DIR'
+assert_eq "$(brains_row my-brain | cut -f1)|$(config_get BRAIN_DIR)" "$HOME/Work/brain|$HOME/Work/brain"
+t_case 'D11: changing the Projects folder leaves the brain where it is and says so in one line'
+printf '%s\n' "$HOME/Elsewhere" >"$T_TMP/k"
+settings_projects_home <"$T_TMP/k" >"$T_TMP/out" 2>&1
+assert_contains "$(cat "$T_TMP/out")" "Your brain stays where it is: $HOME/Work/brain"
+assert_eq "$(config_get PROJECTS_HOME)|$(brain_dir)" "$HOME/Elsewhere|$HOME/Work/brain"
+t_case 'D11: a window settled on that brain also stays put'
+b_window my-brain; config_set PROJECTS_HOME "$HOME/Work"
+assert_eq "$(brain_dir)" "$HOME/Work/brain"
+t_case 'D11: a list that already had a row but an empty BRAIN_DIR is fixed too'
+rm -rf "$(config_dir)"; mkdir -p "$(config_dir)"; b_no_window
+printf 'x\t%s\tX\n' "$HOME/Work/brain" >"$(brains_file)"; brains_migrate
+assert_eq "$(config_get BRAIN_DIR)" "$HOME/Work/brain"
+
 t_finish
