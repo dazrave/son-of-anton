@@ -202,7 +202,7 @@ _brain_note_agents_skills() {
     grep -qF 'skills/' -- "$agents" 2>/dev/null && return 0
     ui_say 'Your AGENTS.md has no line about skills, so saying "grill me" will not work in plain words yet.'
     ui_note 'I have not changed your file. To switch it on, add this line to AGENTS.md yourself, or ask your AI to:'
-    ui_note '  When the person says "grill me" or types /grill-me, follow `skills/grill-me.md`.'
+    ui_note "  When the person says \"grill me\" or types /grill-me, follow \`skills/grill-me.md\`."
     return 0
 }
 
