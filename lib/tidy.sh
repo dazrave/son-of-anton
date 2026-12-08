@@ -3,6 +3,7 @@
 # what else is using space (report only: nothing there is ever deleted).
 
 TIDY_PROBE_WAIT=10
+TIDY_DOCKER="${TIDY_DOCKER:-docker}"
 
 # One line per test folder: name, size, age; "left alone" ones say why.
 _tidy_age() { ui_ago "$(scratch_basis_epoch "$1")"; }
@@ -161,10 +162,10 @@ _tidy_old_tmp() {
 }
 
 _tidy_docker() {
-    command -v docker >/dev/null 2>&1 || return 0
+    command -v "$TIDY_DOCKER" >/dev/null 2>&1 || return 0
     local out line
     ui_say "Docker's own summary:"
-    if out="$(timeout "$TIDY_PROBE_WAIT" docker system df 2>/dev/null)" && [ -n "$out" ]; then
+    if out="$(timeout "$TIDY_PROBE_WAIT" "$TIDY_DOCKER" system df 2>/dev/null)" && [ -n "$out" ]; then
         while IFS= read -r line; do ui_note "  $line"; done <<<"$out"
     else
         ui_note '  Could not measure.'

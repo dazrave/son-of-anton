@@ -162,7 +162,9 @@ mkws "$N1"
 mkdir -p "$root/$N1/sub"
 ( cd "$root/$N1/sub" && exec sleep 60 ) &
 T_HOLDERS+=("$!")
-t_wait_for test "$(readlink "/proc/$!/cwd")" = "$root/$N1/sub"
+sleeper=$!
+cwd_is_set() { [ "$(readlink "/proc/$sleeper/cwd")" = "$root/$N1/sub" ]; }
+t_wait_for cwd_is_set
 scratch_remove "$root/$N1"
 rc=$?
 if [ "$rc" -ne 0 ] && [ -f "$root/$N1/file" ] && [ "$SCRATCH_WHY" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
