@@ -75,26 +75,49 @@ prov_grok_install() {
 #    not confirm"), or
 #  - an API key in XAI_API_KEY that starts "xai-" as the docs show.
 # Signed-out was checked in a throwaway home: no auth.json is created.
+# A key saved by the launcher (lib/keys.sh), if that file is loaded.
+_grok_saved_key() { declare -F keys_get >/dev/null 2>&1 && keys_get XAI_API_KEY 2>/dev/null; }
 _grok_key_ok() { [[ "$1" == xai-* ]] && [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
 
 prov_grok_signed_in() {
     local file="${GROK_HOME:-$HOME/.grok}/auth.json"
     _grok_key_ok "${XAI_API_KEY:-}" && return 0
+    _grok_key_ok "$(_grok_saved_key)" && return 0
     [ -s "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 1
     jq -e 'type == "object" and ([.[] | objects | .key? | strings | select(length > 0)] | length > 0)' "$file" >/dev/null 2>&1 && return 0
     return 1
 }
 
-# `grok login --device-auth` (docs: sign-in for SSH and remote machines)
-# prints a web address and a short code; it works on every setup, including
-# the Windows Linux layer where no browser can open by itself.
+# Routes (https://docs.grok.com/build/overview.md and the tool's own
+# authentication guide):
+#  - account: `grok login --device-auth` (SuperGrok or X Premium Plus plan).
+#    It prints a web address and a short code and works on every setup,
+#    including the Windows Linux layer where no browser can open by itself.
+#  - key: an xAI API key from console.x.ai, read from XAI_API_KEY. `grok
+#    login --help` shows no way to give it a key, so the launcher saves it.
+prov_grok_sign_in_methods() {
+    printf '%s\n' \
+        'account|Sign in with my account|for a SuperGrok or X Premium Plus plan (paid)' \
+        'key|Use a key|pay as you go; you get the key at console.x.ai'
+}
+
+prov_grok_key_env() { printf 'XAI_API_KEY\n'; }
+
+# prov_grok_sign_in [METHOD]: account (default) | key.
 prov_grok_sign_in() {
-    printf 'Grok will show a web address and a short code.\n'
-    printf 'Open that address on any device, type the short code, and sign in.\n'
-    printf 'You need a SuperGrok or X Premium Plus plan.\n'
-    _grok_find
-    grok login --device-auth
+    case "${1:-account}" in
+        account)
+            printf 'Grok will show a web address and a short code.\n'
+            printf 'Open that address on any device, type the short code, and sign in.\n'
+            _grok_find
+            grok login --device-auth ;;
+        key)
+            declare -F keys_set >/dev/null 2>&1 || return 1
+            printf 'Get a key at console.x.ai (it is billed by use), then paste it here.\n'
+            keys_set XAI_API_KEY ;;
+        *) return 1 ;;
+    esac
 }
 
 # `grok update` (https://docs.x.ai/build/overview, "Update").

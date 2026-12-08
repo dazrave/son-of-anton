@@ -233,4 +233,46 @@ export PATH="$T_TMP/bin:/usr/bin:/bin"
 t_case 'missing AI is not installed'
 provider_call grok installed; assert_rc $? 1
 
+export PATH="$T_TMP/bin:$TESTS_DIR/stubs:/usr/local/bin:/usr/bin:/bin"
+SAVEKEY='xai-dummydummydummydummydummy'
+
+# ---- sign-in routes and saved keys
+t_case 'routes: the account suggested first'
+assert_eq "$(provider_call grok sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'account key '
+t_case 'every route line has id, label and a note'
+bad=0; while IFS='|' read -r a b c d; do [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -z "$d" ] || bad=1; done < <(provider_call grok sign_in_methods)
+assert_eq "$bad" '0'
+t_case 'the key route says pay as you go'
+assert_contains "$(provider_call grok sign_in_methods | grep '^key|')" 'pay as you go'
+t_case 'the account route says what plan it needs'
+assert_contains "$(provider_call grok sign_in_methods | grep '^account|')" 'SuperGrok'
+t_case 'the variable the tool reads'
+assert_eq "$(provider_call grok key_env)" 'XAI_API_KEY'
+t_case 'an unknown route is refused'
+provider_call grok sign_in bogus >/dev/null 2>&1; assert_rc $? 1
+t_case 'the key route saves the key with hidden input'
+out="$(printf '%s\n' "$SAVEKEY" | provider_call grok sign_in key 2>&1)"
+assert_not_contains "$out" "$SAVEKEY"
+t_case 'and it is saved under the right name'
+assert_eq "$(keys_get XAI_API_KEY)" "$SAVEKEY"
+t_case 'a saved key counts as signed in'
+provider_call grok signed_in; assert_rc $? 0
+t_case 'a saved key that is too short does not count'
+keys_remove XAI_API_KEY; printf 'abc\n' | keys_set XAI_API_KEY >/dev/null 2>&1
+provider_call grok signed_in; assert_rc $? 1
+keys_remove XAI_API_KEY
+t_case 'after removing the key it is signed out again'
+provider_call grok signed_in; assert_rc $? 1
+t_case 'keys_env_for hands the saved key to this AI only'
+printf '%s\n' "$SAVEKEY" | keys_set XAI_API_KEY >/dev/null 2>&1
+keys_env_for grok
+assert_eq "${KEYS_ENV[*]}" "XAI_API_KEY=$SAVEKEY"
+t_case 'the stub AI gets the key in its environment, not its arguments'
+: >"$STUB_LOG"
+provider_call grok command new ask '' "$T_TMP" '' 'hi' && ( export "${KEYS_ENV[@]}"; "${SOA_CMD[@]}" )
+assert_contains "$(t_stub_log)" 'ENVSET=XAI_API_KEY'
+t_case 'and the key is nowhere in the logged arguments'
+assert_not_contains "$(t_stub_log)" "$SAVEKEY"
+keys_remove XAI_API_KEY
+
 t_finish

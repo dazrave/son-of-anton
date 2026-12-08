@@ -29,11 +29,18 @@ for id in "${PROVIDER_IDS[@]}"; do
     [ "${#about}" -le 56 ] && t_ok || t_bad "$id description is ${#about} characters"
     no_jargon "$about"
 done
-t_case 'every real sign-in message is plain'
-for id in claude codex gemini grok; do
+t_case 'every real sign-in message is plain, for every route'
+for id in "${PROVIDER_IDS[@]}"; do
     out="$(provider_call "$id" sign_in 2>&1 </dev/null)"
     no_jargon "$out"
+    provider_has "$id" sign_in_methods || continue
+    no_jargon "$(provider_call "$id" sign_in_methods)"
+    while IFS='|' read -r route _; do
+        out="$(printf 'abcdefghijklmnopqrstuvwxyz0123\n' | provider_call "$id" sign_in "$route" 2>&1)"
+        no_jargon "$out"
+    done < <(provider_call "$id" sign_in_methods)
 done
+keys_remove GEMINI_API_KEY; keys_remove XAI_API_KEY
 t_case 'every real careful note is plain'
 for id in "${PROVIDER_IDS[@]}"; do
     for mode in ask go; do no_jargon "$(provider_call "$id" careful_note "$mode" new)"; done

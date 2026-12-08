@@ -49,17 +49,20 @@ _gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
 #    layout was read from a real signed-in file: access_token, expiry_date,
 #    id_token, refresh_token, scope, token_type; only the key names were
 #    looked at), or
-#  - an API key in GEMINI_API_KEY (or GOOGLE_API_KEY for Vertex express mode)
-#    that has the plain shape of a key. Its validity cannot be checked
+#  - an API key in GEMINI_API_KEY (or GOOGLE_API_KEY for Vertex express mode),
+#    or one saved by the launcher, that has the plain shape of a key. Its validity cannot be checked
 #    without a real request, so a made-up key would pass.
 # A chosen sign-in method in settings.json is NOT enough (it can be set
 # without ever signing in). Signed-out was checked with a throwaway home.
+# A key saved by the launcher (lib/keys.sh), if that file is loaded.
+_gemini_saved_key() { declare -F keys_get >/dev/null 2>&1 && keys_get GEMINI_API_KEY 2>/dev/null; }
 _gemini_key_ok() { [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
 
 prov_gemini_signed_in() {
     local file
     file="$(_gemini_home)/oauth_creds.json"
     _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
+    _gemini_key_ok "$(_gemini_saved_key)" && return 0
     [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && _gemini_key_ok "${GOOGLE_API_KEY:-}" && return 0
     [ -s "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 1
@@ -67,16 +70,40 @@ prov_gemini_signed_in() {
     return 1
 }
 
-# Sign-in happens inside Gemini's own first screen (docs: run `gemini`, then
-# pick a sign-in method). Output is plain words for the person.
+# Routes (authentication page https://geminicli.com/docs/get-started/authentication/):
+#  - Google account: run `gemini`, choose "Sign in with Google". Since 18 June
+#    2026 that only serves business Gemini Code Assist licences.
+#  - Gemini API key from Google AI Studio, read only from GEMINI_API_KEY (the
+#    signed-out start-up message names it), so the launcher saves it.
+#  - Vertex AI / Google Cloud routes are not offered: they need a Cloud
+#    project and gcloud, which this launcher does not set up.
+# Suggested first: the key, the route that works for most people now.
+prov_gemini_sign_in_methods() {
+    printf '%s\n' \
+        'key|Use a Gemini key|pay as you go; you get the key from Google AI Studio' \
+        'account|Sign in with a Google business account|only for a paid work licence'
+}
+
+# The variable Gemini reads a key from.
+prov_gemini_key_env() { printf 'GEMINI_API_KEY\n'; }
+
+# prov_gemini_sign_in [METHOD]: key | account (default).
 prov_gemini_sign_in() {
-    printf 'Gemini will open and ask how you want to sign in.\n'
-    printf 'Choose a way, finish it, then type /quit to come back here.\n'
-    printf 'Note: a free personal Google account no longer works with Gemini. You need a paid Google plan or a Gemini key.\n'
-    # Its exit status is not used: leaving with /quit may end any way, and
-    # the caller checks signed_in afterwards.
-    gemini
-    return 0
+    case "${1:-account}" in
+        key)
+            declare -F keys_set >/dev/null 2>&1 || return 1
+            printf 'Get a key from Google AI Studio (it is billed by use), then paste it here.\n'
+            keys_set GEMINI_API_KEY ;;
+        account)
+            printf 'Gemini will open and ask how you want to sign in.\n'
+            printf 'Choose a way, finish it, then type /quit to come back here.\n'
+            printf 'Note: a free personal Google account no longer works with Gemini.\n'
+            # Its exit status is not used: leaving with /quit may end any way,
+            # and the caller checks signed_in afterwards.
+            gemini
+            return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 # id|Label|note. Aliases from the CLI reference page (--model).

@@ -7,6 +7,7 @@ esac
     echo "BIN=gemini"
     echo "CWD=$PWD"
     for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+    [ -n "${GEMINI_API_KEY:-}" ] && echo "ENVSET=GEMINI_API_KEY"
     echo "END"
 } >>"${STUB_LOG:-/dev/null}"
 exit "${STUB_CHAT_RC:-0}"

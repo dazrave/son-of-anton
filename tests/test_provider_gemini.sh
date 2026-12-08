@@ -207,4 +207,46 @@ t_case 'missing AI is not installed'
 t_only_stubs
 provider_call gemini installed; assert_rc $? 1
 
+export PATH="$T_TMP/bin:$TESTS_DIR/stubs:/usr/local/bin:/usr/bin:/bin"
+SAVEKEY='AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMY12345'
+
+# ---- sign-in routes and saved keys
+t_case 'routes: the key suggested first'
+assert_eq "$(provider_call gemini sign_in_methods | cut -d'|' -f1 | tr '\n' ' ')" 'key account '
+t_case 'every route line has id, label and a note'
+bad=0; while IFS='|' read -r a b c d; do [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -z "$d" ] || bad=1; done < <(provider_call gemini sign_in_methods)
+assert_eq "$bad" '0'
+t_case 'the key route says pay as you go'
+assert_contains "$(provider_call gemini sign_in_methods | grep '^key|')" 'pay as you go'
+t_case 'the account route says what plan it needs'
+assert_contains "$(provider_call gemini sign_in_methods | grep '^account|')" 'paid'
+t_case 'the variable the tool reads'
+assert_eq "$(provider_call gemini key_env)" 'GEMINI_API_KEY'
+t_case 'an unknown route is refused'
+provider_call gemini sign_in bogus >/dev/null 2>&1; assert_rc $? 1
+t_case 'the key route saves the key with hidden input'
+out="$(printf '%s\n' "$SAVEKEY" | provider_call gemini sign_in key 2>&1)"
+assert_not_contains "$out" "$SAVEKEY"
+t_case 'and it is saved under the right name'
+assert_eq "$(keys_get GEMINI_API_KEY)" "$SAVEKEY"
+t_case 'a saved key counts as signed in'
+provider_call gemini signed_in; assert_rc $? 0
+t_case 'a saved key that is too short does not count'
+keys_remove GEMINI_API_KEY; printf 'abc\n' | keys_set GEMINI_API_KEY >/dev/null 2>&1
+provider_call gemini signed_in; assert_rc $? 1
+keys_remove GEMINI_API_KEY
+t_case 'after removing the key it is signed out again'
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'keys_env_for hands the saved key to this AI only'
+printf '%s\n' "$SAVEKEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
+keys_env_for gemini
+assert_eq "${KEYS_ENV[*]}" "GEMINI_API_KEY=$SAVEKEY"
+t_case 'the stub AI gets the key in its environment, not its arguments'
+: >"$STUB_LOG"
+provider_call gemini command new ask '' "$T_TMP" '' 'hi' && ( export "${KEYS_ENV[@]}"; "${SOA_CMD[@]}" )
+assert_contains "$(t_stub_log)" 'ENVSET=GEMINI_API_KEY'
+t_case 'and the key is nowhere in the logged arguments'
+assert_not_contains "$(t_stub_log)" "$SAVEKEY"
+keys_remove GEMINI_API_KEY
+
 t_finish

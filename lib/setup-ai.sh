@@ -3,6 +3,13 @@
 # every finished step gets a tick; a failure is a plain message and back to
 # the list, never a dead end. Contract: docs/CONTRACTS.md, lane 2a.
 
+# Saved keys. Core's load order does not list keys.sh yet, so it is loaded
+# from here, once.
+if ! declare -F keys_set >/dev/null 2>&1; then
+    # shellcheck source=lib/keys.sh
+    source "${BASH_SOURCE[0]%/*}/keys.sh"
+fi
+
 # ready | signed_out | missing | later  (later = not available yet)
 _setup_ai_state() {
     provider_available "$1" || { printf 'later\n'; return 0; }
@@ -47,12 +54,40 @@ _setup_ai_install_failed() {
     ui_note 'It may have left a few files behind. You can try again from this list, or pick another AI.'
 }
 
+# How do you want to sign in? Only asked when the AI has more than one route.
+# Sets SETUP_AI_ROUTE (empty = the AI has no routes, use plain sign-in).
+# Status 1 = the person backed out.
+_setup_ai_route() {
+    local id="$1" line label note i
+    local -a lines=() items=()
+    SETUP_AI_ROUTE=''
+    provider_has "$id" sign_in_methods || return 0
+    mapfile -t lines < <(provider_call "$id" sign_in_methods)
+    [ "${#lines[@]}" -gt 0 ] || return 0
+    if [ "${#lines[@]}" -eq 1 ]; then SETUP_AI_ROUTE="${lines[0]%%|*}"; return 0; fi
+    for line in "${lines[@]}"; do
+        IFS='|' read -r _ label note <<<"$line"
+        items+=("$label|$note")
+    done
+    printf '\n'
+    ui_pick 'How do you want to sign in?' 1 "${items[@]}"
+    i="$UI_CHOICE"
+    [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -ge 1 ] && [ "$i" -le "${#lines[@]}" ] || return 1
+    SETUP_AI_ROUTE="${lines[i - 1]%%|*}"
+}
+
+_setup_ai_run_sign_in() {
+    if [ -n "$SETUP_AI_ROUTE" ]; then provider_call "$1" sign_in "$SETUP_AI_ROUTE"
+    else provider_call "$1" sign_in; fi
+}
+
 # Sign-in step. Needs a good ending AND the AI confirming it is signed in.
 _setup_ai_sign_in() {
     local id="$1" label="$2"
+    _setup_ai_route "$id" || { ui_note 'No problem. You can sign in later from this list.'; return 1; }
     ui_say "Next, sign in to $label."
-    ui_note 'A web page may open. Come back here when you are done.'
-    if ! provider_call "$id" sign_in; then
+    ui_note 'Follow the steps on screen. Come back here when you are done.'
+    if ! _setup_ai_run_sign_in "$id"; then
         hash -r 2>/dev/null
         ui_warn "Sign-in to $label did not finish."
         ui_note 'You can try again from this list whenever you like.'
@@ -138,5 +173,44 @@ setup_ai_first_run() {
         fi
         [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -le "${#ids[@]}" ] || continue
         _setup_ai_connect "${ids[i - 1]}" && return 0
+    done
+}
+
+# Which AIs read the saved key NAME, as "Gemini, Antigravity".
+_setup_ai_key_owners() {
+    local id var out=''
+    for id in "${PROVIDER_IDS[@]}"; do
+        provider_has "$id" key_env || continue
+        while IFS= read -r var; do
+            [ "$var" = "$1" ] && { out+="${out:+, }$(provider_call "$id" label)"; break; }
+        done < <(provider_call "$id" key_env)
+    done
+    printf '%s\n' "${out:-another AI}"
+}
+
+# Settings -> Remove a saved key. 0 = a key was removed, 1 = nothing removed.
+setup_ai_remove_key() {
+    local name i
+    local -a names=() items=()
+    while :; do
+        names=(); items=()
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            names+=("$name")
+            items+=("Key for $(_setup_ai_key_owners "$name")|saved on this computer")
+        done < <(keys_list)
+        if [ "${#names[@]}" -eq 0 ]; then ui_note 'You have no saved keys.'; return 1; fi
+        printf '\n'
+        ui_pick 'Which saved key do you want to remove?' 1 "${items[@]}"
+        i="$UI_CHOICE"
+        [ "$i" = 0 ] && return 1
+        [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -le "${#names[@]}" ] || continue
+        ui_say 'That AI will no longer be able to use this key until you add it again.'
+        ui_confirm 'Remove it?' n || { ui_note 'Okay, the key is still saved.'; continue; }
+        if keys_remove "${names[i - 1]}"; then
+            ui_tick 'The key was removed.'
+            return 0
+        fi
+        ui_warn 'The key could not be removed just now. Please try again.'
     done
 }
