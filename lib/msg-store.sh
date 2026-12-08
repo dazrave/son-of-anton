@@ -54,6 +54,16 @@ msg_ready() {
     _msg_folder || { msg_err 'The messages folder in your brain settings is not safe to use, so nothing was done.'; return 1; }
 }
 
+# Bring the objects for TIP here without touching any ref, FETCH_HEAD or
+# remote-tracking name (newer git updates origin/main on its own when the
+# address matches a remote, unless --refmap= is empty).
+_msg_fetch_tip() {
+    local tip="$1"
+    _brain_have_commit "$MSG_DIR" "$tip" && return 0
+    run_limited "${SOA_NET_TIMEOUT:-20}" env GIT_TERMINAL_PROMPT=0 git -C "$MSG_DIR" fetch --quiet --no-write-fetch-head --no-tags --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
+    _brain_have_commit "$MSG_DIR" "$tip"
+}
+
 # Find the newest save online and make sure it is here. Sets MSG_TIP.
 # 0 = ok, 1 = could not reach it, 2 = the branch is not online yet.
 msg_sync() {
@@ -61,7 +71,7 @@ msg_sync() {
     for try in 1 2; do
         tip="$(_brain_remote_tip "$MSG_DIR")" || continue
         [ -n "$tip" ] || return 2
-        if _brain_fetch_tip "$MSG_DIR" "$tip"; then MSG_TIP="$tip"; return 0; fi
+        if _msg_fetch_tip "$tip"; then MSG_TIP="$tip"; return 0; fi
     done
     return 1
 }
