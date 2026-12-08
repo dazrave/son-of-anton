@@ -688,6 +688,17 @@ t_cleanup
 
 # ---------------------------------------------------------------- --setup-only
 mk_world; mk_apt
+# An older soa: this checkout's soa with the option taken out of its help.
+work="$T_TMP/older"
+git clone -q "$SOA_ROOT" "$work"
+python3 - "$work/bin/soa" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+t = "\n".join(l for l in t.split("\n") if "--setup-only" not in l or "setup_only" in l) + "\n"
+open(p, "w").write(t)
+PY
+git -C "$work" -c user.name=t -c user.email=t commit -qam 'older soa' && rm -rf "$T_TMP/origin.git" && git clone -q --bare "$work" "$T_TMP/origin.git"
 answers y
 run_install --setup-only
 t_case 'setup-only with a soa that lacks the option: opens the normal menu and says to choose 0'

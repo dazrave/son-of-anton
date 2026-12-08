@@ -13,7 +13,10 @@ T_NAME=''
 T_JQ="$(command -v jq || true)"
 
 t_sandbox() {
-    T_TMP="$(mktemp -d "${TMPDIR:-/tmp}/soa-test.XXXXXX")" || { echo 'cannot make a temporary folder' >&2; exit 1; }
+    # A second sandbox in the same test file must not be made inside the first
+    # one (which t_cleanup has removed), so the outside folder is remembered.
+    : "${T_BASE_TMP:=${TMPDIR:-/tmp}}"
+    T_TMP="$(mktemp -d "$T_BASE_TMP/soa-test.XXXXXX")" || { echo 'cannot make a temporary folder' >&2; exit 1; }
     [ -d "$T_TMP" ] || { echo 'cannot make a temporary folder' >&2; exit 1; }
     # Any bare mktemp in the code under test stays inside this test's own folder.
     mkdir -p "$T_TMP/tmp"
