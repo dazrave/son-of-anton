@@ -10,7 +10,6 @@ ui_init
 
 ORIGIN="$T_TMP/origin.git"
 BR="$HOME/Work/skill brain"
-rm -rf "$ORIGIN" "$BR"
 git init -q --bare "$ORIGIN"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
 git clone -q "$ORIGIN" "$BR" 2>/dev/null
 git -C "$BR" symbolic-ref HEAD refs/heads/main
