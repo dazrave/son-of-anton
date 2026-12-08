@@ -269,8 +269,10 @@ fi
 while IFS= read -r t; do
     [ -n "$t" ] || continue
     [ -n "$pattern" ] && [[ "$t" != *"$pattern"* ]] && continue
+    t_start=$SECONDS
     out="$(bash "$t" 2>&1 </dev/null)"
     rc=$?
+    [ $((SECONDS - t_start)) -ge 20 ] && echo "  ($(basename "$t") took $((SECONDS - t_start)) s)"
     printf '%s\n' "$out" | grep -av '^ok ' || true
     p="$(printf '%s\n' "$out" | grep -ac '^ok ')"
     f="$(printf '%s\n' "$out" | grep -ac '^FAIL ')"
