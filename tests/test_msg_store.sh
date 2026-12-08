@@ -95,6 +95,7 @@ t0="$(tip)"
 expect_refused 'a changed file' "$(forge "$t0" 100644 "$MSGS/$GOOD_NAME" 'changed')" "$t0"
 expect_refused 'a deleted file' "$(forge "$t0" DEL "$MSGS/$GOOD_NAME" x)" "$t0"
 expect_refused 'a file outside the folder' "$(forge "$t0" 100644 notes/daily/b.md 'x')" "$t0"
+expect_refused 'a message-shaped file at the top of the brain' "$(forge "$t0" 100644 "$GOOD_NAME" "$GOOD_BODY")" "$t0"
 expect_refused 'a file beside the folder (name starts the same)' "$(forge "$t0" 100644 "${MSGS}x/$GOOD_NAME" "$GOOD_BODY")" "$t0"
 expect_refused 'a file in a subfolder' "$(forge "$t0" 100644 "$MSGS/sub/$GOOD_NAME" "$GOOD_BODY")" "$t0"
 expect_refused 'a file in a deeper helpers folder' "$(forge "$t0" 100644 "$MSGS/helpers/deep/x.md" 'x')" "$t0"
@@ -274,6 +275,9 @@ t_case 'race: the other writer'"'"'s files are all there'
 assert_eq "$(git -C "$ORIGIN" ls-tree -r --name-only main | grep -c '^race-')" 5
 unset -f git
 
+t_case 'no temporary file or folder is left behind by any of this'
+assert_eq "$(find "$TMPDIR" -name 'soa-msg.*' | wc -l | tr -d ' ')" 0
+
 # ---- the lane only ever pushes in one place ----
 pushes="$(grep -nE '(^|[^a-z_-])push[[:space:]]' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -E 'git|push --' || true)"
 t_case 'static: git push appears on one line in this lane'
@@ -283,6 +287,6 @@ assert_contains "$pushes" 'msg-store.sh'
 t_case 'static: no force, no plus refspec, no delete anywhere in the lane'
 assert_eq "$(grep -hE -e '--force|--mirror|--delete|push -f| -f ' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[[:space:]]*#' | grep -c 'push')" 0
 t_case 'static: the lane never calls the notes push functions'
-assert_eq "$(grep -hE '_brain_push_checked|_brain_push_exact' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[[:space:]]*#' | wc -l | tr -d ' ')" 0
+assert_eq "$(grep -hE '_brain_push_checked|_brain_push_exact' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -cvE '^[[:space:]]*#')" 0
 
 t_finish

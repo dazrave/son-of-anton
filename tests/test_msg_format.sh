@@ -48,7 +48,7 @@ assert_eq "$(ok_yes msg_file_is_receipt abc.done-by-Me.md)" no
 t_case 'receipt: a bad id is refused'
 assert_eq "$(ok_yes msg_file_is_receipt 'a b.done-by-me.md')" no
 t_case 'receipt name'
-assert_eq "$(msg_receipt_name abc done me)" abc.done-by-me.md
+assert_eq "$(msg_receipt_name abc 'done' me)" abc.done-by-me.md
 
 # ---- ids we make ----
 msg_make_id voice network-engineer
@@ -137,6 +137,6 @@ assert_eq "$MSG_P_NAME|$MSG_P_AI|$MSG_P_BODY" '||A job.'
 
 # ---- states ----
 t_case 'states: ranks and words'
-assert_eq "$(msg_state_word "$(msg_state_rank seen)")|$(msg_state_word "$(msg_state_rank taken)")|$(msg_state_word "$(msg_state_rank done)")|$(msg_state_word 0)" 'read|being worked on|done, reply below|sent'
+assert_eq "$(msg_state_word "$(msg_state_rank seen)")|$(msg_state_word "$(msg_state_rank taken)")|$(msg_state_word "$(msg_state_rank 'done')")|$(msg_state_word 0)" 'read|being worked on|done, reply below|sent'
 
 t_finish

@@ -258,7 +258,7 @@ t_case 'reply: a message that is not there is refused'
 out="$(say x | on_computer 2 soa_msg_main reply does-not-exist --as network-engineer 2>&1)"
 assert_contains "$out" 'cannot find that message'
 say 'done now' | on_computer 2 soa_msg_main reply "$S" --as network-engineer >/dev/null 2>&1
-t_case 'state: done'; assert_eq "$(state_of | cut -c1-4)" done
+t_case 'state: done'; assert_eq "$(state_of | cut -c1-4)" 'done'
 t_case 'take: a message that is done says so'
 out="$(on_computer 1 soa_msg_main take "$S" --as planner 2>&1)"; assert_contains "$out" 'already done'
 

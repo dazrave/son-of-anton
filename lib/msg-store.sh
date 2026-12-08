@@ -11,6 +11,7 @@
 #
 # This is a second, narrow way to send, and msg_push is the only function
 # here that runs git push. It re-checks everything itself, every time.
+# shellcheck disable=SC2153  # MSG_* names are set across the msg-*.sh files
 
 # Globals set by msg_ready: MSG_DIR (the brain), MSG_REL (the messages
 # folder inside it). Set by msg_sync: MSG_TIP. By msg_load: MSG_FILE (name
@@ -86,7 +87,8 @@ msg_ls() {
         meta="${rec%%$'\t'*}"
         name="${rec#*$'\t'}"
         read -r mode type sha <<<"$meta"
-        [ "$mode" = 100644 ] && [ "$type" = blob ] && msg_blob_ok "$sha" || continue
+        [ "$mode" = 100644 ] && [ "$type" = blob ] || continue
+        msg_blob_ok "$sha" || continue
         name="${name#"$rel"/}"
         case "$name" in */*|'') continue ;; esac
         MSG_LS_NAME+=("$name") MSG_LS_BLOB+=("$sha")
@@ -280,21 +282,39 @@ _msg_check_moves() {
     done
 }
 
-# Compare COMMIT with its parent. Sets MSG_WHY (parent, empty, shape, mode,
-# size, private, moves) and returns 1 on the first thing that is not allowed.
-msg_check_commit() {
-    local commit="$1" parent="$2" meta path count=0 omode nmode osha nsha status
-    declare -gA MSG_C_ADDED=() MSG_C_REMOVED=()
-    MSG_C_ADDED=() MSG_C_REMOVED=()
-    msg_blob_ok "$commit" && msg_blob_ok "$parent" || { MSG_WHY=parent; return 1; }
-    _msg_check_parent "$commit" "$parent" || { MSG_WHY=parent; return 1; }
+# Go through the list of changes in FILE (NUL separated, from diff-tree).
+_msg_check_list() {
+    local meta path count=0 omode nmode osha nsha status
     while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
         read -r omode nmode osha nsha status <<<"${meta#:}"
         _msg_check_entry "$status" "$omode" "$nmode" "$osha" "$nsha" "$path" || return 1
         count=$((count + 1))
-    done < <(git -C "$MSG_DIR" diff-tree -r --no-renames --raw -z "$parent" "$commit" -- 2>/dev/null)
+    done <"$1"
     [ "$count" -gt 0 ] || { MSG_WHY=empty; return 1; }
     if [ "$MSG_MODE" = tidy ]; then _msg_check_moves || { MSG_WHY=moves; return 1; }; fi
+}
+
+# Compare COMMIT with its parent. Sets MSG_WHY (parent, empty, shape, mode,
+# size, private, moves) and returns 1 on the first thing that is not allowed.
+# The list of changes is written to a file first, so that git failing half way
+# can never look like a shorter, cleaner list.
+msg_check_commit() {
+    local commit="$1" parent="$2" list rc
+    declare -gA MSG_C_ADDED=() MSG_C_REMOVED=()
+    MSG_C_ADDED=() MSG_C_REMOVED=()
+    msg_blob_ok "$commit" || { MSG_WHY=parent; return 1; }
+    msg_blob_ok "$parent" || { MSG_WHY=parent; return 1; }
+    _msg_check_parent "$commit" "$parent" || { MSG_WHY=parent; return 1; }
+    list="$(mktemp "${TMPDIR:-/tmp}/soa-msg.XXXXXX")" || { MSG_WHY=shape; return 1; }
+    if ! git -C "$MSG_DIR" diff-tree -r --no-renames --raw -z "$parent" "$commit" -- >"$list" 2>/dev/null; then
+        rm -f "$list"
+        MSG_WHY=shape
+        return 1
+    fi
+    _msg_check_list "$list"
+    rc=$?
+    rm -f "$list"
+    return "$rc"
 }
 
 msg_say_refused() {

@@ -15,6 +15,7 @@
 # "Who am I" is --as NAME, or SOA_DESK (set by the launcher for a helper).
 # Exit status: 0 done, 1 could not do it (the reason is on standard error),
 # 2 the command was used wrongly.
+# shellcheck disable=SC2153  # MSG_* names are set by msg-format.sh and msg-store.sh
 
 MSG_TIDY_DAYS=30
 
@@ -253,7 +254,7 @@ _msg_arg_id() {
 _msg_plan_take() {
     if [ -z "${MSG_FILE["$MSG_ID.md"]+x}" ]; then msg_err 'I cannot find that message.'; return 1; fi
     if msg_has_receipt "$MSG_ID" taken "$MSG_ME"; then printf 'You already took it.\n'; return 3; fi
-    if msg_any_receipt "$MSG_ID" done; then printf 'That one is already done.\n'; return 3; fi
+    if msg_any_receipt "$MSG_ID" 'done'; then printf 'That one is already done.\n'; return 3; fi
     if msg_any_receipt "$MSG_ID" taken; then msg_err "$MSG_S_WHO already took that one."; return 1; fi
     msg_add "$MSG_REL/$(msg_receipt_name "$MSG_ID" taken "$MSG_ME")" "$(msg_receipt_text)"
     MSG_SUBJECT="$MSG_ME took $MSG_ID"
@@ -285,8 +286,8 @@ _msg_plan_reply() {
     msg_make_id "$MSG_ME" "$target"
     msg_id_strict_ok "$MSG_NEW_ID" || return 1
     msg_add "$MSG_REL/$MSG_NEW_ID.md" "$(msg_compose "$target" "$MSG_ME" "$MSG_ID" "$MSG_IN")"
-    msg_has_receipt "$MSG_ID" done "$MSG_ME" ||
-        msg_add "$MSG_REL/$(msg_receipt_name "$MSG_ID" done "$MSG_ME")" "$(msg_receipt_text)"
+    msg_has_receipt "$MSG_ID" 'done' "$MSG_ME" ||
+        msg_add "$MSG_REL/$(msg_receipt_name "$MSG_ID" 'done' "$MSG_ME")" "$(msg_receipt_text)"
     MSG_SUBJECT="$MSG_ME answered $MSG_ID"
 }
 
@@ -361,7 +362,7 @@ _msg_plan_tidy() {
     cutoff=$(($(date +%s) - MSG_TIDY_DAYS * 86400))
     for id in "${MSG_IDS[@]}"; do
         [ "$n" -lt 100 ] || break
-        msg_any_receipt "$id" done || continue
+        msg_any_receipt "$id" 'done' || continue
         _msg_done_time "$id" || continue
         [ "$MSG_T_EPOCH" -lt "$cutoff" ] || continue
         _msg_tidy_files "$id" || continue
@@ -422,7 +423,8 @@ msg_helpers_read() {
     [ "$rc" -eq 0 ] || { msg_sync_say "$rc"; return 1; }
     msg_ls "$MSG_REL/helpers" || return 1
     for ((i = 0; i < ${#MSG_LS_NAME[@]} && n < 35; i++)); do
-        [[ "${MSG_LS_NAME[i]}" == *.md ]] && msg_name_ok "${MSG_LS_NAME[i]%.md}" || continue
+        [[ "${MSG_LS_NAME[i]}" == *.md ]] || continue
+        msg_name_ok "${MSG_LS_NAME[i]%.md}" || continue
         msg_helper_parse "$(msg_text "${MSG_LS_BLOB[i]}")"
         HELPER_NAME+=("${MSG_LS_NAME[i]%.md}")
         HELPER_AI+=("$MSG_P_AI")
