@@ -141,7 +141,7 @@ GIVEN="$given" out="$(GIVEN="$given" fx_run)"; rc=$?
 # slow_run [PREFIX...]: start the runner in the background (PREFIX is run in front of
 # it and must exec it) on a fixture test that waits two seconds, once it is running.
 slow_run() {
-    fx_reset; fx_test slowfile 'echo ready >"$READY"; sleep 2'
+    fx_reset; fx_test slowfile "${SLOW_BODY:-echo ready >\"\$READY\"; sleep 2}"
     rm -f "$T_TMP/ready"
     "$@" env -C "$fx" READY="$T_TMP/ready" TMPDIR="${SLOW_TMPDIR:-$given}" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
         SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/slow.out" 2>&1 </dev/null &
@@ -330,6 +330,61 @@ t_case 'guard: a place that does not exist is fine (recorded as absent)'
 fx_reset; fx_test absent_ok ':'
 out="$(fx_run)"; rc=$?
 assert_rc "$rc" 0
+
+# ---- the guard writes no files ----------------------------------------------------
+t_case 'guard: the guard functions write no files (no redirect to a file, rm, mv, mkdir, cp, tee, touch)'
+guard_src="$(awk '/^guard_[a-z_]*\(\) *\{/ { on = 1 } on { print } /^\}/ { on = 0 }' "$SOA_ROOT/tests/run.sh" | grep -av '^[[:space:]]*#')"
+stripped="$(printf '%s\n' "$guard_src" | sed -e 's#2>/dev/null##g' -e 's#>/dev/null##g' -e 's#2>&1##g')"
+bad_lines="$(printf '%s\n' "$stripped" | grep -anE '>|(^|[^[:alnum:]_-])(rm|mv|mkdir|cp|tee|touch|ln)([^[:alnum:]_-]|$)' | grep -av "printf '" || true)"
+[ -n "$guard_src" ] && [ -z "$bad_lines" ] && t_ok || t_bad "found: $bad_lines"
+t_case 'guard: there is no .guard folder in the run folder'
+fx_reset; fx_test noguarddir 'test ! -e "$TMPDIR/.guard" || echo "FAIL guard folder exists"'
+out="$(fx_run)"; rc=$?
+assert_rc "$rc" 0
+
+t_case 'clean-up: TMPDIR reached through a link that is retargeted mid-run: nothing is written to the new target and the old folder is cleaned'
+mkdir -p "$T_TMP/lnreal" "$T_TMP/lndecoy"; ln -s "$T_TMP/lnreal" "$T_TMP/lnk"
+SLOW_BODY='echo ready >"$READY"; sleep 2; mkdir -p "$TMPDIR/late-write"' SLOW_TMPDIR="$T_TMP/lnk" slow_run
+rm -f "$T_TMP/lnk" && ln -s "$T_TMP/lndecoy" "$T_TMP/lnk"
+wait "$run_pid"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(find "$T_TMP/lndecoy" -mindepth 1 | wc -l | tr -d ' ')" = 0 ] && [ "$(find "$T_TMP/lnreal" -mindepth 1 | wc -l | tr -d ' ')" = 0 ]; then t_ok; else t_bad "rc $rc decoy: $(find "$T_TMP/lndecoy" -mindepth 1) real: $(find "$T_TMP/lnreal" -mindepth 1) $(cat "$T_TMP/slow.out")"; fi
+rm -rf "$T_TMP/lnk" "$T_TMP/lnreal" "$T_TMP/lndecoy"
+
+# ---- absent is decided by listing the parent ---------------------------------------
+t_case 'guard: a place under an unreadable parent fails the run, naming the place'
+if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the unreadable parent case is skipped'; t_ok; else
+    mkdir -p "$decoy_home/.local/state"; chmod 000 "$decoy_home/.local/state"
+    fx_reset; fx_test unreadparent 'echo ran >>"$T_TMP/ran"'
+    out="$(fx_run)"; rc=$?
+    chmod 755 "$decoy_home/.local/state"; rm -rf "$decoy_home/.local/state"
+    [ "$rc" -ne 0 ] && [[ "$out" == *'could not look before the first test (could not inspect '*'.local/state/son-of-anton)'* ]] && t_ok || t_bad "rc $rc: $out"
+fi
+t_case 'guard: a link whose target sits under an unreadable folder fails the run, naming the link'
+if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the unreadable target case is skipped'; t_ok; else
+    mkdir -p "$T_TMP/locked/inner"; chmod 000 "$T_TMP/locked"
+    ln -s "$T_TMP/locked/inner/tool" "$decoy_home/.local/bin/soa"
+    fx_reset; fx_test unreadtarget ':'
+    out="$(fx_run)"; rc=$?
+    chmod 755 "$T_TMP/locked"; rm -rf "$T_TMP/locked" "$decoy_home/.local/bin/soa"
+    [ "$rc" -ne 0 ] && [[ "$out" == *'could not look before the first test (could not inspect '*'.local/bin/soa)'* ]] && t_ok || t_bad "rc $rc: $out"
+fi
+t_case 'guard: a genuinely dangling link is fine'
+ln -s "$T_TMP/no-such-folder/tool" "$decoy_home/.local/bin/soa"
+fx_reset; fx_test dangling ':'
+out="$(fx_run)"; rc=$?
+rm -f "$decoy_home/.local/bin/soa"
+assert_rc "$rc" 0
+
+# ---- a guarded folder made unreadable partway through stops the run ----------------
+t_case 'guard: a folder made unreadable by a test file stops the run: later files do not run, the place is named'
+if [ "$(id -u)" = 0 ]; then echo 'note: running as root, so the unreadable-midway case is skipped'; t_ok; else
+    mkdir -p "$decoy_home/.config/son-of-anton"; rm -f "$T_TMP/ranlater"; export RANLATER="$T_TMP/ranlater"
+    fx_reset; fx_test a_breaks 'chmod 000 "$DECOY_HOME/.config/son-of-anton"'
+    fx_test b_later 'echo ran >"$RANLATER"'
+    out="$(fx_run)"; rc=$?
+    chmod 755 "$decoy_home/.config/son-of-anton"; rm -rf "$decoy_home/.config"
+    [ "$rc" -ne 0 ] && [ ! -e "$RANLATER" ] && [[ "$out" == *'FAIL guard: could not look after test_a_breaks.sh (could not inspect '*'.config/son-of-anton)'* ]] && t_ok || t_bad "rc $rc ran: $(ls "$RANLATER" 2>&1): $out"
+fi
 
 # ---- the temp folder's name must not matter -----------------------------------
 t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'

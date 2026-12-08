@@ -55,8 +55,11 @@ and fails the run, naming the file, if any of these changed:
 
 Links are followed: it records a link and what it points at (type, size, mode,
 time and, for a regular file up to 64 MB, a content hash; above that only size,
-mode and time). A place that does not exist is fine; one that exists but cannot be
-inspected stops the run before any test. Its git calls ignore the caller's `GIT_*` settings, and if git cannot answer the run fails with "could not look". It only reads. A folder that does not exist is a normal state; one that appears
+mode and time). A place counts as absent only when its parent folder can be listed and the name is
+not in it; one that cannot be inspected (an unreadable folder, a failing command)
+stops the run, before any test or, if it happens during the run, right after the
+test file that caused it. The guard keeps its snapshots in memory and writes no
+files, and the run folder is spelled by its physical path from the moment it is made. Its git calls ignore the caller's `GIT_*` settings, and if git cannot answer the run fails with "could not look". It only reads. A folder that does not exist is a normal state; one that appears
 or changes is a failure. Do not edit the checkout while a run is going: that
 trips the first check. The places can be moved with `SOA_GUARD_HOME`,
 `SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how
