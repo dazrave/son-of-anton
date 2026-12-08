@@ -410,8 +410,8 @@ config_set BRAIN_DIR "$HOME/Work/brain"
 observe() {   # FUNCTION [ARGS]: prints the tokens in the order they were asked
     (
         OBS=''
-        choose_ai() { case "$1" in second_opinion) OBS+=' ai2' ;; *) OBS+=' ai' ;; esac; SOA_AI=claude; return 0; }
-        choose_model() { OBS+=' model'; SOA_MODEL=''; return 0; }
+        choose_ai() { case "$1" in second_opinion) OBS+=' ai2' ;; *) OBS+=' ai' ;; esac; case "$1" in second_opinion) SOA_AI=codex ;; *) SOA_AI=claude ;; esac; return 0; }
+        choose_model() { OBS+=" model@$1"; SOA_MODEL=''; return 0; }
         careful_ok() { return 0; }
         ui_pick() { case "$1" in 'Which chat?') OBS+=' chat' ;; *) OBS+=" pick:$1" ;; esac; UI_CHOICE=1; return 0; }
         ui_confirm() { case "$1" in 'Open it?'|Open\ the\ most*) OBS+=' confirm' ;; *) OBS+=' other-confirm' ;; esac; return 0; }
@@ -419,7 +419,7 @@ observe() {   # FUNCTION [ARGS]: prints the tokens in the order they were asked
         _chat_go() { OBS+=' start'; }
         _project_chat_go() { OBS+=' start'; }
         _projects_root() { return 0; }
-        _projects_list() { PROJ_SLUGS=(site); }
+        _projects_list() { if [ "${OBS_NONE:-}" = 1 ]; then PROJ_SLUGS=(); else PROJ_SLUGS=(site); fi; }
         _project_pick() { OBS+=' project'; PROJ_SLUG="${OBS_SLUG-site}"; PROJ_EXTRA=''; return 0; }
         _project_locate() { PROJ_DIR="$HOME/Work/site"; return 0; }
         project_brief() { printf 'brief'; }
@@ -441,8 +441,9 @@ obs_carry="$(observe chat_carry_on)"
 obs_older="$(observe chat_older)"
 obs_project="$(observe projects_menu)"
 obs_pair="$(OBS_SLUG='' observe pair_menu)"
+obs_pair_none="$(OBS_NONE=1 observe pair_menu)"
 t_case 'menu items observed: New chat asks the AI, then the model, then starts'
-assert_eq "$obs_new" 'ai model start'
+assert_eq "$obs_new" 'ai model@claude start'
 t_case 'menu items observed: Carry on with a recorded last chat asks no AI and no model, only "Open it?"'
 assert_eq "$obs_carry" 'confirm start'
 t_case 'menu items observed: Carry on with no record asks which AI first'
@@ -450,9 +451,13 @@ assert_eq "$obs_carry_none" 'ai confirm start'
 t_case 'menu items observed: Older chats asks the AI, then which chat, and never a model'
 assert_eq "$obs_older" 'ai chat start'
 t_case 'menu items observed: Work on a project asks the project, then the AI, then the model'
-assert_eq "$obs_project" 'project ai model start'
+assert_eq "$obs_project" 'project ai model@claude start'
 t_case 'menu items observed: Pair up asks both AIs, then the project, then the model'
-assert_eq "$obs_pair" 'ai ai2 project model other-confirm start'
+assert_eq "$obs_pair" 'ai ai2 project model@claude other-confirm start'
+t_case 'menu items observed: Pair up asks the model of the MAIN AI (the first one chosen), not the second'
+[[ "$obs_pair" == *'model@claude'* && "$obs_pair" != *'model@codex'* ]] && t_ok || t_bad "$obs_pair"
+t_case 'menu items observed: Pair up with no projects does not ask which project'
+assert_eq "$obs_pair_none" 'ai ai2 model@claude other-confirm start'
 
 # One validator ties each README line (items 1 to 6) to what was observed.
 asks_ok() {   # README_TEXT
@@ -468,14 +473,20 @@ asks_ok() {   # README_TEXT
         for tok in $obs; do
             case "$tok" in
                 ai) words='AI' ;; ai2) words='second AI' ;; project) words='project' ;;
-                chat) words='which chat' ;; model) words='model' ;; *) continue ;;
+                chat) words='which chat' ;; model@*) words='model' ;; *) continue ;;
             esac
             re+="${re:+.*}$words"
         done
         [ -z "$re" ] || [[ "$line" =~ $re ]] || return 1
+        if [ "$n" = 5 ]; then
+            # Whose model: the observed model question is for the first AI chosen.
+            [[ "$obs" == *'model@claude'* && "$obs" != *'model@codex'* ]] && { [[ "$line" == *'the model for the main one'* ]] || return 1; }
+            # The project question appears only when there are projects.
+            [[ "$obs" == *project* && "$obs_pair_none" != *project* ]] && { [[ "$line" == *'if you have projects'* && "$line" != *'no projects'* ]] || return 1; }
+        fi
         # What was never asked must be said never to be asked.
         case " $obs " in
-            *' model '*) ;;
+            *' model@'*) ;;
             *' ai '*) [[ "$line" == *'does not ask for a model'* ]] || return 1 ;;
             *) [[ "$line" == *neither* && "$line" == *'Open it?'* ]] || return 1
                [[ "$line" == *"no record of a last chat does it ask which AI"* && "$obs_carry_none" == 'ai confirm start' ]] || return 1 ;;
@@ -499,6 +510,12 @@ mut="${menu_part/which project, then which AI and model/which AI and model, then
 [ "$mut" != "$menu_part" ] && ! asks_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: item 5 leaving out the project question is caught'
 mut="${menu_part/(if you have projects) which project or none, /}"
+[ "$mut" != "$menu_part" ] && ! asks_ok "$mut" && t_ok || t_bad 'not caught'
+t_case 'README drift: item 5 saying the model is for the second one is caught'
+mut="${menu_part/the model for the main one/the model for the second one}"
+[ "$mut" != "$menu_part" ] && ! asks_ok "$mut" && t_ok || t_bad 'not caught'
+t_case 'README drift: item 5 saying the project question comes even with no projects is caught'
+mut="${menu_part/(if you have projects)/(even if you have no projects)}"
 [ "$mut" != "$menu_part" ] && ! asks_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: item 6 without its link is caught'
 mut="${menu_part//(#helpers-and-messages)/(#nowhere)}"
