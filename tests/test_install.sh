@@ -8,7 +8,7 @@ INSTALL="$SOA_ROOT/install.sh"
 # Found before the sandbox swaps HOME away (run.sh does not look at install.sh).
 SC="$(command -v shellcheck || true)"
 [ -z "$SC" ] && [ -x "$HOME/.local/bin/shellcheck" ] && SC="$HOME/.local/bin/shellcheck"
-HIDE='apt-get apt-cache apt dnf pacman zypper brew sudo git curl jq gh node npm nodejs wget dpkg'
+HIDE='apt-get apt-cache apt dnf pacman zypper brew sudo git curl jq gh node npm nodejs wget dpkg rpm'
 
 # A PATH of stubs (T_TMP/bin) and every system tool except the hidden ones.
 mk_world() {
@@ -39,6 +39,8 @@ mk_world() {
     for hide in node npm; do printf '#!/bin/sh\necho v20.0.0\n' >"$T_TMP/real/$hide"; chmod +x "$T_TMP/real/$hide"; done
     rm -f "$T_TMP/bin/jq"
     export PM_LOG="$T_TMP/pm.log"
+    # rpm is never needed; if anything probes it, the log shows it.
+    printf '#!/bin/sh\necho "rpm $*" >>"$PM_LOG"\nexit 0\n' >"$T_TMP/bin/rpm"; chmod +x "$T_TMP/bin/rpm"
     : >"$PM_LOG"
     # Like a stock Ubuntu: the login profile reads .bashrc.
     printf '[ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$HOME/.profile"
@@ -82,7 +84,7 @@ mk_apt() {
     mk_pm apt-get
     mk_pm apt
     ln -sf "$T_TMP/real/wget" "$T_TMP/bin/wget"
-    printf '#!/bin/sh\necho amd64\n' >"$T_TMP/bin/dpkg"; chmod +x "$T_TMP/bin/dpkg"
+    printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\necho amd64\n' >"$T_TMP/bin/dpkg"; chmod +x "$T_TMP/bin/dpkg"
     # What "apt-cache policy gh" says; APT_POLICY_URL says where the candidate comes from.
     printf '#!/usr/bin/env bash\nprintf "gh:\\n  Installed: (none)\\n  Candidate: 2.40\\n  Version table:\\n     2.40 500\\n        500 %%s stable/main amd64 Packages\\n" "${APT_POLICY_URL:-https://cli.github.com/packages}"\n' >"$T_TMP/bin/apt-cache"
     chmod +x "$T_TMP/bin/apt-cache"
@@ -99,6 +101,13 @@ run_install() {
     IRC=$?
 }
 EXTRA_ENV=(X_UNUSED=1)
+
+# After a dry run: no probe or package-manager command ran. Every stub (apt,
+# dnf, zypper, rpm, dpkg, wget, sudo ...) appends its call to the log.
+dry_silent() {
+    t_case "$1: nothing was probed or run (the stubs record every call)"
+    assert_eq "$(cat "$PM_LOG")" ''
+}
 
 # Everything in HOME except git internals, with times and link targets.
 snapshot() { (cd "$HOME" && find . ! -path '*/.git/*' ! -name .git -printf '%p %T@ %s %l\n' | sort); }
@@ -179,6 +188,7 @@ t_cleanup
 mk_world; mk_apt
 before="$(snapshot)"
 run_install --dry-run --no-start
+dry_silent 'dry run'
 t_case 'dry run succeeds'
 assert_rc "$IRC" 0
 t_case 'dry run says it is a dry run'
@@ -488,6 +498,7 @@ wget -nv -OTMP $KEYURL
 sudo tee $E/apt/keyrings/githubcli-archive-keyring.gpg
 sudo chmod go+r $E/apt/keyrings/githubcli-archive-keyring.gpg
 sudo mkdir -p -m 755 $E/apt/sources.list.d
+dpkg --print-architecture
 sudo tee $E/apt/sources.list.d/github-cli.list
 sudo apt update
 apt update
@@ -519,7 +530,7 @@ assert_contains "$(cat "$PM_LOG")" 'sudo apt install gh -y'
 t_cleanup
 
 mk_world; mk_apt
-printf '#!/bin/sh\nexit 1\n' >"$T_TMP/bin/dpkg"
+printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 1\n' >"$T_TMP/bin/dpkg"
 answers y
 run_install --no-start
 t_case 'apt: if the architecture cannot be found it STOPS (no amd64 fallback, no source written)'
@@ -531,7 +542,7 @@ assert_contains "$IO" 'could not be installed'
 assert_rc "$IRC" 0
 t_cleanup
 mk_world; mk_apt
-printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/dpkg"
+printf '#!/bin/sh\necho "dpkg $*" >>"$PM_LOG"\nexit 0\n' >"$T_TMP/bin/dpkg"
 answers y
 run_install --no-start
 t_case 'apt: an empty architecture also stops'
@@ -541,6 +552,7 @@ t_cleanup
 mk_world; mk_apt
 answers y
 run_install --dry-run --no-start
+dry_silent 'apt dry run'
 t_case 'dry run in the apt branch: prints the guide'"'"'s commands'
 assert_contains "$IO" 'wget -nv'
 assert_contains "$IO" 'apt install gh -y'
@@ -596,6 +608,7 @@ mk_world; mk_pm dnf; mk_sudo
 EXTRA_ENV=(PM_VERSION='4.14.0')
 answers y
 run_install --dry-run --no-start
+dry_silent 'dnf dry run'
 t_case 'dnf dry run: prints the commands, runs none'
 assert_contains "$IO" 'config-manager --add-repo'
 assert_eq "$(cat "$PM_LOG")" ''
@@ -900,6 +913,33 @@ mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf 'harmless\n' >"$T_TMP/etc/etc/yum.
 printf '#!/bin/sh\ncase "$*" in *yum.repos.d*) echo a.repo; exit 1 ;; esac\nexec /usr/bin/ls "$@"\n' >"$T_TMP/bin/ls"; chmod +x "$T_TMP/bin/ls"
 foreign_case 'scan: a listing that fails part-way counts as a trace'
 
+# A folder that can be listed but not entered (0400): its entries cannot be seen, so it is a trace.
+if [ "$(id -u)" -ne 0 ]; then
+    mk_world; mk_pm dnf; mk_sudo
+    mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf 'harmless\n' >"$T_TMP/etc/etc/yum.repos.d/a.repo"; chmod 400 "$T_TMP/etc/etc/yum.repos.d"
+    foreign_case 'scan: a folder that can be listed but not entered (0400) counts as a trace'
+
+    mk_world; mk_pm dnf; mk_sudo
+    mkdir -p "$T_TMP/etc/etc/yum.repos.d/sub"; printf 'harmless\n' >"$T_TMP/etc/etc/yum.repos.d/sub/a.repo"; chmod 400 "$T_TMP/etc/etc/yum.repos.d/sub"
+    foreign_case 'scan: a nested folder that can be listed but not entered (0400) counts as a trace'
+fi
+
+# The temporary key file does not outlive an interrupted install (round 6).
+mk_world; mk_apt
+printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nkill -TERM "$PPID"\nsleep 1\nexit 0\n' >"$T_TMP/bin/wget"; chmod +x "$T_TMP/bin/wget"
+answers y
+run_install --no-start
+t_case 'interrupted during the key download (TERM): the temporary key file is gone'
+tmpkey="$(sed -n 's/^wget -nv -O\([^ ]*\) .*/\1/p' "$PM_LOG")"
+[ -n "$tmpkey" ] && [ ! -e "$tmpkey" ] && t_ok || t_bad "left behind: [$tmpkey]"
+t_case 'interrupted during the key download: nothing further was written'
+assert_not_contains "$(cat "$PM_LOG")" 'github-cli.list'
+assert_not_contains "$(cat "$PM_LOG")" 'apt install gh'
+t_case 'interrupted during the key download: the installer itself carries on, plainly (exit 0)'
+assert_rc "$IRC" 0
+assert_contains "$IO" 'could not be installed'
+t_cleanup
+
 # A parent that is simply missing is proof of absence: a normal install.
 mk_world; mk_apt
 answers y
@@ -914,6 +954,7 @@ mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf '[gh-cli]\nenabled=0\n' >"$T_TMP/e
 before="$(snapshot)"; sums="$(etc_sums)"
 answers y
 run_install --dry-run --no-start
+dry_silent 'scan dry run'
 t_case 'scan in a dry run: no package-manager command at all, nothing written under HOME or the fake root'
 [ ! -s "$PM_LOG" ] && [ "$(snapshot)" = "$before" ] && [ "$(etc_sums)" = "$sums" ] && t_ok || t_bad "log=[$(cat "$PM_LOG")]"
 t_case 'scan in a dry run: still says the set-up is left alone'
@@ -951,6 +992,7 @@ mk_world; mk_apt
 before="$(snapshot)"
 answers y
 run_install --dry-run --no-start
+dry_silent 'gh dry run'
 t_case 'gh dry run: writes nothing in /etc or HOME'
 [ ! -e "$T_TMP/etc" ] && [ "$(snapshot)" = "$before" ] && t_ok || t_bad 'something was written'
 t_cleanup
@@ -960,6 +1002,7 @@ mkdir -p "$T_TMP/etc/etc/apt"; printf 'deb https://cli.github.com/packages stabl
 before="$(snapshot)"; sums="$(etc_sums)"
 answers y
 run_install --dry-run --no-start
+dry_silent 'gh dry run over a foreign set-up'
 t_case 'gh dry run over a foreign set-up: says it is left alone and changes nothing'
 assert_contains "$IO" 'so I have left it alone'
 assert_eq "$(snapshot)" "$before"
@@ -1081,7 +1124,9 @@ run_install --no-start
 printf '#!/bin/sh\necho "$*" >>"%s/soa-calls"\ncase "$1" in --version) echo "son of anton test" ;; esac\nexit 0\n' "$T_TMP" >"$HOME/.local/share/son-of-anton/bin/soa"
 : >"$T_TMP/soa-calls"
 before="$(snapshot)"
+: >"$PM_LOG"
 run_install --dry-run --no-start
+dry_silent 'dry run on an installed copy'
 t_case 'dry run on an installed copy changes nothing'
 assert_eq "$(snapshot)" "$before"
 t_case 'dry run: the launcher was asked for its version (the stand-in is really connected)'
@@ -1089,7 +1134,9 @@ assert_contains "$(cat "$T_TMP/soa-calls")" '--version'
 t_case 'dry run: the launcher was never asked to run --selftest'
 assert_not_contains "$(cat "$T_TMP/soa-calls")" '--selftest'
 : >"$T_TMP/soa-calls"
+: >"$PM_LOG"
 run_install --check --dry-run
+dry_silent 'check --dry-run'
 t_case '--check --dry-run: reports healthy'
 assert_contains "$IO" 'Everything is healthy'
 t_case '--check --dry-run: asked for the version, never --selftest'

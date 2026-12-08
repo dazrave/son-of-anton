@@ -277,9 +277,17 @@ gh_clean_file() {
 gh_clean_dir() {
     local d="$1" rel="${2:-}" f name
     [ -d "$d" ] || return 1
+    # A folder that can be listed but not entered shows names that cannot be
+    # looked at: it must be both readable and searchable.
+    [ -r "$d" ] && [ -x "$d" ] || return 1
     ls -A "$d" >/dev/null 2>&1 || return 1
     for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
-        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi   # a glob that matched nothing
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+            # Only a pattern that matched nothing (left as written) may be skipped;
+            # a listed name that cannot be seen is a trace.
+            case "$f" in "$d/*"|"$d/.[!.]*"|"$d/..?*") continue ;; esac
+            return 1
+        fi
         name="${f##*/}"
         if [ -d "$f" ] && [ ! -L "$f" ]; then
             gh_clean_file "$f" "$rel$name" "name-only" || return 1
@@ -318,7 +326,7 @@ gh_step() {
 
 # apt (Debian, Ubuntu): the guide's sequence, with sudo tee for the two files.
 gh_apt() {
-    local keyd keyf listd listf out='' arch rc=0 url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    local keyd keyf listd listf arch rc=0 url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
     keyd="$(etc_path /etc/apt/keyrings)"
     keyf="$keyd/githubcli-archive-keyring.gpg"
     listd="$(etc_path /etc/apt/sources.list.d)"
@@ -332,9 +340,15 @@ gh_apt() {
         dry "wget -nv -O<temp file> $url"
         dry "sudo tee $keyf   (writes the downloaded key)"
     else
-        out="$(mktemp)" || return 1
-        { run wget -nv "-O$out" "$url" && as_root tee "$keyf" <"$out" >/dev/null; } || rc=1
-        rm -f "$out"
+        # In its own subshell, so the temporary file is removed however it ends
+        # (done, failed, Ctrl+C or terminated) without touching any other trap.
+        (
+            out="$(mktemp)" || exit 1
+            trap 'rm -f "$out"' EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            run wget -nv "-O$out" "$url" && as_root tee "$keyf" <"$out" >/dev/null
+        ) || rc=1
         [ "$rc" = 0 ] || return 1
     fi
     gh_step chmod go+r "$keyf" || return 1
