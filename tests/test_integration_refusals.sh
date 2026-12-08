@@ -9,7 +9,7 @@ unset SOA_EXTRA_LIB
 cp "$SOA_ROOT"/providers/*.sh "$T_TMP/providers/"
 mkdir -p "$HOME/.config/son-of-anton" "$HOME/Work/brain/projects/site" "$HOME/Work/siteproj" "$HOME/.gemini"
 printf 'SETUP_DONE=yes\n' >"$HOME/.config/son-of-anton/config"
-ln -sf "$TESTS_DIR/stubs/gh" "$T_TMP/bin/gh"
+t_wrap_tool "$TESTS_DIR/stubs/gh" "$T_TMP/bin" gh
 t_load
 ui_init
 printf 'name: Site\nrepo: x\nsummary: The site\nstatus: active\n\n# Site\n' >"$HOME/Work/brain/projects/site/README.md"

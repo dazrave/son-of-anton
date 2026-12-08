@@ -114,7 +114,7 @@ unset STUB_GH_LOGIN_RC
 assert_contains "$out" 'did not finish'
 t_case 'github: no helper installed says what to do'
 nogh="$T_TMP/nogh"; mkdir -p "$nogh"
-for f in /usr/local/bin/* /usr/bin/* /bin/*; do [ "${f##*/}" = gh ] || [ -e "$nogh/${f##*/}" ] || ln -s "$f" "$nogh/${f##*/}" 2>/dev/null; done
+t_mirror_tools "$nogh" gh
 signed_out
 out="$(PATH="$nogh" keys '1' | PATH="$nogh" setup_github_step)"
 assert_contains "$out" 'installer again'

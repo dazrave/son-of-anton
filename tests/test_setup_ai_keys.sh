@@ -169,7 +169,8 @@ t_case 'keys_env_for, keys_get, keys_check and keys_remove under set -x too'
 assert_eq "$(grep -cF -- "$SECRET" "$T_TMP/trace.all" "$T_TMP/trace.err" | tr -d '\n')" "$T_TMP/trace.all:0$T_TMP/trace.err:0"
 t_case 'the caller tracing setting is put back afterwards'
 case "$-" in *x*) t_bad 'tracing left on' ;; *) t_ok ;; esac
-set -x; keys_check FAKE_KEY '^TRACE' 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'tracing was lost' ;; esac
+exec 8>/dev/null; BASH_XTRACEFD=8; set -x; keys_check FAKE_KEY '^TRACE' 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'tracing was lost' ;; esac
+unset BASH_XTRACEFD; exec 8>&-
 keys_check FAKE_KEY '^TRACE'; assert_rc $? 0
 t_case 'keys_check says no for a different shape, and never prints the value'
 out="$(keys_check FAKE_KEY '^nope' 2>&1)"; rc=$?
@@ -180,7 +181,10 @@ printf '%s\n' 'good-key-1' | keys_set GOOD_ONE >/dev/null 2>&1
 before="$(cat "$file")"
 MVLOG="$T_TMP/mv.log"; : >"$MVLOG"
 mv() { echo MV >>"$MVLOG"; command mv "$@"; }
-mktemp() { printf '/dev/full\n'; }
+# The temporary file is a link inside the sandbox that leads to /dev/full: every
+# write to it fails with "no space left", and the code's own clean-up (rm -f)
+# removes the link, never the device.
+mktemp() { rm -f -- "$T_TMP/full.tmp"; ln -s /dev/full "$T_TMP/full.tmp" && printf '%s\n' "$T_TMP/full.tmp"; }
 t_case 'a write that fails (disk full) reports failure'
 printf '%s\n' 'new-key-2' | keys_set NEW_ONE >/dev/null 2>&1; assert_rc $? 1
 t_case 'and nothing was moved over the old file'

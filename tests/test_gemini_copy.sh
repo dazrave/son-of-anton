@@ -10,9 +10,9 @@ ui_init
 
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
-for tool in bash mkdir chmod ln cp rm dirname readlink basename; do ln -s "$(command -v "$tool")" "$fake/$tool"; done
-printf '#!/bin/sh\nexit 0\n' >"$fake/node"
-cat >"$fake/npm" <<EOS
+for tool in bash mkdir chmod ln cp rm dirname readlink basename; do t_wrap_tool "$(command -v "$tool")" "$fake" "$tool"; done
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$fake" node
+t_stub_in "$fake" npm <<EOS
 #!/bin/bash
 printf '%s\n' "\$*" >>"$T_TMP/npm.log"
 # install -g --prefix P PKG: make the package, like npm does.
@@ -26,8 +26,7 @@ fi
 [ -z "\${NPM_REPOINT:-}" ] || { rm -f "\$HOME/.local/bin/gemini"; cp "$sys/gemini" "\$HOME/.local/bin/gemini"; }
 exit "\${NPM_RC:-0}"
 EOS
-printf '#!/bin/sh\necho "native $*" >>"%s/gemini.log"\nexit 0\n' "$T_TMP" >"$sys/gemini"
-chmod +x "$fake/node" "$fake/npm" "$sys/gemini"
+printf '#!/bin/sh\necho "native $*" >>"%s/gemini.log"\nexit 0\n' "$T_TMP" | t_stub_in "$sys" gemini
 printf '#!/bin/sh\nexit 0\n' >"$T_TMP/install.sh"
 npm_log() { cat "$T_TMP/npm.log" 2>/dev/null; }
 gemini_log() { cat "$T_TMP/gemini.log" 2>/dev/null; }
@@ -101,7 +100,7 @@ out="$( ( export NPM_FRONT="$T_TMP/front"; PATH="$T_TMP/front:$fake:$HOME/.local
 t_case 'install: no Node and no installer says plainly that Node is needed'
 reset
 mkdir -p "$T_TMP/fakebin2"
-for t in bash mkdir dirname readlink basename; do ln -sf "$(command -v "$t")" "$T_TMP/fakebin2/$t"; done
+for t in bash mkdir dirname readlink basename; do t_wrap_tool "$(command -v "$t")" "$T_TMP/fakebin2" "$t"; done
 out="$( ( export PATH="$T_TMP/fakebin2"; SOA_ROOT="$T_TMP/none"; provider_call gemini install ) 2>&1 )"; rc=$?
 [ "$rc" -ne 0 ] && assert_contains "$out" 'free helper program called Node' || t_bad "rc $rc out $out"
 
