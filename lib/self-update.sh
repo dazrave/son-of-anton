@@ -293,6 +293,9 @@ tools_update_due() {
     [ "$age" -ge 72000 ]
 }
 
+# Kept for callers that want an update without the chat marker; the launcher
+# itself now uses _tools_update_each_marked (lib/chats.sh).
+# shellcheck disable=SC2329
 _tools_update_each() {
     local id label
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
@@ -310,7 +313,7 @@ _tools_update_each() {
 
 # Settings, Update now: update every installed AI, saying how each went.
 tools_update_now() {
-    soa_with_lock tools 5 _tools_update_each
+    soa_with_lock tools 5 _tools_update_each_marked
     [ $? -eq 75 ] && ui_note 'An update is already running.'
     return 0
 }
@@ -318,7 +321,11 @@ tools_update_now() {
 # Startup: if due, update quietly in the background. Never blocks.
 tools_update_background() {
     tools_update_due || return 0
-    ( soa_with_lock tools 0 _tools_update_each ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
+    # Each AI is marked while its files are being replaced (update_mark_set in
+    # lib/chats.sh), so a chat with that AI waits and any other AI starts at once.
+    # The marker goes on every way out of this process.
+    ( trap 'update_mark_clear' EXIT; trap 'exit 143' HUP INT TERM
+      soa_with_lock tools 0 _tools_update_each_marked ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
     disown 2>/dev/null || true
     return 0
 }

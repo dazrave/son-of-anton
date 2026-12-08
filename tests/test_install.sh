@@ -85,7 +85,7 @@ answers() { printf '%s\n' "$@" >"$T_ANS"; }
 
 # Run install.sh with a clean, stubbed world. Output in IO, status in IRC.
 run_install() {
-    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" \
+    IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" \
         SOA_REPO_URL="$T_TMP/origin.git" SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 LC_ALL=C.UTF-8 TERM=xterm \
         SOA_FAST=1 SHELL=/bin/bash "${EXTRA_ENV[@]}" bash "$INSTALL" "$@" </dev/null 2>&1)"
     IRC=$?
@@ -194,7 +194,7 @@ t_cleanup
 # ---------------------------------------------------------------- piped from curl
 mk_world; mk_apt
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" NO_COLOR=1 LC_ALL=C.UTF-8 SHELL=/bin/bash bash -s -- --no-start <"$INSTALL" 2>&1)"
 IRC=$?
 t_case 'works when the script itself arrives on standard input'
@@ -205,14 +205,14 @@ t_cleanup
 
 # ---------------------------------------------------------------- no terminal to ask on
 mk_world; mk_apt
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --no-start </dev/null 2>&1)"
 IRC=$?
 t_case 'no terminal and no --yes: explains instead of guessing'
 assert_contains "$IO" '--yes'
 t_case 'no terminal: nothing installed'
 assert_eq "$(cat "$PM_LOG")" ''
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY=/nonexistent/tty NO_COLOR=1 SHELL=/bin/bash bash "$INSTALL" --yes --no-start </dev/null 2>&1)"
 t_case '--yes works with no terminal'
 assert_file "$HOME/.local/bin/soa"
@@ -354,7 +354,7 @@ cut_ok=1
 for ((n = 0; n < ${#last_line}; n++)); do
     : >"$PM_LOG"
     body="$(head -n -1 "$INSTALL"; printf '%s' "${last_line:0:n}")"
-    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" SOA_REPO_URL="$T_TMP/origin.git" \
         bash -s -- --yes <<<"$body" 2>&1)"
     if [ -s "$PM_LOG" ] || [ -e "$HOME/.local" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; printf 'ran when cut at %s: %s\n' "$n" "$out" | head -3; fi
 done
@@ -363,7 +363,7 @@ assert_eq "$cut_ok" 1
 cut_ok=1
 for lines in 12 40 120 200; do
     : >"$PM_LOG"
-    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
+    out="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_TTY="$T_ANS" bash -s -- --yes <<<"$(head -n "$lines" "$INSTALL")" 2>&1)"
     if [ -s "$PM_LOG" ] || [[ "$out" == *'Step 1 of'* ]]; then cut_ok=0; fi
 done
 t_case 'a download cut off at a line boundary runs nothing'
@@ -397,6 +397,19 @@ t_case 'a healthy copy with the paused flag: the flag is cleared and it says so'
 assert_contains "$IO" 'paused-updates flag was cleared'
 t_case 'the paused marker is gone'
 [ ! -e "$SD/updates-paused" ] && [ ! -e "$SD/bad-update" ] && t_ok || t_bad 'still there'
+
+# D2: the person's own AI tools being broken never makes a healthy copy look damaged.
+mkdir -p "$T_TMP/brokenai"
+for ai in claude codex gemini grok agy antigravity; do
+    printf '#!/usr/bin/env bash\nexit 1\n' | t_stub_in "$T_TMP/brokenai" "$ai"
+done
+EXTRA_PATH="$T_TMP/brokenai"
+run_install --no-start
+t_case 'every AI tool broken: a healthy copy is still called healthy'
+assert_contains "$IO" 'already downloaded and healthy'
+t_case 'every AI tool broken: nothing is moved aside'
+assert_eq "$(find "$HOME/.local/share" -maxdepth 1 -name 'son-of-anton.backup-*' | wc -l | tr -d ' ')" 0
+EXTRA_PATH=''
 
 rm -f "$INST/bin/soa"
 : >"$SD/updates-paused"
@@ -635,6 +648,106 @@ t_case 'only node again: says it is already there'
 assert_contains "$IO" 'already installed'
 t_cleanup
 
+# D8: --min N: an older Node does not count, what the package manager would
+# install is asked first (no password), and what gets installed is checked.
+mk_world; mk_apt
+printf '#!/bin/sh\ncat "%s/cand" 2>/dev/null\n' "$T_TMP" | t_stub apt-cache
+cand() { printf 'nodejs:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$1" >"$T_TMP/cand"; }
+printf '#!/bin/sh\necho v18.19.0\n' | t_stub node; printf '#!/bin/sh\necho v18.19.0\n' | t_stub_in "$T_TMP/real" node; printf '#!/bin/sh\nexit 0\n' | t_stub npm
+cand '18.19.1+dfsg-6ubuntu5'
+answers y
+run_install --only node --min 20
+t_case 'only node --min 20, package manager has Node 18: no password, nothing installed'
+assert_not_contains "$(cat "$PM_LOG")" 'install'
+assert_not_contains "$(cat "$PM_LOG")" 'sudo'
+t_case 'only node --min 20, package manager has Node 18: plain words and the way forward, fails'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'only has Node 18, and this AI needs Node 20 or newer'* ]] && [[ "$IO" == *'https://nodejs.org'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"
+t_case 'only node --min 20, package manager has Node 18: it never asked "Go ahead"'
+assert_not_contains "$IO" 'Go ahead'
+run_install --only node --min 20 --can-help
+t_case '--can-help: Node 18 on offer is "no" with the same plain words, nothing run'
+[ "$IRC" -eq 1 ] && [[ "$IO" == *'only has Node 18'* ]] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC $IO"
+cand '2:22.3.0-1'
+run_install --only node --min 20 --can-help
+t_case '--can-help: Node 22 on offer (with an epoch) is "yes"'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+cand '20.0.0-1'
+run_install --only node --min 20 --can-help
+t_case '--can-help: exactly Node 20 on offer is "yes"'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+cand '(none)'
+run_install --only node --min 20 --can-help
+t_case '--can-help: nothing known about the offer rules nothing out'
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+# N6: --can-help reads the CANDIDATE, from what is on disk, never the network.
+# Each stub answers the way the real tool does: the INSTALLED copy comes first.
+probe_pm() { # probe_pm NAME INSTALLED AVAILABLE: only that package manager exists
+    local name="$1" inst="$2" avail="$3" body="$T_TMP/probe.body"
+    mk_world
+    printf '#!/bin/sh\necho v%s.0.0\n' "${inst%%.*}" | t_stub node
+    printf '#!/bin/sh\necho "%s $*" >>"%s/pm.log"\ncase "$*" in\n' "$name" "$T_TMP" >"$body"
+    case "$name" in
+        dnf) printf '%s\n' "*--available*) printf 'Name : nodejs\\nVersion      : $avail\\nRelease : 1\\n' ;;" \
+                "*) printf 'Installed Packages\\nName : nodejs\\nVersion      : $inst\\nRelease : 1\\n\\nAvailable Packages\\nName : nodejs\\nVersion      : $avail\\n' ;;" >>"$body" ;;
+        zypper) printf '%s\n' "*--no-refresh*) printf 'Name        : nodejs\\nVersion     : $avail-150500.1\\nInstalled   : No\\n' ;;" \
+                "*) printf 'Name        : nodejs\\nVersion     : $inst-1\\nInstalled   : Yes\\n' ;;" >>"$body" ;;
+        pacman) printf '%s\n' "*-Si*) printf 'Name            : nodejs\\nVersion         : $avail-1\\n' ;;" \
+                "*) printf 'Name            : nodejs\\nVersion         : $inst-1\\n' ;;" >>"$body" ;;
+        apt-get) printf '%s\n' "*) printf 'nodejs:\\n  Installed: $inst\\n  Candidate: $avail\\n  Version table:\\n' ;;" >>"$body" ;;
+    esac
+    printf 'esac\nexit 0\n' >>"$body"
+    if [ "$name" = apt-get ]; then
+        t_stub apt-cache <"$body"; printf '#!/bin/sh\nexit 0\n' | t_stub apt-get
+    else t_stub "$name" <"$body"; fi
+}
+for pm in apt-get dnf zypper pacman; do
+    probe_pm "$pm" 18.19.1 22.1.0
+    run_install --only node --min 20 --can-help
+    t_case "N6 $pm: Node 18 installed, Node 22 available: the candidate counts, so it can help"
+    [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+    probe_pm "$pm" 22.1.0 18.19.1
+    run_install --only node --min 20 --can-help
+    t_case "N6 $pm: Node 22 installed, only Node 18 available: the candidate counts, so it cannot help"
+    [ "$IRC" -eq 1 ] && [[ "$IO" == *'only has Node 18'* ]] && t_ok || t_bad "rc=$IRC $IO"
+    t_case "N6 $pm: no installer banner on a can-help question"
+    assert_not_contains "$IO" 'Son of Anton: installer'
+done
+t_case 'N6 dnf: several versions on offer, the oldest listed first: the highest counts'
+probe_pm dnf 16.0.0 18.19.1
+printf '#!/bin/sh\nprintf "Available Packages\\nName : nodejs\\nVersion : 18.19.1\\nRelease : 1\\n\\nName : nodejs\\nVersion : 22.1.0\\nRelease : 1\\n"\n' | t_stub dnf
+run_install --only node --min 20 --can-help
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
+t_case 'N6 dnf: asked from the cache only (-C), never the network'
+probe_pm dnf 18.19.1 22.1.0; run_install --only node --min 20 --can-help
+assert_contains "$(cat "$T_TMP/pm.log")" 'dnf -C'
+t_case 'N6 zypper: asked without refreshing (--no-refresh)'
+probe_pm zypper 18.19.1 22.1.0; run_install --only node --min 20 --can-help
+assert_contains "$(cat "$T_TMP/pm.log")" '--no-refresh'
+mk_world; mk_apt
+printf '#!/bin/sh\ncat "%s/cand" 2>/dev/null\n' "$T_TMP" | t_stub apt-cache
+cand() { printf 'nodejs:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$1" >"$T_TMP/cand"; }
+printf '#!/bin/sh\necho v18.19.0\n' | t_stub node; printf '#!/bin/sh\necho v18.19.0\n' | t_stub_in "$T_TMP/real" node; printf '#!/bin/sh\nexit 0\n' | t_stub npm
+cand '22.1.0-1'
+answers y
+run_install --only node --min 20
+t_case 'only node --min 20, package manager has Node 22 but Node 18 stays: the package manager is tried'
+assert_contains "$(cat "$PM_LOG")" 'install -y nodejs npm'
+t_case 'only node --min 20 with Node 18 that stays old: plain words, fails, no "Node is installed"'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'older Node than this AI needs'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"
+printf '#!/bin/sh\necho v20.0.0\n' | t_stub node
+: >"$PM_LOG"
+run_install --only node --min 20
+t_case 'only node --min 20 with exactly Node 20: nothing installed, succeeds'
+[ "$IRC" -eq 0 ] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC"
+printf '#!/bin/sh\necho nonsense\n' | t_stub node
+run_install --only node --min 20
+t_case 'only node --min 20 with a garbage Node answer: counts as too old'
+[ -s "$PM_LOG" ] && t_ok || t_bad 'nothing tried'
+run_install --only node --min x
+t_case '--min needs a number'
+assert_rc "$IRC" 2
+t_cleanup
+
 mk_world; mk_apt
 answers n
 run_install --only node
@@ -666,7 +779,7 @@ mk_world; mk_apt
 printf '# mine\n' >"$HOME/.zshrc"
 printf '\nexport PATH="$HOME/.local/bin:$PATH"  # added by Son of Anton\n' >"$HOME/.bashrc"
 answers y
-IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
+IO="$(cd "$HOME" && env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys${EXTRA_PATH:+:$EXTRA_PATH}" PM_LOG="$PM_LOG" SOA_REPO_URL="$T_TMP/origin.git" \
     SOA_TTY="$T_ANS" SOA_ETC="$T_TMP/etc" NO_COLOR=1 SHELL=/usr/bin/zsh bash "$INSTALL" --no-start </dev/null 2>&1)"
 t_case 'a bash mark does not stop zsh being set up (checked per file)'
 assert_contains "$(cat "$HOME/.zshrc")" 'added by Son of Anton'
