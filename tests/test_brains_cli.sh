@@ -39,9 +39,19 @@ assert_eq "$(online_files | grep -c '\.md$')|$(online3 | grep -c '\.md$')" '1|1'
 t_case 'msg: a SOA_BRAIN that is not even a safe word is refused the same way'
 out="$(printf 'x\n' | SOA_BRAIN='../a' "$soa" msg list 2>&1)"; rc=$?
 assert_eq "$([ "$rc" -ne 0 ] && echo refused)" refused
-t_case 'msg: list reads the brain the chat is in'
-assert_contains "$(SOA_BRAIN=a "$soa" msg list 2>&1)" 'network-engineer'
-assert_contains "$(SOA_BRAIN=b "$soa" msg list 2>&1)" 'network-engineer'
+t_case 'msg: and the refusal line is the plain one'
+assert_contains "$out" "not on this computer's list"
+ida="$(online_files | grep '\.md$' | head -1)"; ida="${ida##*/}"; ida="${ida%.md}"
+idb="$(online3 | grep '\.md$' | head -1)"; idb="${idb##*/}"; idb="${idb%.md}"
+t_case 'msg: the two brains hold different messages (so the list check below can tell them apart)'
+assert_eq "$([ -n "$ida" ] && [ -n "$idb" ] && [ "$ida" != "$idb" ] && echo different)" different
+lista="$(SOA_BRAIN=a "$soa" msg list 2>&1)"; listb="$(SOA_BRAIN=b "$soa" msg list 2>&1)"
+t_case 'msg: list reads the brain the chat is in (a sees only its own message)'
+assert_contains "$lista" "$ida"
+assert_not_contains "$lista" "$idb"
+t_case 'msg: list reads the brain the chat is in (b sees only its own message)'
+assert_contains "$listb" "$idb"
+assert_not_contains "$listb" "$ida"
 t_case 'second opinion: SOA_BRAIN not on the list is refused too, and nothing starts'
 : >"$STUB_LOG"
 out="$(SOA_BRAIN=gone "$soa" second-opinion --ai claude --ask "$T_TMP/q.md" 2>&1)"; rc=$?
@@ -49,11 +59,19 @@ assert_eq "$([ "$rc" -ne 0 ] && echo refused)|$(t_stub_log)" 'refused|'
 assert_contains "$out" "not on this computer's list"
 
 # ---- a chat started from a window carries its brain -----------------------------------
-printf '#!/bin/sh\nprintf "BRAIN=%%s\\n" "$SOA_BRAIN" >>"%s/env.log"\n' "$T_TMP" >"$T_TMP/bin/claude"; chmod +x "$T_TMP/bin/claude"
+export ENV_LOG="$T_TMP/env.log"
+t_stub claude <<'EOS'
+#!/bin/sh
+case "${1:-}" in
+    --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
+    auth) echo '{"loggedIn": true}'; exit 0 ;;
+esac
+printf 'BRAIN=%s IN=%s\n' "$SOA_BRAIN" "$(pwd -P)" >>"$ENV_LOG"
+EOS
 config_set CAREFUL ask
 t_case 'window: a chat started from a window sees that window brain in SOA_BRAIN'
-printf '1\nx0' | "$soa" --no-update --brain a >/dev/null 2>&1
-assert_eq "$(cat "$T_TMP/env.log" 2>/dev/null)" 'BRAIN=a'
+printf '121x0' | "$soa" --no-update --brain a >/dev/null 2>&1
+assert_eq "$(cat "$T_TMP/env.log" 2>/dev/null)" "BRAIN=a IN=$(cd -P "$BR" && pwd -P)"
 t_case 'window: and that start left the usual brain alone'
 assert_eq "$(config_get BRAIN_NAME)" 'Home'
 rm -f "$T_TMP/env.log"

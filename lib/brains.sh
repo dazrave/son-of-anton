@@ -23,6 +23,10 @@ BRAINS_CHOSEN_NAME='' # while a brain is being added: the name the person typed
 BRAINS_ADD_DIR=''    # while a brain is being added: its folder
 BRAINS_SUGGEST=''    # while a brain is being added: the suggested folder name
 BP_ID='' BP_DIR='' BP_NAME=''   # set by _brains_parse_line
+BRAINS_IGNORED=()    # ids the last brains_read left out (a folder inside or around an earlier one)
+# A brain that is being added is NOT on the list until the flow has worked: this
+# window carries it here instead (see brains_add in brains-ui.sh).
+SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
 
 brains_file() { printf '%s/brains.tsv\n' "$(config_dir)"; }
 
@@ -42,6 +46,11 @@ _brains_row_name() {
     printf '%s\n' "$NAME_CLEAN"
 }
 
+# The BRAIN_NAME already in the settings, byte for byte when it can stand as a name.
+_brains_keep_name() {
+    if _brains_name_ok "$1"; then printf '%s\n' "$1"; else _brains_row_name "$1"; fi
+}
+
 # _brains_parse_line LINE: sets BP_ID, BP_DIR, BP_NAME; status 1 = bad line.
 _brains_parse_line() {
     tsv_split "$1"
@@ -50,19 +59,27 @@ _brains_parse_line() {
     slug_ok "$BP_ID" && [ "${BP_DIR:0:1}" = / ] && tsv_field_ok "$BP_DIR" && _brains_name_ok "$BP_NAME"
 }
 
-# brains_read: BRAINS_ID, BRAINS_DIR, BRAINS_NAME (bad lines and repeated ids
-# are ignored, so the first row of an id wins).
+# brains_read: BRAINS_ID, BRAINS_DIR, BRAINS_NAME. A bad line, a repeated id and
+# a folder that is inside, around or the same place as an earlier brain are
+# ignored (the earlier row wins; BRAINS_IGNORED lists the ids left out).
 brains_read() {
-    local file line known
-    BRAINS_ID=() BRAINS_DIR=() BRAINS_NAME=()
+    local file line known=' ' r i bad
+    local -a real=()
+    BRAINS_ID=() BRAINS_DIR=() BRAINS_NAME=() BRAINS_IGNORED=()
     file="$(brains_file)"
     [ -f "$file" ] || return 0
-    known=' '
     while IFS= read -r line || [ -n "$line" ]; do
         _brains_parse_line "$line" || continue
         case "$known" in *" $BP_ID "*) continue ;; esac
         known+="$BP_ID "
+        r="$(resolve_path "$BP_DIR")" || r="$BP_DIR"
+        bad=0
+        for ((i = 0; i < ${#real[@]}; i++)); do
+            if path_inside "$r" "${real[i]}" || path_inside "${real[i]}" "$r"; then bad=1; break; fi
+        done
+        if [ "$bad" = 1 ]; then BRAINS_IGNORED+=("$BP_ID"); continue; fi
         BRAINS_ID+=("$BP_ID") BRAINS_DIR+=("$BP_DIR") BRAINS_NAME+=("$BP_NAME")
+        real+=("$r")
     done <"$file"
 }
 
@@ -80,16 +97,9 @@ brains_count() { brains_read; printf '%s\n' "${#BRAINS_ID[@]}"; }
 # brains_row ID: prints "folder<TAB>name" of a listed brain. Touches no globals
 # the callers keep (it runs in its own shell when captured).
 brains_row() {
-    local file line
-    file="$(brains_file)"
-    [ -f "$file" ] || return 1
-    while IFS= read -r line || [ -n "$line" ]; do
-        _brains_parse_line "$line" || continue
-        [ "$BP_ID" = "$1" ] || continue
-        printf '%s\t%s\n' "$BP_DIR" "$BP_NAME"
-        return 0
-    done <"$file"
-    return 1
+    brains_read
+    brains_index "$1" || return 1
+    printf '%s\t%s\n' "${BRAINS_DIR[BRAINS_AT]}" "${BRAINS_NAME[BRAINS_AT]}"
 }
 
 _brains_same_dir() { [ "$(resolve_path "$1")" = "$(resolve_path "$2")" ]; }
@@ -115,9 +125,22 @@ brains_default_id() {
 
 # ---- the folder and the name of the brain this window is in -----------------
 
+# This window's brain: the listed row, or the one being added. A window that
+# has a brain id and no row gets NOTHING (status 1, no output): it never
+# falls back to the usual brain. Only a window with no brain id uses the
+# usual one (settings), before brains_settle has run.
+_brains_window_row() {
+    if [ -n "${SOA_PENDING_ID:-}" ] && [ "${SOA_WIN_ID:-}" = "$SOA_PENDING_ID" ]; then
+        printf '%s\t%s\n' "$SOA_PENDING_DIR" "$SOA_PENDING_NAME"
+        return 0
+    fi
+    brains_row "$SOA_WIN_ID"
+}
+
 brain_dir() {
     local row
-    if [ -n "${SOA_WIN_ID:-}" ] && row="$(brains_row "$SOA_WIN_ID")"; then
+    if [ -n "${SOA_WIN_ID:-}" ]; then
+        row="$(_brains_window_row)" || return 1
         printf '%s\n' "${row%%$'\t'*}"
         return 0
     fi
@@ -126,17 +149,19 @@ brain_dir() {
 
 brain_name() {
     local row
-    if [ -n "${SOA_WIN_ID:-}" ] && row="$(brains_row "$SOA_WIN_ID")"; then
+    if [ -n "${SOA_WIN_ID:-}" ]; then
+        row="$(_brains_window_row)" || return 1
         printf '%s\n' "${row#*$'\t'}"
         return 0
     fi
     config_get BRAIN_NAME
 }
 
-# The project list of the brain this window is in.
+# The project list of the brain this window is in (status 1 when it has none).
 projects_tsv() {
-    if [ -n "${SOA_WIN_ID:-}" ]; then printf '%s/brains/%s/projects.tsv\n' "$(config_dir)" "$SOA_WIN_ID"
-    else printf '%s/projects.tsv\n' "$(config_dir)"; fi
+    if [ -z "${SOA_WIN_ID:-}" ]; then printf '%s/projects.tsv\n' "$(config_dir)"; return 0; fi
+    _brains_window_row >/dev/null || return 1
+    printf '%s/brains/%s/projects.tsv\n' "$(config_dir)" "$SOA_WIN_ID"
 }
 
 # Every project list that exists, one per line: one for each listed brain, or
@@ -174,13 +199,14 @@ brains_id_from_name() {
     printf '%s\n' "${out:-brain}"
 }
 
-# brains_unique_id NAME: the id for NAME that no listed brain has (-2, -3...).
+# brains_unique_id NAME: the id for NAME that no listed brain has and no earlier
+# brain left a project folder under (-2, -3...).
 brains_unique_id() {
     local base id n=2
     base="$(brains_id_from_name "$1")"
     brains_read
     id="$base"
-    while brains_index "$id"; do id="$base-$n"; n=$((n + 1)); done
+    while brains_index "$id" || [ -e "$(config_dir)/brains/$id" ]; do id="$base-$n"; n=$((n + 1)); done
     printf '%s\n' "$id"
 }
 
@@ -207,139 +233,4 @@ brains_resolve() {
     done
     [ "$n" -eq 1 ] || return 1
     printf '%s\n' "$hit"
-}
-
-# ---- writing the list --------------------------------------------------------
-
-# Under the config lock: write BRAINS_* as the whole list (new file, then move).
-_brains_write_rows() {
-    local file tmp i
-    file="$(brains_file)"
-    mkdir -p "$(dirname "$file")" || return 1
-    tmp="$(mktemp "$file.XXXXXX")" || return 1
-    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
-        printf '%s\t%s\t%s\n' "${BRAINS_ID[i]}" "${BRAINS_DIR[i]}" "${BRAINS_NAME[i]}"
-    done >"$tmp"
-    mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
-}
-
-# Copy the old single project list to the first brain's own list (the old file stays).
-_brains_copy_projects() {
-    local old new tmp
-    old="$(config_dir)/projects.tsv"
-    new="$(config_dir)/brains/$1/projects.tsv"
-    [ -f "$old" ] && [ ! -e "$new" ] || return 0
-    mkdir -p "$(dirname "$new")" || return 1
-    tmp="$(mktemp "$new.XXXXXX")" || return 1
-    if cat -- "$old" >"$tmp"; then mv -f "$tmp" "$new"; else rm -f "$tmp"; return 1; fi
-}
-
-# Under the config lock: the default brain gets a row when it has none.
-_brains_migrate_locked() {
-    local ddir name id first=0 raw
-    ddir="$(resolve_path "$(_brains_default_dir)")" || ddir="$(_brains_default_dir)"
-    if brains_default_id >/dev/null; then
-        # A brain on the list is never worked out from the Projects folder again.
-        raw="$(config_read_raw BRAIN_DIR)" || raw=''
-        [ -n "$raw" ] || _config_write_many BRAIN_DIR "$ddir"
-        return 0
-    fi
-    [ "${#BRAINS_ID[@]}" -eq 0 ] && first=1
-    name="$(_brains_row_name "$(config_get BRAIN_NAME)")"
-    id="$(brains_unique_id "$name")"
-    BRAINS_ID+=("$id") BRAINS_DIR+=("$ddir") BRAINS_NAME+=("$name")
-    _brains_write_rows || return 1
-    [ "$first" = 1 ] && _brains_copy_projects "$id"
-    raw="$(config_read_raw BRAIN_DIR)" || raw=''
-    [ -n "$raw" ] || _config_write_many BRAIN_DIR "$ddir"
-    return 0
-}
-
-# Silent: a person with one brain sees nothing of this.
-brains_migrate() {
-    local raw
-    raw="$(config_read_raw BRAIN_DIR)" || raw=''
-    [ -n "$raw" ] && brains_default_id >/dev/null && return 0
-    soa_with_lock config 10 _brains_migrate_locked
-}
-
-# brains_set_default ID: BRAIN_DIR and BRAIN_NAME change together, in one write.
-brains_set_default() {
-    soa_with_lock config 10 _brains_set_default_locked "$1"
-}
-
-_brains_set_default_locked() {
-    brains_read
-    brains_index "$1" || return 1
-    config_value_ok BRAIN_DIR "${BRAINS_DIR[BRAINS_AT]}" || return 1
-    _config_write_many BRAIN_DIR "${BRAINS_DIR[BRAINS_AT]}" BRAIN_NAME "${BRAINS_NAME[BRAINS_AT]}"
-}
-
-# brains_add_row ID DIR NAME: a new row (nothing changes if the id is taken).
-brains_add_row() { soa_with_lock config 10 _brains_add_row_locked "$@"; }
-
-_brains_add_row_locked() {
-    brains_read
-    brains_index "$1" && return 1
-    BRAINS_ID+=("$1") BRAINS_DIR+=("$2") BRAINS_NAME+=("$3")
-    _brains_write_rows
-}
-
-# brains_drop_row ID: takes the row off the list; the folder is never touched.
-brains_drop_row() { soa_with_lock config 10 _brains_drop_row_locked "$1"; }
-
-_brains_drop_row_locked() {
-    local i keep_id=() keep_dir=() keep_name=()
-    brains_read
-    brains_index "$1" || return 0
-    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
-        [ "$i" = "$BRAINS_AT" ] && continue
-        keep_id+=("${BRAINS_ID[i]}") keep_dir+=("${BRAINS_DIR[i]}") keep_name+=("${BRAINS_NAME[i]}")
-    done
-    BRAINS_ID=("${keep_id[@]}") BRAINS_DIR=("${keep_dir[@]}") BRAINS_NAME=("${keep_name[@]}")
-    _brains_write_rows
-}
-
-# ---- keeping the list in step when the current brain is linked or renamed ----
-
-# brains_adopt DIR NAME: the brain this window is in now lives in DIR and has
-# NAME (or the name the person typed while adding one). The row changes, and so
-# does the default pair when this brain is the default. Refused (plain line,
-# nothing changed) for a folder or a name another brain has.
-brains_adopt() {
-    local dir="$1" name
-    name="$(_brains_row_name "${BRAINS_CHOSEN_NAME:-$2}")"
-    config_value_ok BRAIN_DIR "$dir" || { ui_warn 'I could not remember that folder.'; return 1; }
-    soa_with_lock config 10 _brains_adopt_locked "$dir" "$name"
-}
-
-_brains_adopt_locked() {
-    local dir="$1" name="$2" id i was_default=0 ddir
-    brains_read
-    id="${SOA_WIN_ID:-}"
-    [ -n "$id" ] && brains_index "$id" || id="$(brains_default_id)"
-    ddir="$(_brains_default_dir)"
-    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
-        [ "${BRAINS_ID[i]}" = "$id" ] && continue
-        if _brains_same_dir "${BRAINS_DIR[i]}" "$dir"; then
-            ui_warn "That folder is already used by another brain, so I did not use it."
-            return 1
-        fi
-    done
-    if brains_name_taken "$name" "$id"; then
-        ui_warn 'Another brain already has that name. Nothing was changed.'
-        return 1
-    fi
-    if [ -z "$id" ]; then
-        id="$(brains_unique_id "$name")"
-        BRAINS_ID+=("$id") BRAINS_DIR+=("$dir") BRAINS_NAME+=("$name")
-        was_default=1
-    else
-        brains_index "$id"
-        _brains_same_dir "${BRAINS_DIR[BRAINS_AT]}" "$ddir" && was_default=1
-        BRAINS_DIR[BRAINS_AT]="$dir" BRAINS_NAME[BRAINS_AT]="$name"
-    fi
-    _brains_write_rows || return 1
-    if [ "$was_default" = 1 ]; then _config_write_many BRAIN_DIR "$dir" BRAIN_NAME "$name" || return 1; fi
-    return 0
 }

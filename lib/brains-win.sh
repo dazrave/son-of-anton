@@ -9,6 +9,13 @@ _brains_say_list() {
     for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do ui_note "  ${BRAINS_NAME[i]}" >&2; done
 }
 
+# One plain line when the list had a brain left out because its folder is
+# inside, around or the same place as an earlier brain's.
+_brains_say_ignored() {
+    [ "${#BRAINS_IGNORED[@]}" -gt 0 ] || return 0
+    ui_warn 'One brain on the list has a folder inside another brain'"'"'s folder (or the same one), so I left it out.' >&2
+}
+
 # brains_settle [BRAIN_OPTION]: decide the brain this window is in and export
 # SOA_BRAIN so chats, helpers and second opinions started from it inherit it.
 # --brain wins, then an inherited SOA_BRAIN, then the default. A bad --brain
@@ -18,6 +25,7 @@ brains_settle() {
     local ref="${1:-}" id inherited="${SOA_BRAIN:-}"
     brains_migrate
     brains_read
+    _brains_say_ignored
     if [ -n "$ref" ]; then
         if ! id="$(brains_resolve "$ref")"; then
             ui_warn "I do not know a brain called $(_brain_show "$ref"). These are your brains:" >&2
@@ -40,13 +48,17 @@ brains_settle() {
     return 0
 }
 
-# brains_window_check: status 1 (and SOA_NOTICE holds one line) when this
-# window's brain was taken off the list from another window; the window then
-# moves to the usual brain and nothing else happens this time.
+# brains_window_check: the ONE place that notices a window whose brain was
+# taken off the list from another window. Status 1 (and SOA_NOTICE holds one
+# line) when it was: the window moves to the usual brain and nothing else
+# happens this time. Runs at the top of the main menu loop, before menu
+# choices 1 to 6, on entering Settings, and before every action in Settings and
+# the Brain screen. A brain that is still being added counts as there.
 brains_window_check() {
     local id
     [ -n "${SOA_WIN_ID:-}" ] || return 0
-    brains_row "$SOA_WIN_ID" >/dev/null && return 0
+    [ "$SOA_WIN_ID" != "${SOA_PENDING_ID:-}" ] || return 0
+    ( brains_row "$SOA_WIN_ID" ) >/dev/null && return 0
     brains_migrate
     id="$(brains_default_id)" || id=''
     SOA_WIN_ID="$id"
@@ -54,6 +66,20 @@ brains_window_check() {
     SOA_NOTICE="$(ui_warn "That brain was taken off the list in another window. You are now in $(brain_name).")"
     return 1
 }
+
+# For the Settings screens: check, and when the window had to move, say so at
+# once. Status 1 = leave this screen (the main menu comes back in the new brain).
+brains_window_guard() {
+    brains_window_check && return 0
+    printf '%s\n' "$SOA_NOTICE"
+    SOA_NOTICE=''
+    return 1
+}
+
+# Commands that leave before the menu (soa save and the like) must settle the
+# brain strictly first, so they never act on the usual brain by accident:
+#   brains_settle_strict || exit 1
+brains_settle_strict() { SOA_BRAIN_STRICT=1 brains_settle "$@"; }
 
 # chats_open_in DIR: how many chats this launcher knows are open in DIR or below.
 chats_open_in() {

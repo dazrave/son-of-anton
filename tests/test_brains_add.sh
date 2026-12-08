@@ -123,7 +123,7 @@ rm -f "$HOME/Work/shared-brain/other.txt"
 run 'Shared\n3' brains_add
 t_case 'folder rule: an empty folder is fine'
 assert_eq "$(state)" "shared|Shared|$HOME/Work/shared-brain|2"
-fresh; mkdir -p "$HOME/Work/shared-brain"; printf 'NAME=x\n' >"$HOME/Work/shared-brain/brain.conf"
+fresh; mkdir -p "$HOME/Work/shared-brain"; git init -q -b main "$HOME/Work/shared-brain"; printf 'NAME=x\n' >"$HOME/Work/shared-brain/brain.conf"
 run 'Shared\n3' brains_add
 t_case 'folder rule: a brain folder the list does not have is fine, and is used as it is'
 assert_eq "$(brains_count)|$(cat "$HOME/Work/shared-brain/brain.conf")" '2|NAME=x'
@@ -139,7 +139,7 @@ assert_contains "$T_OUT" 'not a folder'
 fresh; brains_add_row other "$HOME/Work/shared-brain" Other; mkdir -p "$HOME/Work/shared-brain"
 run 'Shared\n3' brains_add
 t_case 'folder rule: a folder another brain on the list already has is refused'
-assert_contains "$T_OUT" 'already belongs to another brain'
+assert_contains "$T_OUT" 'same as, inside, or around the brain Other'
 t_case 'name rule: a name another brain has is asked for again (ASCII case ignored)'
 fresh
 run 'WORK\nShared\n3' brains_add
@@ -162,7 +162,7 @@ assert_eq "$(brains_count)" 2
 b_chat_start "$HOME/Work/home-brain"
 run 'y' brains_remove home
 t_case 'remove: refused for a brain with a chat running in it, and the chat is left alone'
-assert_contains "$T_OUT" 'A chat is still open in Home. Please close it first.'
+assert_contains "$T_OUT" 'Please close the chat that is still open in this brain first: Home'
 assert_eq "$(brains_count)" 2
 kill -0 "$B_CHAT" 2>/dev/null; assert_rc $? 0
 b_chat_end
@@ -173,8 +173,8 @@ run 'y' brains_remove home
 t_case 'remove: shows the folder and says it stays'
 assert_contains "$T_OUT" "Folder: $HOME/Work/home-brain"
 assert_contains "$T_OUT" 'Nothing is deleted.'
-t_case 'remove: the row is gone and the folder, its notes and its project list are all still there'
-assert_eq "$(b_list)|$(cat "$HOME/Work/home-brain/d.md")|$([ -f "$(config_dir)/brains/home/projects.tsv" ] && echo kept)" 'work=Work|dear diary|kept'
+t_case 'remove: the row is gone, the folder and its notes stay, and the project list is moved aside, not deleted'
+assert_eq "$(b_list)|$(cat "$HOME/Work/home-brain/d.md")|$(cat "$(config_dir)"/brains/.removed-home-*/projects.tsv | cut -c1)" 'work=Work|dear diary|p'
 t_case 'remove: an unknown brain is refused'
 brains_remove nosuch >/dev/null 2>&1; assert_rc $? 1
 t_case 'remove: when the usual brain is the one taken off, this window brain becomes the usual one'

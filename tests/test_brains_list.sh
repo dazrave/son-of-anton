@@ -147,7 +147,7 @@ assert_eq "$(brains_row work)|$(config_get BRAIN_DIR)|$(config_get BRAIN_NAME)" 
 t_case 'window: a folder another brain already has is refused and nothing changes'
 out="$(brains_adopt "$(b_dir home)" 'Whatever' 2>&1)"; rc=$?
 assert_eq "$rc|$(brains_row work | cut -f1)" "1|$HOME/Work/relinked"
-assert_contains "$out" 'already used by another brain'
+assert_contains "$out" 'same as, inside, or around the brain'
 t_case 'window: a name another brain has is refused (ASCII case ignored) and nothing changes'
 out="$(brains_adopt "$HOME/Work/relinked" 'HOME SWEET HOME' 2>&1)"; rc=$?
 assert_eq "$rc|$(brains_row work | cut -f2)" '1|Work two'
@@ -195,7 +195,7 @@ printf 'pa\t%s\n' "$HOME/Work/pa" >>"$(config_dir)/brains/b/projects.tsv"
 assert_eq "$(_tidy_worktrees 2>&1 | grep -c 'pa-extra')" 1
 
 # ---- a brain on the list never moves with the Projects folder (review D11) -----------
-rm -rf "$(config_dir)"; mkdir -p "$(config_dir)" "$HOME/Elsewhere"
+rm -rf "$(config_dir)"; mkdir -p "$(config_dir)" "$HOME/Elsewhere"; b_no_window
 t_case 'D11: with no brain step done, the brain is first worked out from the Projects folder'
 assert_eq "$(brain_dir)" "$HOME/Work/brain"
 brains_migrate

@@ -1088,13 +1088,13 @@ runs; a known limit, to be stated in the README).
 Greetings: "Good morning, Sam." names the person, not the assistant, and
 "See you soon." names nobody, so neither uses the name.
 
-## 22. More than one brain (lane 2i, A19: `lib/brains.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`)
+## 22. More than one brain (lane 2i, A19: `lib/brains.sh`, `lib/brains-rows.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`)
 
 A person may have several brains on one computer (for example Work, Home, and
 a small one shared with a friend) and switch between them. There is still one
 launcher. Each brain already carries its own assistant name, tone, messages and
 helpers (`brain.conf`, `messages/`), so those follow once the launcher points at
-the right folder. Core touches, each small: `brains` and `brains-win` after
+the right folder. Core touches, each small: `brains`, `brains-rows` and `brains-win` after
 `config` and `brains-ui` last in `lib/load.sh`; `brain_dir` and `projects_tsv`
 moved out of `config.sh` into `brains.sh`; `config_set_many`; the `--brain`
 option, `brains_settle` calls and the `soa msg` / `soa second-opinion` guard in
@@ -1117,8 +1117,8 @@ opens when you do not say. They are only written together, in one locked write
 
 **Silent migration.** `brains_migrate` (called by `brains_settle`, and by
 `brains_adopt` when needed) adds a row for the usual brain when the list has none
-for it (folders compared with links resolved). The id comes from the name (below),
-the name from `BRAIN_NAME`. When the list was empty, the old
+for it (folders compared with links resolved, but the row keeps the folder exactly as configured). The id comes from the name (below),
+the name from `BRAIN_NAME`, kept byte for byte when it is a usable name (only an unusable one is cleaned). When the list was empty, the old
 `<config>/projects.tsv` is COPIED to `<config>/brains/<id>/projects.tsv`; the old
 file is left in place untouched. The settings file is not changed. A person with
 one brain sees no new row, question or message on the main menu, and every
@@ -1128,10 +1128,16 @@ against screens captured from the launcher before this change,
 brain" on the Settings, Brain screen, which is how a second brain is made.
 
 **A brain's folder is never worked out again (review D11).** Once a brain is on the
-list its folder is recorded: the silent migration writes the real folder (links
-resolved, at that moment) into the list and, when `BRAIN_DIR` was empty, into
-`BRAIN_DIR`. Changing the Projects folder in Settings afterwards leaves every brain
-where it is and says "Your brain stays where it is: FOLDER".
+list its folder is recorded exactly as configured (a linked folder is NOT replaced by
+what it points at: AIs, history lookups and the Settings screen all see the same
+string as before; folders are resolved only to compare). The silent migration writes
+that folder into the list and, when `BRAIN_DIR` was empty, into `BRAIN_DIR`. Changing
+the Projects folder in Settings afterwards leaves every brain where it is. It says
+"Your brain stays where it is: FOLDER" only when the setting was saved AND it is news
+(two or more brains, or the brain's folder is not inside the new Projects folder).
+**No brain inside or around another** (and no two at the same place): refused when
+adding or linking, and a list that already has one ignores the later line, with one
+plain warning when the launcher starts (`BRAINS_IGNORED`).
 
 **A window is in one brain.** `SOA_WIN_ID` (shell variable) is the brain id this window
 is in; `brains_settle` also exports `SOA_BRAIN=<id>`, so every chat, helper and
@@ -1145,10 +1151,17 @@ warning, the usual brain opens. For `soa msg ...` and `soa second-opinion`
 (`SOA_BRAIN_STRICT=1`): a bad `SOA_BRAIN` is REFUSED ("This chat belongs to a brain that is not
 on this computer's list now, so I did nothing.", exit 1); they never fall back to
 another brain. With `SOA_BRAIN` unset they use the usual brain, as before.
-`soa --brain ID` does not change the usual brain. `brains_window_check` (before
-every main menu draw, and before keys 1 to 6) notices a window whose brain was
-taken off the list from another window: one line in `SOA_NOTICE`, the window
-moves to the usual brain, and that key press starts nothing.
+`soa --brain ID` does not change the usual brain. A window that has a brain id
+NEVER falls back to the usual brain: `brain_dir`, `brain_name` and `projects_tsv`
+return that brain or fail (status 1, no output), and `brains_adopt` refuses. The one
+function that notices a window whose brain was taken off the list from another
+window is `brains_window_check` (`brains_window_guard` for Settings): one line, the
+window moves to the usual brain, and that action starts nothing. It runs at the top
+of the main menu loop, before keys 1 to 6, on entering Settings, before every action
+in Settings, on entering the Brain screen and before every action there. Nothing
+outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
+the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
+`soa save`) call `brains_settle_strict || exit 1` first.
 
 **Switching** (`brains_switch ID`, main menu `B` and Tab, Settings, Brain). It never
 stops, signals or touches a running chat; chats already open stay in their own
@@ -1179,9 +1192,14 @@ from every brain's name, ASCII case ignored). The id comes from the name
 dash, runs squeezed, ends trimmed, at most 24 characters, empty becomes `brain`;
 `brains_unique_id` adds `-2`, `-3`). The default folder is
 `<PROJECTS_HOME>/<id>-brain`: it must not exist, or be an empty folder, or already
-be a brain folder (`brain.conf`, or a repository) that no listed brain has; a link,
-a file, a folder with other things in it, or a folder another brain has is refused
-with a plain reason. Then the row is added, this window moves to it, and the
+be a brain made by this launcher (it has `brain.conf` or the starter `AGENTS.md`
+AND is its own git top level; any other repository does not count) that no listed
+brain has; a link, a file, a folder with other things in it, or a folder that is
+the same as, inside or around another brain is refused with a plain reason.
+Adding is all or nothing: the new brain is carried only by this window
+(`SOA_PENDING_*`) and goes on the list, becomes this window's and the usual brain,
+only after the whole flow worked; Ctrl-C, a closed window or a kill (INT, TERM,
+HUP) leave the list as it was. This window moves to it, and the
 existing `brain_link_step` runs (the name typed is kept, `BRAINS_CHOSEN_NAME`; the
 folder offered by "make me a new one" and "not now" is the default folder,
 `BRAINS_SUGGEST`, `BRAINS_ADD_DIR`). When that finishes the new brain becomes the
@@ -1193,7 +1211,10 @@ flow (`brains_adopt DIR NAME`): its row is kept in step, and so is the usual
 brain when it is that brain; a folder or a name another brain has is refused with
 a plain line and nothing changes. Taking a brain off takes the row off the list
 only: the folder and everything in it stay (the screen shows the folder and says
-so), its per-brain project list file is kept. Refused for the brain this window
+so), and its per-brain project list is moved (never deleted) to
+`<config>/brains/.removed-<id>-<date>/`, so a later brain with the same name does
+not inherit it; an id whose `brains/<id>/` folder exists is never reused. The
+brain name is last on each of the three lines of this flow. Refused for the brain this window
 is in ("Switch to another brain first.") and for a brain with a chat running in
 it. If the usual brain is the one taken off, this window's brain becomes the
 usual one. No desktop shortcut is offered for a new brain: `setup_shortcut_step`

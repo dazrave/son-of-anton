@@ -82,6 +82,7 @@ brain_settings() {
     local dir n
     local -a rows
     while :; do
+        brains_window_guard || return 0
         dir="$(brain_dir)"
         n="$(brains_count)"
         rows=('1|Link or make a different brain|'
@@ -95,6 +96,7 @@ brain_settings() {
         ui_note "Folder: $dir"
         ui_note "Set to send to: $(_brain_dest_line "$dir")"
         ui_menu 'Brain' "${rows[@]}" || return 0
+        [ "$UI_CHOICE" = 0 ] || brains_window_guard || return 0
         case "$UI_CHOICE" in
             1) brain_link_step ;;
             2) if [ -d "$dir" ]; then brain_check_folders; else ui_warn 'I cannot find your brain folder.'; fi ;;
@@ -131,19 +133,20 @@ _brains_ask_name() {
     done
 }
 
-# Does DIR hold something that already looks like a brain?
-_brains_looks_like_brain() { [ -f "$1/brain.conf" ] || _brain_is_repo "$1"; }
+# Does DIR hold a brain made by this launcher? It has one of the launcher's own
+# marker files (brain.conf, or the starter AGENTS.md) AND is its own git top
+# level. Any other git project does not count.
+_brains_looks_like_brain() {
+    { [ -f "$1/brain.conf" ] || [ -f "$1/AGENTS.md" ]; } && _brain_is_repo "$1"
+}
 
 # May a new brain use folder DIR? Says why not (plain line) and fails if not.
 _brains_dir_usable() {
-    local dir="$1" i
-    brains_read
-    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
-        if _brains_same_dir "${BRAINS_DIR[i]}" "$dir"; then
-            ui_warn "That folder already belongs to another brain, so I will not use it: $dir"
-            return 1
-        fi
-    done
+    local dir="$1" other
+    if other="$(brains_dir_clash "$dir")"; then
+        ui_warn "That folder is the same as, inside, or around the brain $other, so I will not use it: $dir"
+        return 1
+    fi
     if [ -L "$dir" ]; then ui_warn "That folder is a link, so I will not use it: $dir"; return 1; fi
     [ -e "$dir" ] || return 0
     [ -d "$dir" ] || { ui_warn "Something that is not a folder is already there: $dir"; return 1; }
@@ -159,16 +162,35 @@ _brains_window_to() {
     if [ -n "$1" ]; then export SOA_BRAIN="$1"; else unset SOA_BRAIN; fi
 }
 
-# Back out of a half-made brain: the row goes, the window goes back. A folder
-# that was made is never deleted; say where it is.
+# Back out of a half-made brain: the pending entry goes and the window goes
+# back. The list was never touched. A folder that was made is never deleted;
+# say where it is.
 _brains_add_undo() {
-    local id="$1" prev="$2" made="$3"
+    local prev="$1" made="$2"
+    SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     _brains_window_to "$prev"
-    brains_drop_row "$id"
     [ -z "$made" ] || ui_note "A folder was made and I left it as it is: $made"
 }
 
-# Settings, Brain, "Add another brain".
+# Closed window, Ctrl-C or kill while a brain is being added: nothing was put
+# on the list, so there is nothing to take back; just stop honestly.
+_brains_add_abort() {
+    trap - INT TERM HUP
+    SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
+    exit "$1"
+}
+
+# The flow worked: now (and only now) the brain goes on the list and becomes
+# this window's and the usual brain.
+_brains_add_commit() {
+    local id="$1" dir="$SOA_PENDING_DIR" name="$SOA_PENDING_NAME"
+    brains_add_row "$id" "$dir" "$name" || return 1
+    SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
+    brains_set_default "$id" || { brains_drop_row "$id"; return 1; }
+}
+
+# Settings, Brain, "Add another brain". All or nothing: the brain is on the
+# list only after the whole flow has worked.
 brains_add() {
     local id dir prev made='' rc
     local BRAINS_NEW_NAME=''
@@ -179,18 +201,22 @@ brains_add() {
     _brains_dir_usable "$dir" || return 1
     prev="${SOA_WIN_ID:-}"
     [ -e "$dir" ] || made="$dir"
-    brains_add_row "$id" "$dir" "$BRAINS_NEW_NAME" || { ui_warn 'I could not add it. Nothing was changed.'; return 1; }
+    SOA_PENDING_ID="$id" SOA_PENDING_DIR="$dir" SOA_PENDING_NAME="$BRAINS_NEW_NAME"
     _brains_window_to "$id"
     BRAIN_DEST=''
+    trap '_brains_add_abort 130' INT
+    trap '_brains_add_abort 143' TERM
+    trap '_brains_add_abort 129' HUP
     BRAINS_CHOSEN_NAME="$BRAINS_NEW_NAME" BRAINS_ADD_DIR="$dir" BRAINS_SUGGEST="$id-brain" brain_link_step
     rc=$?
-    if [ "$rc" -eq 0 ] && brains_set_default "$id"; then
+    trap - INT TERM HUP
+    if [ "$rc" -eq 0 ] && _brains_add_commit "$id"; then
         ui_tick "You are now in $BRAINS_NEW_NAME."
         return 0
     fi
     [ -z "$made" ] || [ -e "$made" ] || made=''
     [ -z "$made" ] && [ -n "${BRAIN_DEST:-}" ] && [ -e "$BRAIN_DEST" ] && made="$BRAIN_DEST"
-    _brains_add_undo "$id" "$prev" "$made"
+    _brains_add_undo "$prev" "$made"
     ui_note 'No brain was added.'
     return 1
 }
@@ -207,15 +233,27 @@ brains_remove() {
     if [ "$id" = "${SOA_WIN_ID:-}" ]; then ui_warn 'Switch to another brain first.'; return 1; fi
     open="$(chats_open_in "$dir")"
     if [ "$open" -gt 0 ]; then
-        ui_warn "A chat is still open in $name. Please close it first."
+        ui_warn "Please close the chat that is still open in this brain first: $name"
         return 1
     fi
     ui_note "Folder: $dir"
     ui_say 'Your notes stay in that folder. Nothing is deleted.'
-    ui_confirm "Take $name off this computer's list?" n || { ui_note 'Nothing was changed.'; return 1; }
+    ui_confirm "Take this brain off this computer's list: $name" n || { ui_note 'Nothing was changed.'; return 1; }
     brains_drop_row "$id" || { ui_warn 'I could not change the list. Nothing was changed.'; return 1; }
+    _brains_set_aside "$id"
     _brains_fix_default "$id"
-    ui_tick "$name is off the list. Its folder was not touched."
+    ui_tick "Taken off the list, its folder was not touched: $name"
+}
+
+# The brain's own project list is moved aside (never deleted) so a later brain
+# with the same name cannot inherit it: brains/ID to brains/.removed-ID-DATE.
+_brains_set_aside() {
+    local from to n=2
+    from="$(config_dir)/brains/$1"
+    [ -e "$from" ] || return 0
+    to="$(config_dir)/brains/.removed-$1-$(date +%Y-%m-%d)"
+    while [ -e "$to" ]; do to="$(config_dir)/brains/.removed-$1-$(date +%Y-%m-%d)-$n"; n=$((n + 1)); done
+    mv -- "$from" "$to" || ui_note "I could not move the old project list aside. It is still in $from"
 }
 
 # If the usual brain was the one taken off, the usual brain becomes this window's.
