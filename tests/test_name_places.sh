@@ -27,8 +27,8 @@ USES_NAME=(
     'lib/brain-send.sh|open $(soa_name) again to download them|2'
     'lib/helpers-menu.sh|$(soa_name) cannot give it that access|1'
     'bin/soa|is ready. Open it in a terminal window to see the menu.|1'
-    'lib/ui.sh|title="$(soa_name_title)"|1'
-    'lib/ui-intro.sh|word="$(soa_name_title)"|1'
+    'lib/ui.sh|"$UI_MID" "$SOA_NAME_CUSTOM"|1'
+    'lib/ui-intro.sh|"$UI_HOT" "$SOA_NAME_CUSTOM"|1'
 )
 
 # file|text that is on the line|how many lines|why the original name stays
@@ -43,7 +43,8 @@ KEEPS_NAME=(
     'lib/setup-github.sh|Run the Son of Anton installer again, then try here.|1|points the person at the installer'
     'lib/self-update.sh|Please run the Son of Anton installer again.|2|points the person at the installer'
     'lib/name.sh|SOA_NAME_DEFAULT='"'"'Son of Anton'"'"'|1|this is where the original name is defined'
-    'lib/name.sh|printf '"'"'son of anton\n'"'"'|1|the title of the original name, in small letters as it always was'
+    'lib/ui.sh|'"'"'son of anton'"'"'|1|the title of the original name, in small letters as it always was (byte for byte as on main)'
+    'lib/ui-intro.sh|local word='"'"'son of anton'"'"'|1|the opening title of the original name, as it always was'
     'template/brain/messages/README.md|Son of Anton cannot give it that access; you set it up in the app. In Son of|1|a document in the brain template, read by AIs and by the brain'"'"'s owner'
     'template/brain/AGENTS.md|brain. Son of Anton ignores any setting that breaks these rules and uses the|1|a document in the brain template, read by AIs'
 )

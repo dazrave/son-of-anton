@@ -34,11 +34,8 @@ SOA_NAME_CUSTOM=''   # the name from the brain, cleaned; empty = the default
 SOA_NAME_LOADED=0
 NAME_CLEAN=''        # result of _name_clean_into
 NAME_WHY=''          # result of _name_why: what is wrong with NAME_CLEAN, or empty
+NAME_ILL=0           # 1 when the text given to _name_clean_into was not well-formed UTF-8
 NAME_LENGTH=0        # result of _name_length
-NAME_WIDTH=0         # result of _name_width
-NAME_CHARS=()        # result of _name_chars
-NAME_CB=1            # result of _name_char_bytes
-NAME_FIT=''          # result of _name_fit
 NAME_ANSWER=''       # result of _name_ask: the cleaned answer
 NAME_BLOCK=''        # result of name_block_load: the line for the opening briefs
 
@@ -47,6 +44,16 @@ NAME_BLOCK=''        # result of name_block_load: the line for the opening brief
 # characters and knows accented letters; under C it counts bytes and does not).
 # A character is one byte that is not a UTF-8 continuation byte (0x80 to 0xBF).
 
+# _name_utf8_ok TEXT: 0 when every byte belongs to a well-formed UTF-8 sequence
+# (one ASCII byte; 0xC2 to 0xDF and one continuation byte; 0xE0 to 0xEF and two;
+# 0xF0 to 0xF4 and three; continuation bytes are 0x80 to 0xBF). Byte rules under
+# LC_ALL=C, so every computer answers the same.
+_name_utf8_ok() {
+    local LC_ALL=C s="$1" c=$'[\x80-\xbf]' re
+    re=$'^([\x01-\x7f]|[\xc2-\xdf]'"$c"$'|[\xe0-\xef]'"$c$c"$'|[\xf0-\xf4]'"$c$c$c"$')*$'
+    [[ "$s" =~ $re ]]
+}
+
 # _name_clean_into TEXT -> NAME_CLEAN: control characters removed (0x00 to 0x1F,
 # 0x7F, and the two-byte C1 controls), the bidirectional formatting characters
 # removed (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), spaces
@@ -54,10 +61,13 @@ NAME_BLOCK=''        # result of name_block_load: the line for the opening brief
 # variation selectors stay: emoji and some scripts need them.
 _name_clean_into() {
     local LC_ALL=C s="$1"
+    # Not well-formed UTF-8: nothing is kept (the text is refused).
+    if ! _name_utf8_ok "$s"; then NAME_CLEAN=''; NAME_ILL=1; return 0; fi
+    NAME_ILL=0
     s="${s//[[:cntrl:]]/}"
     s="${s//$'\xc2'[$'\x80'-$'\x9f']/}"
     s="${s//$'\xd8\x9c'/}"
-    s="${s//$'\xe2\x80'[$'\x8e\x8f\xaa'-$'\xae']/}"
+    s="${s//$'\xe2\x80'[$'\x8e\x8f\xa8'-$'\xae']/}"
     s="${s//$'\xe2\x81'[$'\xa6'-$'\xa9']/}"
     s="${s#"${s%%[![:space:]]*}"}"
     s="${s%"${s##*[![:space:]]}"}"
@@ -79,65 +89,15 @@ _name_why() {
     local LC_ALL=C
     NAME_WHY=''
     _name_length "$NAME_CLEAN"
-    if [ -z "$NAME_CLEAN" ]; then
+    if [ "$NAME_ILL" = 1 ]; then
+        NAME_WHY='That name has a character I cannot read. Please type it again.'
+    elif [ -z "$NAME_CLEAN" ]; then
         NAME_WHY='Please type a name.'
     elif [ "$NAME_LENGTH" -gt "$SOA_NAME_MAX" ]; then
         NAME_WHY="That name is too long. Please use $SOA_NAME_MAX characters or fewer."
     elif [[ "$NAME_CLEAN" != *[[:alnum:]]* && "$NAME_CLEAN" != *[$'\x80'-$'\xff']* ]]; then
         NAME_WHY='A name needs at least one letter or number.'
     fi
-}
-
-# ---- how wide it is on screen ----------------------------------------------
-# An estimate that is never too small: an ASCII character is 1 column, any
-# other character 2 (accented letters are really 1, so they only end up a
-# little off centre; wide characters and emoji really are 2).
-
-# _name_width TEXT -> NAME_WIDTH.
-_name_width() {
-    local LC_ALL=C s="$1" chars ascii
-    chars="${s//[$'\x80'-$'\xbf']/}"
-    ascii="${chars//[$'\x80'-$'\xff']/}"
-    NAME_WIDTH=$(( ${#ascii} + 2 * (${#chars} - ${#ascii}) ))
-}
-
-# _name_chars TEXT -> NAME_CHARS (array, one whole character each).
-_name_chars() {
-    local LC_ALL=C s="$1" i=0 n
-    NAME_CHARS=()
-    while [ "$i" -lt "${#s}" ]; do
-        _name_char_bytes "${s:i:1}"; n="$NAME_CB"
-        NAME_CHARS+=("${s:i:n}")
-        i=$((i + n))
-    done
-}
-
-# How many bytes the character that starts with this byte has.
-_name_char_bytes() {
-    case "$1" in
-        [$'\xf0'-$'\xff']) NAME_CB=4 ;;
-        [$'\xe0'-$'\xef']) NAME_CB=3 ;;
-        [$'\xc0'-$'\xdf']) NAME_CB=2 ;;
-        *) NAME_CB=1 ;;
-    esac
-}
-
-# _name_fit TEXT MAX -> NAME_FIT: TEXT, or when it would be wider than MAX
-# columns by the estimate above, the start of it followed by "...". Only for
-# showing: the name that is stored is never changed.
-_name_fit() {
-    local LC_ALL=C text="$1" max="$2" c w=0 cw
-    NAME_FIT="$text"
-    _name_width "$text"
-    [ "$NAME_WIDTH" -gt "$max" ] || return 0
-    NAME_FIT=''
-    _name_chars "$text"
-    for c in "${NAME_CHARS[@]}"; do
-        if [ "${#c}" -gt 1 ]; then cw=2; else cw=1; fi
-        [ $((w + cw + 3)) -le "$max" ] || break
-        NAME_FIT+="$c"; w=$((w + cw))
-    done
-    NAME_FIT+='...'
 }
 
 # name_clean TEXT: print the cleaned text (for tests and callers that capture).
@@ -165,12 +125,6 @@ name_has_choice() { brain_value_get NAME >/dev/null 2>&1; }
 soa_name() {
     [ "$SOA_NAME_LOADED" = 1 ] || name_load
     printf '%s\n' "${SOA_NAME_CUSTOM:-$SOA_NAME_DEFAULT}"
-}
-
-# soa_name_title: the name as the big title shows it: the original name in
-# small letters, as it always was, or the person's own name as typed.
-soa_name_title() {
-    if name_is_custom; then printf '%s\n' "$SOA_NAME_CUSTOM"; else printf 'son of anton\n'; fi
 }
 
 # name_is_custom: 0 when the person has chosen a name of their own.
@@ -209,17 +163,6 @@ name_save() {
 
 # ---- asking --------------------------------------------------------------------
 
-# One go at the question. A long current name is not repeated in the hint (it
-# would wrap the line): Enter still keeps it. UI_ANSWER = what was typed.
-_name_ask_line() {
-    local def="$1"
-    _name_fit "$def" 30
-    if [ "$NAME_FIT" = "$def" ]; then ui_ask 'What would you like to call it?' "$def"; return; fi
-    ui_note "Enter keeps $NAME_FIT"
-    ui_ask 'What would you like to call it?' '' || return 1
-    [ -n "$UI_ANSWER" ] || UI_ANSWER="$def"
-}
-
 # _name_ask: ask until the answer is a good name. Sets NAME_ANSWER (cleaned).
 # 0 = answered, 1 = back (Esc, or the end of the input; UI_EOF says which). A
 # typed 0 is a name like any other.
@@ -227,7 +170,7 @@ _name_ask() {
     local def
     def="$(soa_name)"
     while :; do
-        _name_ask_line "$def" || return 1
+        ui_ask 'What would you like to call it?' "$def" || return 1
         _name_clean_into "$UI_ANSWER"
         _name_why
         if [ -z "$NAME_WHY" ]; then NAME_ANSWER="$NAME_CLEAN"; return 0; fi
@@ -235,22 +178,9 @@ _name_ask() {
     done
 }
 
-# The name as it goes into a sentence of my own: cut to 38 columns by the
-# estimate, so the line stays inside an 80 column window.
-_name_in_line() {
-    _name_fit "$(soa_name)" 38
-    printf '%s\n' "$NAME_FIT"
-}
-
-# name_row_note: the Settings row note: the name in quotes, cut to 24 columns by the estimate.
-name_row_note() {
-    _name_fit "$(soa_name)" 24
-    printf '"%s"\n' "$NAME_FIT"
-}
-
 _name_saved_line() {
-    if name_is_custom; then ui_tick "From now on I am called $(_name_in_line)."
-    else ui_tick "I will keep the name $(_name_in_line)."; fi
+    if name_is_custom; then ui_tick "From now on I am called $(soa_name)."
+    else ui_tick "I will keep the name $(soa_name)."; fi
 }
 
 # Settings, "Name".
@@ -263,7 +193,7 @@ name_settings() {
     name_load
     while :; do
         printf '\n'
-        ui_note "Right now your assistant is called $(_name_in_line)."
+        ui_note "It is called: $(soa_name)"
         rows=('1|Change it|type a new name')
         name_is_custom && rows+=("2|Back to $SOA_NAME_DEFAULT|use the original name")
         rows+=('' '0|Back|')
@@ -292,7 +222,7 @@ name_setup_step() {
     fi
     name_load
     if name_has_choice; then
-        ui_tick "Your brain calls this $(_name_in_line)."
+        ui_tick "Your brain calls this $(soa_name)."
         return 0
     fi
     ui_note 'You can change this later in Settings. Esc goes back.'

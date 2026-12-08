@@ -974,8 +974,8 @@ Files: `lib/brain-values.sh` (shared writer), `lib/name.sh`,
 `{{NAME_LINE}}` in front of `{{TALK}}` in `briefs/solo.md`, `project.md`,
 `pair.md` and `helper.md` (never in the second AI's path: it has no brief),
 a guarded `name_block_load` call in the four callers that render them,
-`name_load` at the top of `menu_header`, and `soa_name` / `soa_name_title` in
-the lines listed below. `brief_render` is not changed.
+`name_load` at the top of `menu_header`, and `soa_name` in the lines
+listed below. `brief_render` is not changed.
 
 `brain.conf` key (parsed, never sourced; a commented line is not a setting):
 `NAME=text`. One line, control characters removed (including the two-byte
@@ -986,10 +986,12 @@ variation selectors stay), spaces trimmed, runs of spaces made one, then 1 to
 UTF-8 bytes with `LC_ALL=C`, so every locale gives the same answer: a
 character is a byte that is not 0x80 to 0xBF, and any non-ASCII character
 counts as a letter. A name of just `0` is a name like any other; only Esc and
-the end of the input mean "go back". On screen, width is estimated as 1
-column for ASCII and 2 for any other character (`_name_width`); a shown name
-that would not fit is cut and ends in `...` (`_name_fit`), the stored name is
-never changed. The same cleaning is applied on read; a value that fails
+the end of the input mean "go back". Text that is not well-formed UTF-8 (one
+ASCII byte; 0xC2 to 0xDF plus 1 continuation byte; 0xE0 to 0xEF plus 2; 0xF0
+to 0xF4 plus 3; continuation bytes 0x80 to 0xBF; checked as bytes under
+`LC_ALL=C`, nothing may be left over) is refused on write and ignored on read,
+and U+2028 and U+2029 are removed with the other separators. The same cleaning
+and the same check are applied on read; a value that fails
 falls back to the original name without a word. An empty `NAME=` means "asked,
 kept the original name"; no `NAME` line means never asked. A `NAME=` holding
 the original name counts as the original name. The brain's own display name
@@ -998,9 +1000,12 @@ the original name counts as the original name. The brain's own display name
 The name is display text only: never a path, a file name, a command, a flag or
 a format string (always printed with `%s`), never split on `|`, never
 expanded or globbed, and it reaches briefs through `brief_render` without
-re-expansion, exactly as typed. A Settings row note is the name in quotes,
-because `ui_menu` rows are split on `|` and a `|` left at the very end of a
-row is dropped by `read`.
+re-expansion, exactly as typed. Layout never depends on the name's width
+(terminals disagree about how wide many characters are): the name is never
+inside a box, a table or a fixed-width row, never padded, centred, measured or
+shortened. It is shown whole, in plain sentences (which may wrap) or on a line
+of its own, at a fixed indent, with nothing after it. A test lists every call
+site and fails if the name is passed to a padding, centring or box helper.
 
 Shared writer (`lib/brain-values.sh`):
 - `brain_value_get KEY`: the plain value of the first `KEY=` line, status 1
@@ -1012,7 +1017,8 @@ Shared writer (`lib/brain-values.sh`):
   file beside `brain.conf` and one `mv`, commit only `brain.conf` with hooks
   off, put the file back if the commit fails. Refuses a linked, not ordinary or
   unwritable `brain.conf`, a bad key (`[A-Z][A-Z0-9_]*`), a repeated key and a
-  value with a control character. 0 saved or already so, 1 refused (a plain
+  value holding a byte 0x00 to 0x1F or 0x7F (checked as bytes under `LC_ALL=C`, so
+  every computer agrees; nothing else is refused). 0 saved or already so, 1 refused (a plain
   line was shown, nothing changed), 75 brain busy. Never pushes. The tone
   writer (`talk_save`) and `name_save` both use it.
 
@@ -1020,9 +1026,8 @@ Functions (`lib/name.sh`):
 - `soa_name`: prints the name (the original when unset, empty, unreadable or
   invalid). Reads only the loaded result; `name_load` (re)reads the brain and
   is called at the top of every main menu, after every save, by the setup step
-  and Settings, and whenever a brief is built. `soa_name_title`: the name as
-  the title shows it (the original in small letters, `son of anton`, or the
-  custom name as typed). `name_is_custom`, `name_has_choice`.
+  and Settings, and whenever a brief is built. `name_is_custom`,
+  `name_has_choice`.
 - `name_clean TEXT`, `_name_clean_into` (sets `NAME_CLEAN`), `_name_why`
   (sets `NAME_WHY`: the plain refusal, or empty).
 - `name_save TEXT`: clean, check, save through `brain_conf_put` (message
@@ -1031,19 +1036,20 @@ Functions (`lib/name.sh`):
 - `name_block_load`: sets `NAME_BLOCK`: for a custom name the one line `The
   person calls this assistant "NAME". Answer to that name.` and a blank line,
   empty for the original name (every brief is then byte for byte what it was).
-- Screens: `name_settings` (Settings row `N|Name|"<name>"`: Change it, and
+- Screens: `name_settings` (Settings row `N|Name|what you call it`, fixed text; the screen shows
+  `It is called: <name>` on a line of its own: Change it, and
   Back to Son of Anton when a name is set), `name_setup_step` (nothing is
   written until the person answers; Enter on a new brain writes `NAME=`; a
   brain that already holds a `NAME=` line, even an empty one, is not asked and
   gets one line; 0 or Esc go back with status `SOA_BACK`; the end of the input
   skips with status 1 and never loops).
 
-The big title is not fixed art: it is the text `son of anton` under the brain
-name, so a custom name is shown there as typed, in the same colour and place
-(centred; a 30-character name fits an 80-column window). The opening
-reveal does the same.
+The title and the opening screen draw the original name exactly as before
+(byte for byte). For a custom name the title shows it on a plain line under the
+box, indented 4, and the opening screen shows it on its own line at column 5,
+with nothing after it and no scramble.
 
-Where the name shows (every line below calls `soa_name` or `soa_name_title`;
+Where the name shows (every line below calls `soa_name`, or `$SOA_NAME_CUSTOM` for the title;
 `tests/test_name_places.sh` lists them): the title under the brain name and
 the opening reveal; "X never deletes any of these" (`lib/tidy.sh`); "Close X
 and open it again", "that X did not install" and "the one X manages"
@@ -1058,7 +1064,8 @@ Where the original name stays on purpose (a static test fails when a literal
 `lib/providers.sh`, `lib/setup-github.sh`, `lib/self-update.sh`), messages
 printed before the libraries are loaded (`bin/soa`, `lib/load.sh`), `--help`
 and `--version` (`bin/soa`), the definition of the original name
-(`lib/name.sh`), and the brain template's documents
+(`lib/name.sh`), the title and opening screen of the original name
+(`lib/ui.sh`, `lib/ui-intro.sh`), and the brain template's documents
 (`template/brain/messages/README.md`, `template/brain/AGENTS.md`). Also kept,
 not code: file and folder names, the command, the README and the desktop
 shortcut's label (the Windows shortcut is made by the installer before setup

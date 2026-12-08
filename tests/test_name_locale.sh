@@ -68,6 +68,18 @@ for loc in C C.UTF-8 unset; do
     assert_eq "$(in_locale "$loc" cleaned $'a\u0085b\u009fc d·eé')" $'abc d·eé'
     t_case "[$loc] ordinary control characters and spaces are still cleaned"
     assert_eq "$(in_locale "$loc" cleaned $'  a\x01  b\x7f c\t ')" 'a b c'
+    t_case "[$loc] A followed by 100 bytes of 0x80 is refused"
+    assert_eq "$(in_locale "$loc" why "A$(rep $'\x80' 100)")" 'That name has a character I cannot read. Please type it again.'
+    t_case "[$loc] a lone lead byte is refused (at the end and in the middle)"
+    assert_eq "$(in_locale "$loc" why $'ab\xc3')|$(in_locale "$loc" why $'a\xe2b')" "$(printf '%s|%s' 'That name has a character I cannot read. Please type it again.' 'That name has a character I cannot read. Please type it again.')"
+    t_case "[$loc] a cut-off emoji is refused"
+    assert_eq "$(in_locale "$loc" why $'Robo \xf0\x9f\x99')" 'That name has a character I cannot read. Please type it again.'
+    t_case "[$loc] a broken sequence hidden next to a good one is still refused"
+    assert_eq "$(in_locale "$loc" why $'\xe2\xc3\xa9\x82\xac')" 'That name has a character I cannot read. Please type it again.'
+    t_case "[$loc] valid names in four scripts are accepted (Latin, Cyrillic, CJK, emoji)"
+    assert_eq "$(in_locale "$loc" why 'Zoë')|$(in_locale "$loc" why 'Антон')|$(in_locale "$loc" why '安東')|$(in_locale "$loc" why 'Bot 🙂')" '|||'
+    t_case "[$loc] line and paragraph separators (U+2028, U+2029) are removed"
+    assert_eq "$(in_locale "$loc" cleaned $'a\u2028b\u2029c')" 'abc'
 done
 
 # A name saved under one locale reads back the same under another.
@@ -89,6 +101,30 @@ for loc in C C.UTF-8; do
     in_locale "$loc" name_save "Zoë $fam" >/dev/null
     t_case "[$loc] saving writes the same bytes in every locale"
     assert_eq "$(grep '^NAME=' "$CONF" | od -An -tx1 | tr -d ' \n')" "$(printf 'NAME=Zoë %s\n' "$fam" | od -An -tx1 | tr -d ' \n')"
+done
+
+# A hand-edited NAME that is not well-formed UTF-8 falls back silently, in every locale.
+for loc in C C.UTF-8 unset; do
+    printf 'NAME=A%s\n' "$(rep $'\x80' 100)" >"$CONF"
+    in_locale "$loc" name_load
+    t_case "[$loc] read: a NAME of A and 100 stray bytes falls back to the original name"
+    assert_eq "$(soa_name)-$(name_is_custom && echo custom)" 'Son of Anton-'
+done
+
+# The shared writer's own check is byte based: the same under every locale.
+for loc in C C.UTF-8 unset; do
+    printf 'A=1\n' >"$CONF"; git -C "$BR" commit -qam reset >/dev/null 2>&1
+    in_locale "$loc" brain_conf_put 'sep' $'X=a\u2028b' >/dev/null 2>&1; rc=$?
+    t_case "[$loc] writer: a value holding U+2028 is accepted"
+    assert_eq "$rc-$(grep -c '^X=' "$CONF")" '0-1'
+    in_locale "$loc" brain_conf_put 'c1' $'Z=a\u0085b' >/dev/null 2>&1; rc=$?
+    t_case "[$loc] writer: a value holding U+0085 (a control only in some locales) is accepted the same way everywhere"
+    assert_eq "$rc-$(grep -c '^Z=' "$CONF")" '0-1'
+    for bad in $'Y=a\nb' $'Y=a\tb' $'Y=a\rb' $'Y=a\x7fb'; do
+        in_locale "$loc" brain_conf_put 'bad' "$bad" >/dev/null 2>&1; rc=$?
+        t_case "[$loc] writer: a value with a control byte ($(printf '%s' "${bad#Y=}" | od -An -tx1 | tr -d ' \n')) is refused"
+        assert_eq "$rc-$(grep -c '^Y=' "$CONF")" '1-0'
+    done
 done
 export LC_ALL=C.UTF-8
 

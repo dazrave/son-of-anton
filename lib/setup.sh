@@ -68,8 +68,8 @@ settings_menu() {
         # Only shown when the keys lane is installed.
         declare -F setup_ai_remove_key >/dev/null && rows=('9|Remove a saved key|forget a key you pasted')
         declare -F talk_settings >/dev/null && rows+=("V|How your AI talks|$(talk_summary)")
-        # The note is the name in quotes, cut to fit the row: ui_menu splits a row on "|", which drops a "|" left at the very end.
-        declare -F name_settings >/dev/null && rows+=("N|Name|$(name_row_note)")
+        # The name itself is never drawn in a row (see CONTRACTS 21); it is shown on the Name screen.
+        declare -F name_settings >/dev/null && rows+=('N|Name|what you call it')
         declare -F tidy_menu >/dev/null && rows+=('T|Tidy up|free some space')
         ui_menu 'Settings' \
             '1|Add an AI|install and sign in' \

@@ -56,19 +56,14 @@ ui_init() {
 
 # Length of TEXT as seen on screen (colour codes removed).
 ui_visible_len() {
-    local LC_ALL=C s="$1" out='' chars narrow
+    local s="$1" out=''
     while [[ "$s" == *$'\033['* ]]; do
         out+="${s%%$'\033['*}"
         s="${s#*$'\033['}"
         s="${s#*m}"
     done
     out+="$s"
-    # Characters, not bytes; one that is probably drawn double width (CJK,
-    # emoji: UTF-8 lead byte 0xE3 or above) counts as 2, so a name made of
-    # them cannot push the right edge of a box out of line.
-    chars="${out//[$'\x80'-$'\xbf']/}"
-    narrow="${chars//[$'\xe3'-$'\xff']/}"
-    printf '%s\n' $(( 2 * ${#chars} - ${#narrow} ))
+    printf '%s\n' "${#out}"
 }
 
 _ui_repeat() {
@@ -105,11 +100,9 @@ ui_item() {
         "$UI_BRIGHT$label" "$gap" '' "$UI_DIM" "$note" "$UI_RESET")"
 }
 
-# Brain name in a box with the assistant's name beneath ("son of anton" unless
-# the person chose a name of their own, see name.sh).
+# Brain name in a box with "son of anton" beneath.
 ui_banner() {
-    local name="$1" len left right title pad
-    title="$(soa_name_title)"
+    local name="$1" len left right
     len=${#name}
     left=$(( (UI_INNER - len) / 2 ))
     right=$(( UI_INNER - len - left ))
@@ -118,10 +111,13 @@ ui_banner() {
     ui_box_top
     printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
     ui_box_bottom
-    _name_width "$title"
-    pad=$(( (UI_INNER + 2 - NAME_WIDTH) / 2 ))
-    [ "$pad" -lt 0 ] && pad=0
-    printf '  %*s%s%s%s\n' "$pad" '' "$UI_MID" "$title" "$UI_RESET"
+    if name_is_custom; then
+        # The person's own name goes on a plain line of its own, started at a
+        # fixed indent, nothing after it: it is never measured, centred or padded.
+        printf '    %s%s%s\n' "$UI_MID" "$SOA_NAME_CUSTOM" "$UI_RESET"
+    else
+        printf '  %*s%s%s%s\n' $(( (UI_INNER + 2 - 12) / 2 )) '' "$UI_MID" 'son of anton' "$UI_RESET"
+    fi
 }
 
 ui_say()  { printf '  %s%s%s\n' "$UI_BRIGHT" "$1" "$UI_RESET"; }

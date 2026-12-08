@@ -146,16 +146,19 @@ assert_contains "$out" 'Step 4 of 7'
 # ---- the Settings screen ------------------------------------------------------------
 new_brain 'A=1\n'
 out="$(typed '0' settings_menu)"
-t_case 'settings: the Name row is there and shows the original name in quotes'
-assert_contains "$out" '[N]  Name'
-t_case 'settings: the row note is the name in quotes'
-assert_contains "$out" '"Son of Anton"'
+t_case 'settings: the Name row is there, with fixed text and no name in it'
+assert_contains "$out" '[N]  Name                    what you call it'
+t_case 'settings: the name is not on any row, the Name screen shows it on its own line'
+assert_not_contains "$out" 'Son of Anton'
+out2="$(typed 'n00' settings_menu)"
+assert_contains "$out2" $'\n  It is called: Son of Anton\n'
 before="$(commits)"
 out="$(typed 'n1Jarvis\n00' settings_menu)"
 t_case 'settings: N, change it, type a name: saved as one commit'
 assert_eq "$(grep '^NAME=' "$CONF")-$(commits)" "NAME=Jarvis-$((before + 1))"
-t_case 'settings: the row then shows the new name'
-assert_contains "$out" '"Jarvis"'
+t_case 'settings: the Name screen then shows the new name on a line of its own, last on the line'
+out2="$(typed 'n00' settings_menu)"
+assert_contains "$out2" $'\n  It is called: Jarvis\n'
 t_case 'settings: and the screen says so'
 assert_contains "$out" 'From now on I am called Jarvis.'
 t_case 'settings: the Back to Son of Anton choice is offered now'
@@ -179,8 +182,8 @@ t_case 'settings: a refused name asks again, then the good one is saved'
 assert_eq "$(grep '^NAME=' "$CONF")-$(printf '%s' "$out" | grep -c 'A name needs at least one letter or number\.')" 'NAME=Friday-1'
 name_load
 out="$(typed 'n2\n00' settings_menu)"; name_load
-t_case 'settings: Back to Son of Anton saves an empty NAME= and the row shows it again'
-assert_eq "$(grep '^NAME=' "$CONF")-$(soa_name)-$(printf '%s' "$out" | grep -c '"Son of Anton"')" 'NAME=-Son of Anton-1'
+t_case 'settings: Back to Son of Anton saves an empty NAME= and the screen shows it again'
+assert_eq "$(grep '^NAME=' "$CONF")-$(soa_name)-$(printf '%s' "$out" | grep -c 'It is called: Son of Anton$' | sed 's/^2$/1/')" 'NAME=-Son of Anton-1'
 t_case 'settings: the Back to Son of Anton choice is not offered for the original name'
 out="$(typed 'n00' settings_menu)"
 assert_not_contains "$out" 'Back to Son of Anton'
@@ -211,9 +214,9 @@ for s in 'a{{x}}b' 'a}}b' '$HOME' '$(id)' 'x`id`y' 'say "hi"' "it's" '100%s%d' '
     typed_name 'n1' "$s" '\n00' settings_menu >"$T_TMP/settings.out"; name_load
     t_case "odd [$s]: saved exactly as typed, one line"
     assert_eq "$(grep -c '^NAME=' "$CONF")-$(grep '^NAME=' "$CONF")" "1-NAME=$s"
-    t_case "odd [$s]: the Settings row shows it in quotes, whole"
-    assert_contains "$(cat "$T_TMP/settings.out")" "[N]  Name"
-    grep -qF -- "\"$s\"" "$T_TMP/settings.out"; assert_rc $? 0
+    t_case "odd [$s]: the Name screen shows it whole on its own line"
+    typed 'n00' settings_menu >"$T_TMP/settings2.out"
+    grep -qxF -- "  It is called: $s" "$T_TMP/settings2.out"; assert_rc $? 0
     out="$(menu_header)"
     t_case "odd [$s]: the menu header shows it as the title, whole"
     case "$out" in *"$s"*) t_ok ;; *) t_bad "header lacks the name" ;; esac

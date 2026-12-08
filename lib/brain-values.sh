@@ -41,6 +41,16 @@ _bvalues_ready() {
     _brain_is_repo "$dir" || { _bvalues_refuse 'Your brain is not ready for saving yet.'; return 1; }
 }
 
+_bvalues_key_ok() { local LC_ALL=C; [[ "$1" =~ ^[A-Z][A-Z0-9_]*$ ]]; }
+
+# _bvalues_plain_line VALUE: 0 when VALUE holds no byte 0x01 to 0x1F or 0x7F
+# (so no newline, return or tab). Byte rules under LC_ALL=C: the same answer on
+# every computer, and nothing else is refused (U+2028 is fine, for example).
+_bvalues_plain_line() {
+    local LC_ALL=C
+    [[ "$1" != *[$'\x01'-$'\x1f'$'\x7f']* ]]
+}
+
 # Sets BV_KEYS (names, in the order given), BV_VALS (by name) and BV_OPTIONAL
 # (names that are only added when their value is not empty). Each pair is
 # KEY=VALUE, or ?KEY=VALUE for an optional one. Status 1 for a bad key, a
@@ -56,11 +66,11 @@ _bvalues_parse() {
         optional=''
         if [[ "$key" == '?'* ]]; then key="${key#\?}"; optional=1; fi
         # Checked before the key is used as an array index (an empty one is an error).
-        [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 1
+        _bvalues_key_ok "$key" || return 1
         [ -z "$optional" ] || BV_OPTIONAL["$key"]=1
         [ -z "${BV_VALS[$key]+x}" ] || return 1
         pair="${pair#*=}"
-        [[ "$pair" != *[[:cntrl:]]* ]] || return 1
+        _bvalues_plain_line "$pair" || return 1
         BV_KEYS+=("$key")
         BV_VALS["$key"]="$pair"
     done
