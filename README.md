@@ -41,13 +41,14 @@ That is the real menu (your brain's name is at the top). On this menu you press 
 7. [Adding a project](#adding-a-project)
 8. [Pair up: a second opinion](#pair-up-a-second-opinion)
 9. [How your AI talks](#how-your-ai-talks)
-10. [Keeping your computer tidy](#keeping-your-computer-tidy)
-11. [Helpers and messages](#helpers-and-messages)
-12. [Careful mode, honestly](#careful-mode-honestly)
-13. [If something goes wrong](#if-something-goes-wrong)
-14. [Known limits](#known-limits)
-15. [Setting this up with an AI helper](#setting-this-up-with-an-ai-helper)
-16. [Updating and removing](#updating-and-removing)
+10. [Giving it your own name](#giving-it-your-own-name)
+11. [Keeping your computer tidy](#keeping-your-computer-tidy)
+12. [Helpers and messages](#helpers-and-messages)
+13. [Careful mode, honestly](#careful-mode-honestly)
+14. [If something goes wrong](#if-something-goes-wrong)
+15. [Known limits](#known-limits)
+16. [Setting this up with an AI helper](#setting-this-up-with-an-ai-helper)
+17. [Updating and removing](#updating-and-removing)
 
 ## Install in 3 steps
 
@@ -126,11 +127,12 @@ Son of Anton sometimes says "Please run the Son of Anton installer again." This 
 
 ## The first time you open it
 
-Six short steps, shown as `Step 1 of 6` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
+Seven short steps, shown as `Step 1 of 7` and so on. Most can be skipped and done later in Settings. Each step says how, and these are the controls:
 
 - **Your name:** Enter takes the name shown. Esc skips it.
 - **GitHub:** choose `Not now` to skip it, or `0` to go back to the previous step.
 - **Your brain:** `Not now` keeps your notes on this computer only. It still makes a brain here, so the next steps can work. `0` goes back to the previous step.
+- **What to call it:** Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name. It waits by itself if you have no brain yet.
 - **How your AI talks:** Enter saves what is shown and carries on. `0` goes back to the previous step. It has no skip choice, but it waits by itself if you have no brain yet.
 - **Your first AI:** pick one, or press `0` to say not now.
 - **A shortcut:** Enter says yes, `n` says no.
@@ -138,9 +140,10 @@ Six short steps, shown as `Step 1 of 6` and so on. Most can be skipped and done 
 1. **Your name.** Used to label the notes you save.
 2. **GitHub.** A website that keeps a safe copy of your notes. A browser window opens for you to sign in. Skip it if you do not want that yet.
 3. **Your brain.** Link one you already have, or make a new one. See [Your brain](#your-brain).
-4. **How your AI talks.** Choose how your AI speaks to you: plain, short, in detail and so on. "Plain English" starts switched on. Press Enter when you are happy. If you have no brain yet, this step waits and you can do it later in Settings. See [How your AI talks](#how-your-ai-talks).
-5. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
-6. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
+4. **What to call it.** Give your assistant a name of your own, or keep Son of Anton. See [Giving it your own name](#giving-it-your-own-name).
+5. **How your AI talks.** Choose how your AI speaks to you: plain, short, in detail and so on. "Plain English" starts switched on. Press Enter when you are happy. If you have no brain yet, this step waits and you can do it later in Settings. See [How your AI talks](#how-your-ai-talks).
+6. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
+7. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
 
 You only do this once.
 
@@ -182,6 +185,7 @@ Press Enter to take the suggestion. Every question can be backed out of with `0`
 | `8` | Update now | Update the launcher and your AIs. |
 | `9` | Remove a saved key | Forget a key you pasted. |
 | `V` | How your AI talks | Choose the tone of voice. See [How your AI talks](#how-your-ai-talks). |
+| `N` | Name | What you call it. See [Giving it your own name](#giving-it-your-own-name). |
 | `T` | Tidy up | Free some space. See [Keeping your computer tidy](#keeping-your-computer-tidy). |
 | `0` | Back | Back to the main menu. |
 
@@ -268,7 +272,7 @@ You do not type that yourself. Only AIs that have a read-only mode can be the se
 
 ## How your AI talks
 
-You can tell your AI how you like to be spoken to. You are asked once, in step 4 of [the first-time setup](#the-first-time-you-open-it). You can change it any time: press `S`, then `V` (How your AI talks).
+You can tell your AI how you like to be spoken to. You are asked once, in step 5 of [the first-time setup](#the-first-time-you-open-it). You can change it any time: press `S`, then `V` (How your AI talks).
 
 The screen lists these switches. Press a number to switch one on or off. Press Enter to save. Press `0` to go back and save nothing.
 
@@ -295,6 +299,27 @@ When you switch one on, its opposite goes off and the screen says so. So the one
 - **A change shows from your next new chat.** A chat you carry on keeps what it had.
 - It changes how your AI talks. It does not change what your AI is allowed to do. That is still [Careful mode](#careful-mode-honestly).
 - New chats, project chats, helpers and the main AI in Pair up are told how to talk. The second AI in Pair up is not.
+
+## Giving it your own name
+
+You can call your assistant anything you like. This page calls it Son of Anton throughout. Your own screen shows the name you chose.
+
+You are asked once, in step 4 of [the first-time setup](#the-first-time-you-open-it) ("What to call it"). You can change it any time: press `S`, then `N` (Name). That screen, "What I am called", shows "It is called: ..." and has the rows `Change it` and `Back`. When you have chosen a name of your own it also has `Back to Son of Anton`.
+
+**The question.** "What would you like to call it?" shows the name it has now. Enter keeps it. Esc goes back. Any other text becomes the name. If your brain already holds an answer, the setup step only says what it is and carries on.
+
+**The rules for a name.**
+- One line, 1 to 30 characters.
+- At least one letter or number.
+- Extra spaces are tidied up and unseen control characters are removed.
+- A name that breaks a rule is refused with a short reason, and you are asked again.
+- Typing the original name, Son of Anton, puts it back.
+
+**Where the name shows.** In the title under your brain's name, on the opening screen, and in sentences where it talks about itself, such as "(name) never deletes any of these". Your AIs are also told what you call it when a new chat starts, and are asked to answer to that name.
+
+**Where it does not show, on purpose.** The installer, the `soa` command (and `soa --help` and `soa --version`), the messages that say "Please run the Son of Anton installer again", and the label of the desktop shortcut.
+
+**Where it is kept.** In your brain's settings file, so it goes wherever your brain goes. Once your brain is saved online, it follows you to your other computers. Changing it does not change your brain's own name.
 
 ## Keeping your computer tidy
 
@@ -405,6 +430,7 @@ All of these are explained in the sections above. Here they are in one place.
 - **Some things are only instructions to the AI:** saving notes as it goes, using its test folder, how it talks to you, and how a helper treats a message. An AI can ignore them.
 - **Not every AI can do everything.** Only some can reopen older chats, and only Claude and Codex can be the second AI in Pair up. The Phone remote setting works with Claude only.
 - **Tidying up.** An AI that builds something outside its test folder is not cleared up. A program that merely has a file open in a test folder is not detected. Sizes can be a day out of date. On Windows space freed inside Ubuntu is not handed back automatically.
+- **The desktop shortcut** does not take your own name. Its label is your brain's name.
 - **Messages.** Another app must be able to add files to your brain's GitHub page by its own means. Messages need your brain saved online, are not instant, and whether an AI keeps waiting for hours is not proved on every tool.
 
 ## Setting this up with an AI helper
@@ -456,7 +482,7 @@ Expect a path ending `.local/bin/soa`, `son of anton <short id>`, and `Self-chec
 If `soa` is not found, run `export PATH="$HOME/.local/bin:$PATH"` and try again; new terminals pick it up automatically.
 `bash ~/.local/share/son-of-anton/install.sh --check` should end with `Everything is healthy.` (the normal health check writes and removes a few temporary files; with `--dry-run` it only looks). `gh --version` should also work. If the GitHub tool could not be installed, setup still works; GitHub sign-in is skipped.
 
-**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the six steps. Afterwards check:
+**5. First-time setup (needs the person).** Tell them to open a terminal and type `soa`. They answer the seven steps. Afterwards check:
 
 ```bash
 grep -E '^(SETUP_DONE|BRAIN_NAME|BRAIN_DIR)=' "${XDG_CONFIG_HOME:-$HOME/.config}/son-of-anton/config"

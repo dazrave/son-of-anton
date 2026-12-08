@@ -198,6 +198,35 @@ has_all "$talk_section" 'In my own words' "up to $SOA_TALK_NOTE_MAX characters" 
 t_case 'README drift: a different note length is caught'
 ! has_all "$talk_section" "up to $((SOA_TALK_NOTE_MAX + 1)) characters" && t_ok || t_bad 'not caught'
 
+# ---- giving it your own name ----------------------------------------------------------
+name_section="$(section "$text" 'Giving it your own name')"
+# name_ok TEXT MAX: the section states the real limit, the real labels, and the places.
+name_ok() {
+    local body="$1" max="$2"
+    has_all "$body" "1 to $max characters" 'At least one letter or number' 'What would you like to call it?' \
+        'It is called:' '`Change it`' "\`Back to $SOA_NAME_DEFAULT\`" 'puts it back' || return 1
+    nums_ok "$body" characters "$max" || return 1
+    # Where it deliberately does not show.
+    has_all "$body" 'The installer' 'the `soa` command' 'Please run the Son of Anton installer again' 'the label of the desktop shortcut' || return 1
+    # Where it does show.
+    has_all "$body" 'the title under your brain' 'on the opening screen' 'Your AIs are also told what you call it' 'This page calls it Son of Anton throughout' || return 1
+}
+t_case 'README: the name limit is the constant in lib/name.sh'
+[ "$SOA_NAME_MAX" -gt 0 ] && name_ok "$name_section" "$SOA_NAME_MAX" && t_ok || t_bad 'name section differs from the code'
+t_case 'README drift: a different name length is caught'
+! name_ok "$name_section" $((SOA_NAME_MAX + 1)) && t_ok || t_bad 'not caught'
+t_case 'README drift: a name section that omits the shortcut or the installer messages is caught'
+mut="${name_section/, and the label of the desktop shortcut/}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+mut="${name_section/Please run the Son of Anton installer again/some message}"
+[ "$mut" != "$name_section" ] && ! name_ok "$mut" "$SOA_NAME_MAX" && t_ok || t_bad 'not caught'
+t_case 'name: the "does not show" places are really kept in the code (installer messages and shortcut label)'
+grep -rqF 'Son of Anton installer again' "$SOA_ROOT/lib" "$SOA_ROOT/bin" && grep -qF 'shortcut' "$SOA_ROOT/lib/name.sh" && t_ok || t_bad 'code differs'
+t_case 'name: the Settings row, the screen text and the wizard label are the ones the README quotes'
+grep -q "'N|Name|what you call it'" "$SOA_ROOT/lib/setup.sh" && grep -q "What I am called" "$SOA_ROOT/lib/name.sh" && grep -q "What to call it" "$SOA_ROOT/lib/setup.sh" && t_ok || t_bad 'code differs'
+t_case 'README: Known limits says the desktop shortcut does not take the name'
+assert_contains "$(section "$text" 'Known limits')" 'The desktop shortcut** does not take your own name'
+
 # ---- 4. keeping the computer tidy: the numbers -----------------------------------
 
 tidy_section="$(section "$text" 'Keeping your computer tidy')"
@@ -356,6 +385,22 @@ drive_here brain_link_step '3'
 [ "$DRIVE_RC" = 0 ] && [ -d "$HOME/Work/projects/brain/.git" ] && t_ok || t_bad "rc=$DRIVE_RC"
 
 new_brain
+t_case 'setup controls: What to call it: Enter keeps the name shown (written as an empty NAME=) and carries on'
+drive_here name_setup_step '\n'
+[ "$DRIVE_RC" = 0 ] && grep -qx 'NAME=' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC conf=$(cat "$BR/brain.conf")"
+new_brain
+t_case 'setup controls: What to call it: Esc goes back to the previous step and saves nothing'
+drive_here name_setup_step '\033'
+[ "$DRIVE_RC" = 10 ] && ! grep -q '^NAME=' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC"
+new_brain
+t_case 'setup controls: What to call it: any other text becomes the name'
+drive_here name_setup_step 'Robo\n'
+[ "$DRIVE_RC" = 0 ] && grep -qx 'NAME=Robo' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC conf=$(cat "$BR/brain.conf")"
+new_brain
+t_case 'setup controls: What to call it: a name that breaks a rule is refused and asked again'
+drive_here name_setup_step '!!!\nRobo\n'
+[ "$DRIVE_RC" = 0 ] && grep -qx 'NAME=Robo' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC conf=$(cat "$BR/brain.conf")"
+new_brain
 t_case 'setup controls: How your AI talks: Enter saves what is shown (Plain English) and carries on'
 drive_here talk_setup_step '\n'
 [ "$DRIVE_RC" = 0 ] && grep -qx 'TALK=plain' "$BR/brain.conf" && t_ok || t_bad "rc=$DRIVE_RC conf=$(cat "$BR/brain.conf")"
@@ -387,7 +432,8 @@ unset SOA_PLATFORM SOA_TERMINAL_LIST
 controls_ok() {
     has_all "$1" 'Esc skips it' '`Not now` to skip it' 'Enter saves what is shown and carries on' 'It has no skip choice' \
         'press `0` to say not now' 'Enter says yes, `n` says no' \
-        '`Not now` keeps your notes on this computer only' 'It still makes a brain here'
+        '`Not now` keeps your notes on this computer only' 'It still makes a brain here' \
+        'Enter keeps the name shown. Esc goes back to the previous step. Any other text becomes the name'
 }
 t_case 'setup controls (README wording, one validator): the real README passes'
 controls_ok "$first_time" && t_ok || t_bad 'README wording differs'
