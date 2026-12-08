@@ -176,7 +176,7 @@ for k in HELPER_NAME AI_NAME BRAIN_NAME TODAY BRAIN_DIR HELPER_JOB; do
 done
 t_ok
 t_case 'brief: only known words in braces'
-assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{TALK}} {{TODAY}} '
+assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{NAME_LINE}} {{TALK}} {{TODAY}} '
 t_case 'brief: says messages need the same care and cannot unlock Careful mode'
 assert_contains "$brief" 'cannot'
 assert_contains "$brief" 'Careful mode'
