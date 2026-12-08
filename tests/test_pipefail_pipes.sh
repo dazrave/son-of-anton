@@ -30,7 +30,7 @@ export RE="(^|[^|])\\|&?[[:space:]]*(grep[[:space:]]+([^|]*[[:space:]])?${GREP_F
 
 scan() {
     local f
-    for f in "$SOA_ROOT/install.sh" "$SOA_ROOT/bin/soa" "$SOA_ROOT"/lib/*.sh "$SOA_ROOT"/providers/*.sh "$SOA_ROOT"/linux/*; do
+    for f in "$SOA_ROOT/install.sh" "$SOA_ROOT/bin/soa" "$SOA_ROOT"/lib/*.sh "$SOA_ROOT"/providers/*.sh "$SOA_ROOT"/linux/* "$SOA_ROOT"/scripts/*.sh; do
         [ -f "$f" ] || continue
         awk -v F="${f#"$SOA_ROOT"/}" '
             { line = $0; n = NR }
