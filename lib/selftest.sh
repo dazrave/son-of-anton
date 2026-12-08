@@ -14,7 +14,11 @@ _selftest_syntax() {
 }
 
 # Every provider has every required function; commands are only built for
-# AIs that are available, and only for what they say they can do.
+# AIs that are available, and only for what they say they can do. Commands
+# are built from the launcher's own tables for EVERY AI, installed or not, and
+# no AI tool or other program of the person's is ever run: the one probe that
+# does (Codex's add-on list for a second opinion) is replaced by an empty
+# answer here. That probe is tested on its own, with a stub, in the test files.
 _selftest_providers() {
     local id fn action cap chat
     [ "${#PROVIDER_IDS[@]}" -gt 0 ] || { _selftest_fail 'no AI files found'; return 1; }
@@ -26,8 +30,6 @@ _selftest_providers() {
         for action in new carry_on resume second_opinion; do
             cap="$action"; [ "$cap" = resume ] && cap=older_chats
             provider_can "$id" "$cap" || continue
-            # A second opinion asks the installed AI about its add-ons first.
-            [ "$action" = second_opinion ] && ! provider_call "$id" installed && continue
             chat=''; [ "$action" = resume ] && chat='00000000-0000-4000-8000-000000000000'
             provider_call "$id" command "$action" ask '' /tmp "$chat" 'check' >/dev/null 2>&1 ||
                 { _selftest_fail "$id cannot build a $action command"; return 1; }
@@ -55,6 +57,14 @@ _selftest_all() {
     _selftest_syntax && _selftest_providers && _selftest_config
 }
 
+# The add-on probe asks the person's own Codex a question, so it never runs
+# in the self-check. Only this throwaway subshell has the empty answer.
+_selftest_no_probes() {
+    if declare -F _codex_mcp_off_args >/dev/null 2>&1; then
+        _codex_mcp_off_args() { SOA_MCP_ARGS=(); return 0; }
+    fi
+}
+
 soa_selftest() {
     local rc
     # A subshell with its own traps: the caller's environment and traps are
@@ -65,6 +75,7 @@ soa_selftest() {
         trap 'exit 143' INT TERM
         export HOME="$home" TMPDIR="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
         unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR
+        _selftest_no_probes
         _selftest_all
     )
     rc=$?
