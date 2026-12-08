@@ -89,7 +89,8 @@ install_run() { # install_run LOGNAME [extra args]
     cmd="runuser -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
     command -v runuser >/dev/null 2>&1 || cmd="su -l $USER_NAME -c 'bash $USER_HOME/run-install.sh $*'"
     if command -v expect >/dev/null 2>&1; then
-        expect -c "$EXPECT_SCRIPT" sh -c "$cmd" >"$log" 2>&1
+        printf '%s\n' "$EXPECT_SCRIPT" >/root/drive.exp
+        expect -f /root/drive.exp sh -c "$cmd" >"$log" 2>&1
     else
         echo "(no expect: running without a terminal)" >"$log"
         sh -c "$cmd" </dev/null >>"$log" 2>&1
