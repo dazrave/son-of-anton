@@ -89,4 +89,23 @@ mkdir -p "$T_TMP/front"; rm -f "$T_TMP/front/codex"
 out="$( ( export NPM_FRONT="$T_TMP/front"; PATH="$T_TMP/front:$fake:$HOME/.local/bin"; SOA_ROOT="$T_TMP"; provider_call codex install ) 2>&1 )"; rc=$?
 [ "$rc" -ne 0 ] && assert_contains "$out" 'another copy of Codex' || t_bad "rc $rc out $out"
 
+# ---- exact package: only the launcher's own copy of THIS package is ours
+mkcopy() { # a codex program under ~/.local/lib/node_modules/RELATIVE_DIR
+    mkdir -p "$HOME/.local/lib/node_modules/$1/bin" "$HOME/.local/bin"
+    cp "$sys/codex" "$HOME/.local/lib/node_modules/$1/bin/codex"
+    ln -sf "$HOME/.local/lib/node_modules/$1/bin/codex" "$HOME/.local/bin/codex"
+}
+t_case 'update: a nested copy inside another package is not ours'
+reset; mkcopy 'other/node_modules/@openai/codex'
+CODEX_UPDATE_RC=1 run provider_call codex update >/dev/null; rc=$?
+[ "$rc" -ne 0 ] && assert_eq "$(npm_log)" '' || t_bad "rc $rc"
+t_case 'update: a different package providing codex is not ours'
+reset; mkcopy 'some-other-tool'
+CODEX_UPDATE_RC=1 run provider_call codex update >/dev/null; rc=$?
+[ "$rc" -ne 0 ] && assert_eq "$(npm_log)" '' || t_bad "rc $rc"
+t_case 'update: the exact package is ours'
+reset; mkcopy '@openai/codex'
+run provider_call codex update >/dev/null; rc=$?
+[ "$rc" -eq 0 ] && assert_eq "$(npm_log)" "$prefix_args" || t_bad "rc $rc"
+
 t_finish

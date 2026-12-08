@@ -10,7 +10,7 @@ ui_init
 
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
-for tool in bash mkdir chmod ln cp dirname readlink basename; do ln -s "$(command -v "$tool")" "$fake/$tool"; done
+for tool in bash mkdir chmod ln cp rm dirname readlink basename; do ln -s "$(command -v "$tool")" "$fake/$tool"; done
 printf '#!/bin/sh\nexit 0\n' >"$fake/node"
 cat >"$fake/npm" <<EOS
 #!/bin/bash
@@ -23,6 +23,7 @@ if [ "\$1" = install ] && [ "\${NPM_RC:-0}" = 0 ]; then
     ln -sf "\$4/lib/node_modules/@google/gemini-cli/bin/gemini" "\$4/bin/gemini"
 fi
 [ -z "\${NPM_FRONT:-}" ] || cp "$sys/gemini" "\$NPM_FRONT/gemini"
+[ -z "\${NPM_REPOINT:-}" ] || { rm -f "\$HOME/.local/bin/gemini"; cp "$sys/gemini" "\$HOME/.local/bin/gemini"; }
 exit "\${NPM_RC:-0}"
 EOS
 printf '#!/bin/sh\necho "native $*" >>"%s/gemini.log"\nexit 0\n' "$T_TMP" >"$sys/gemini"
@@ -111,5 +112,32 @@ printf '#!/bin/sh\necho "installer $*" >>"%s/gemini.log"\nexit 1\n' "$T_TMP" >"$
 out="$( ( PATH="$fake:$HOME/.local/bin"; SOA_ROOT="$T_TMP"; printf 'y' | provider_call gemini install ) 2>&1 )"; rc=$?
 mv "$fake/node.keep" "$fake/node"
 [ "$rc" -ne 0 ] && assert_contains "$(gemini_log)" 'installer --only node --yes' || t_bad "rc $rc out $out log $(gemini_log)"
+
+# ---- exact package: only the launcher's own copy of THIS package is ours
+mkcopy() { # mkcopy RELATIVE_DIR: a gemini program under ~/.local/lib/node_modules/RELATIVE_DIR
+    mkdir -p "$HOME/.local/lib/node_modules/$1/bin" "$HOME/.local/bin"
+    cp "$sys/gemini" "$HOME/.local/lib/node_modules/$1/bin/gemini"
+    ln -sf "$HOME/.local/lib/node_modules/$1/bin/gemini" "$HOME/.local/bin/gemini"
+}
+t_case 'update: a copy nested inside another package is not ours'
+reset; mkcopy 'other/node_modules/@google/gemini-cli'
+out="$(run provider_call gemini update)"; rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$T_TMP/npm.log" ] && assert_contains "$out" 'installed another way' || t_bad "rc $rc npm [$(npm_log)]"
+t_case 'update: a different package providing the same program is not ours'
+reset; mkcopy 'some-other-tool'
+out="$(run provider_call gemini update)"; rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$T_TMP/npm.log" ] && assert_contains "$out" 'installed another way' || t_bad "rc $rc npm [$(npm_log)]"
+t_case 'update: the exact package is ours'
+reset; mkcopy '@google/gemini-cli'
+run provider_call gemini update >/dev/null; rc=$?
+[ "$rc" -eq 0 ] && assert_eq "$(npm_log)" "$prefix_args" || t_bad "rc $rc"
+t_case 'update: a copy that stops being the one that runs is said plainly'
+reset; mkcopy '@google/gemini-cli'
+out="$(NPM_REPOINT=1 run provider_call gemini update)"; rc=$?
+[ "$rc" -ne 0 ] && assert_contains "$out" 'still not the one Son of Anton manages' || t_bad "rc $rc out $out"
+t_case 'install: a foreign nested file at ~/.local/bin is not replaced'
+reset; mkcopy 'other/node_modules/@google/gemini-cli'
+out="$( ( PATH="$fake"; provider_call gemini install ) 2>&1 )"; rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "$T_TMP/npm.log" ] && assert_contains "$out" 'did not install' || t_bad "rc $rc"
 
 t_finish
