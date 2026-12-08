@@ -40,7 +40,13 @@ prov_codex_about() { printf 'Codex by OpenAI\n'; }
 prov_codex_caps() { printf 'new carry_on older_chats second_opinion careful\n'; }
 prov_codex_process_names() { printf 'codex\n'; }
 
-prov_codex_installed() { command -v codex >/dev/null 2>&1; }
+# The least Node this AI runs on, from the engines field the package publishes
+# (npm view @openai/codex engines, read 8 Dec 2026): node >=16.
+prov_codex_node_min() { printf '16\n'; }
+
+# Installed = found, and when it is the launcher's own npm copy, Node is new
+# enough for it: an AI whose Node is too old is never counted as set up.
+prov_codex_installed() { command -v codex >/dev/null 2>&1 && soa_npm_ai_node_ok codex @openai/codex; }
 
 # ---- Install and update: only ever touch the copy that actually runs --------
 # (shared with the other npm-installed AIs: soa_npm_ai_install/_update in lib/node.sh)
@@ -299,10 +305,11 @@ prov_codex_new_chat_id() { printf '\n'; }
 
 _codex_sessions_dir() { printf '%s/sessions\n' "${CODEX_HOME:-$HOME/.codex}"; }
 
-# Id of a session file started in WANT (empty if another folder or no id).
+# Id of a session file started in WANT, or in WANT2 (the same folder with its
+# links resolved; the tool may record either), empty if another folder or no id.
 _codex_chat_id_in() {
-    head -n 1 "$1" 2>/dev/null | jq -Rr --arg want "$2" 'fromjson? | select(.type == "session_meta")
-        | select(.payload.cwd == $want) | .payload.id // empty' 2>/dev/null
+    head -n 1 "$1" 2>/dev/null | jq -Rr --arg want "$2" --arg want2 "${3:-$2}" 'fromjson? | select(.type == "session_meta")
+        | select(.payload.cwd == $want or .payload.cwd == $want2) | .payload.id // empty' 2>/dev/null
 }
 
 _codex_chat_title() {
@@ -314,12 +321,13 @@ _codex_chat_title() {
 # prov_codex_list_chats DIR -> "id<TAB>epoch<TAB>title", newest first.
 # Only chats started in DIR are listed. Looks back 90 days.
 prov_codex_list_chats() {
-    local want="$1" base file id
+    local want="$1" want2 base file id
     need_jq || return 1
+    want2="$(resolve_path "$want" 2>/dev/null)" || want2="$want"
     base="$(_codex_sessions_dir)"
     [ -d "$base" ] || return 0
     while IFS= read -r -d '' file; do
-        id="$(_codex_chat_id_in "$file" "$want")"
+        id="$(_codex_chat_id_in "$file" "$want" "$want2")"
         chat_id_ok "$id" || continue
         printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_codex_chat_title "$file")")"
     done < <(find "$base" -type f -name 'rollout-*.jsonl' -mtime -90 -print0 2>/dev/null) | sort -t $'\t' -k2,2nr

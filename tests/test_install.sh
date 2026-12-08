@@ -408,6 +408,17 @@ assert_contains "$IO" 'paused-updates flag was cleared'
 t_case 'the paused marker is gone'
 [ ! -e "$SD/updates-paused" ] && [ ! -e "$SD/bad-update" ] && t_ok || t_bad 'still there'
 
+# D2: the person's own AI tools being broken never makes a healthy copy look damaged.
+for ai in claude codex gemini grok agy antigravity; do
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$T_TMP/bin/$ai"; chmod +x "$T_TMP/bin/$ai"
+done
+run_install --no-start
+t_case 'every AI tool broken: a healthy copy is still called healthy'
+assert_contains "$IO" 'already downloaded and healthy'
+t_case 'every AI tool broken: nothing is moved aside'
+assert_eq "$(find "$HOME/.local/share" -maxdepth 1 -name 'son-of-anton.backup-*' | wc -l | tr -d ' ')" 0
+for ai in claude codex gemini grok agy antigravity; do rm -f "$T_TMP/bin/$ai"; done
+
 rm -f "$INST/bin/soa"
 : >"$SD/updates-paused"
 run_install --no-start
@@ -643,6 +654,29 @@ t_case 'only node again: idempotent, nothing installed, nothing asked'
 assert_eq "$(cat "$PM_LOG")" "$log_before"
 t_case 'only node again: says it is already there'
 assert_contains "$IO" 'already installed'
+t_cleanup
+
+# D8: --min N: an older Node does not count, and what gets installed is checked.
+mk_world; mk_apt
+printf '#!/bin/sh\necho v18.19.0\n' >"$T_TMP/bin/node"; cp "$T_TMP/bin/node" "$T_TMP/real/node"; printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/npm"; chmod +x "$T_TMP/bin/node" "$T_TMP/bin/npm"
+answers y
+run_install --only node --min 20
+t_case 'only node --min 20 with Node 18 that stays old: the package manager is tried'
+assert_contains "$(cat "$PM_LOG")" 'install -y nodejs npm'
+t_case 'only node --min 20 with Node 18 that stays old: plain words, fails, no "Node is installed"'
+[ "$IRC" -ne 0 ] && [[ "$IO" == *'older Node than this AI needs'* ]] && [[ "$IO" != *'Node is installed.'* ]] && t_ok || t_bad "rc=$IRC $IO"
+printf '#!/bin/sh\necho v20.0.0\n' >"$T_TMP/bin/node"
+: >"$PM_LOG"
+run_install --only node --min 20
+t_case 'only node --min 20 with exactly Node 20: nothing installed, succeeds'
+[ "$IRC" -eq 0 ] && [ ! -s "$PM_LOG" ] && t_ok || t_bad "rc=$IRC"
+printf '#!/bin/sh\necho nonsense\n' >"$T_TMP/bin/node"
+run_install --only node --min 20
+t_case 'only node --min 20 with a garbage Node answer: counts as too old'
+[ -s "$PM_LOG" ] && t_ok || t_bad 'nothing tried'
+run_install --only node --min x
+t_case '--min needs a number'
+assert_rc "$IRC" 2
 t_cleanup
 
 mk_world; mk_apt

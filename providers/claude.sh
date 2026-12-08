@@ -261,15 +261,24 @@ _claude_chat_title() {
 
 # prov_claude_list_chats DIR -> "id<TAB>epoch<TAB>title" lines, newest first.
 prov_claude_list_chats() {
-    local dir file id
+    local want="$1" real dir file id
+    local -a dirs=()
     need_jq || return 1
-    dir="$(_claude_chat_dir "$1")"
-    [ -d "$dir" ] || return 0
-    for file in "$dir"/*.jsonl; do
-        [ -f "$file" ] || continue
-        id="$(basename "$file" .jsonl)"
-        chat_id_ok "$id" || continue
-        printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_claude_chat_title "$file")")"
+    # The tool names the folder for where it really ran (links resolved), but
+    # a brain reached through a link may be recorded either way: look in both.
+    real="$(resolve_path "$want" 2>/dev/null)" || real="$want"
+    for dir in "$(_claude_chat_dir "$want")" "$(_claude_chat_dir "$real")"; do
+        [ -d "$dir" ] || continue
+        case " ${dirs[*]} " in *" $dir "*) continue ;; esac
+        dirs+=("$dir")
+    done
+    for dir in "${dirs[@]}"; do
+        for file in "$dir"/*.jsonl; do
+            [ -f "$file" ] || continue
+            id="$(basename "$file" .jsonl)"
+            chat_id_ok "$id" || continue
+            printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_claude_chat_title "$file")")"
+        done
     done | sort -t $'\t' -k2,2nr
 }
 

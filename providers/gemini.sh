@@ -31,10 +31,21 @@
 prov_gemini_label() { printf 'Gemini\n'; }
 prov_gemini_about() { printf 'Gemini by Google (business licence or paid key)\n'; }
 prov_gemini_caps() { printf 'new carry_on careful\n'; }
-# The tool runs inside node, so its process shows as "node".
-prov_gemini_process_names() { printf 'gemini node\n'; }
+# The tool runs inside node, so its process shows as "node". A bare "node"
+# would count every Node program in the brain (a docs server, an editor's
+# helper) as an AI, so it is named with what its command line must hold: the
+# npm program name ("node /.../bin/gemini") or the package folder
+# ("node /.../@google/gemini-cli/..."). One rule per line, NAME then a tab.
+prov_gemini_process_names() { printf 'gemini\n'; }
+prov_gemini_process_rules() { printf 'node\t/bin/gemini\nnode\t/gemini-cli/\n'; }
 
-prov_gemini_installed() { command -v gemini >/dev/null 2>&1; }
+# The least Node this AI runs on, from the engines field the package publishes
+# (npm view @google/gemini-cli engines, read 8 Dec 2026): node >=20.
+prov_gemini_node_min() { printf '20\n'; }
+
+# Installed = found, and when it is the launcher's own npm copy, Node is new
+# enough for it: an AI whose Node is too old is never counted as set up.
+prov_gemini_installed() { command -v gemini >/dev/null 2>&1 && soa_npm_ai_node_ok gemini @google/gemini-cli; }
 
 # Official npm package (https://github.com/google-gemini/gemini-cli README):
 #   npm install -g @google/gemini-cli

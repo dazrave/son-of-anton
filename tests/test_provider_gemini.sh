@@ -38,7 +38,7 @@ assert_eq "$(provider_call gemini models | cut -d'|' -f1 | tr '\n' ' ')" ' pro f
 t_case 'second opinion model is the usual one'
 assert_eq "$(provider_call gemini opinion_model)" ''
 t_case 'process names'
-assert_eq "$(provider_call gemini process_names)" 'gemini node'
+assert_eq "$(provider_call gemini process_names)" 'gemini'
 
 # ---- careful mode
 check_args() { provider_call gemini careful_args "$1" "$2"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$3"; }

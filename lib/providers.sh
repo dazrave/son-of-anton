@@ -4,6 +4,9 @@
 
 PROVIDER_IDS=()
 SOA_AI_PROCESS_NAMES=()
+# One entry per rule, "PROCESS-NAME<TAB>TEXT": a process of that name counts as
+# an AI only when its command line holds TEXT (from prov_<id>_process_rules).
+SOA_AI_PROCESS_RULES=()
 SOA_ARGS=()
 SOA_CMD=()
 SOA_CMD_CWD=''
@@ -21,9 +24,10 @@ SOA_QUIET_GATED_FUNCS=' installed signed_in '
 providers_dir() { printf '%s\n' "${SOA_PROVIDERS_DIR:-$SOA_ROOT/providers}"; }
 
 providers_load() {
-    local file id name
+    local file id name rule
     PROVIDER_IDS=()
     SOA_AI_PROCESS_NAMES=()
+    SOA_AI_PROCESS_RULES=()
     for file in "$(providers_dir)"/*.sh; do
         [ -f "$file" ] || continue
         id="$(basename "$file" .sh)"
@@ -32,7 +36,35 @@ providers_load() {
         source "$file" || continue
         PROVIDER_IDS+=("$id")
         for name in $("prov_${id}_process_names" 2>/dev/null); do SOA_AI_PROCESS_NAMES+=("$name"); done
+        provider_has "$id" process_rules || continue
+        while IFS= read -r rule; do
+            [[ "$rule" == *$'\t'?* && "${rule%%$'\t'*}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+            SOA_AI_PROCESS_RULES+=("$rule")
+            # A state.sh that does not read rules (it has no _ai_process_rules_ok)
+            # can only match the bare name, so the bare name is kept for it.
+            declare -F _ai_process_rules_ok >/dev/null 2>&1 || SOA_AI_PROCESS_NAMES+=("${rule%%$'\t'*}")
+        done < <("prov_${id}_process_rules" 2>/dev/null)
     done
+}
+
+# provider_rule_matches COMM CMDLINE_FILE: 0 when a process named COMM, whose
+# command line (a /proc/<pid>/cmdline style file, words split by NUL) holds the
+# text of one of the AIs' rules for that name, is one of the AIs. A rule text
+# ending in "/" is a folder name; any other must end a word of the command line.
+provider_rule_matches() {
+    local comm="$1" rule text cmd='' have=0
+    for rule in "${SOA_AI_PROCESS_RULES[@]}"; do
+        [ "${rule%%$'\t'*}" = "$comm" ] || continue
+        if [ "$have" = 0 ]; then cmd="$({ tr '\0' ' ' <"$2"; } 2>/dev/null)"; have=1; fi
+        text="${rule#*$'\t'}"
+        # The text ends a word of the command line, unless it ends with "/"
+        # (a folder), so "/bin/gemini" does not match "/bin/geminize.js".
+        case "$text" in
+            */) case "$cmd" in *"$text"*) return 0 ;; esac ;;
+            *) case "$cmd" in *"$text "*) return 0 ;; esac ;;
+        esac
+    done
+    return 1
 }
 
 provider_known() {

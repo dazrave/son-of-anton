@@ -31,7 +31,7 @@ SOA_BIN_DIR="$HOME/.local/bin"
 SOA_PATH_MARK='# added by Son of Anton'
 STEP_TOTAL=5
 
-DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY=''
+DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY='' NODE_MIN=''
 END_MARK='--installer-complete'
 GH_RPM_REPO='https://cli.github.com/packages/rpm/gh-cli.repo'
 CHANGED=0 HAVE_TTY=0
@@ -720,11 +720,21 @@ health_check() {
 # ---- only Node ---------------------------------------------------------------
 
 # For the launcher: "install.sh --only node". Asks first, safe to repeat.
+# With "--min N" an older Node does not count: it is installed or updated the
+# same way, and then checked, so "Node is installed" is never said for a Node
+# that is too old for the AI that asked.
+node_fits_min() {
+    local v
+    [ -n "${NODE_MIN:-}" ] || return 0
+    v="$(node --version 2>/dev/null)" || return 1
+    [[ "$v" =~ ^v?([0-9]+)\.[0-9]+ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_MIN" ]
+}
+
 only_node() {
     STEP_TOTAL=2
     progress 1 'Looking around'
     detect_pkg
-    if have node && have npm; then
+    if have node && have npm && node_fits_min; then
         tick 'Node and npm are already installed.'
         ensure_path || return 1
         return 0
@@ -738,6 +748,11 @@ only_node() {
     progress 2 'Installing Node'
     install_required || { warn 'Installing Node did not work.'; return 1; }
     [ "$DRY" = 1 ] || { have node && have npm; } || { warn 'Node is still missing after installing.'; return 1; }
+    [ "$DRY" = 1 ] || node_fits_min || {
+        warn "Your package manager only has an older Node than this AI needs (Node $NODE_MIN or newer)."
+        say 'Get a newer Node from https://nodejs.org (or with a tool such as nvm), open a new window, then try again.'
+        return 1
+    }
     tick 'Node is installed.'
     ensure_path
 }
@@ -754,6 +769,9 @@ parse_args() {
             --no-start) NO_START=1 ;;
             --setup-only) SETUP_ONLY=1 ;;
             --check) CHECK=1 ;;
+            --min)
+                [[ "${1:-}" =~ ^[0-9]+$ ]] || { printf '%s\n' '--min needs a whole number, such as 20.' >&2; exit 2; }
+                NODE_MIN="$1"; shift ;;
             --only)
                 [ "${1:-}" = node ] || { printf 'Unknown value for --only (only "node" is known).\n' >&2; exit 2; }
                 ONLY=node; shift ;;

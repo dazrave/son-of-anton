@@ -2,18 +2,77 @@
 # Node on demand. Some AIs are installed with Node (a free helper program).
 # Core offers two helpers so no provider ever needs administrator rights.
 
-# soa_need_node: 0 when node and npm are both available. Otherwise offer to
-# install Node with the launcher's own installer (the terminal stays attached
-# so its questions work) and return its status; 1 when it cannot be offered.
+# soa_node_major: the main version number of the Node that runs, such as 20.
+# Status 1 and no output when there is no node or its answer is not a version.
+soa_node_major() {
+    local out
+    command -v node >/dev/null 2>&1 || return 1
+    out="$(run_limited 10 node --version 2>/dev/null)" || return 1
+    [[ "$out" =~ ^v?([0-9]+)\.[0-9]+ ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# soa_node_fits MIN: 0 when a Node of version MIN or newer runs. An empty or
+# non-numeric MIN means "any Node", so a plain check still works.
+soa_node_fits() {
+    local major
+    [[ "${1:-}" =~ ^[0-9]+$ ]] || return 0
+    major="$(soa_node_major)" || return 1
+    [ "$major" -ge "$1" ]
+}
+
+# soa_node_say_old MIN: a plain line when Node is missing, unreadable or too old.
+soa_node_say_old() {
+    local major
+    if major="$(soa_node_major)"; then
+        ui_warn "This AI needs Node $1 or newer, and this computer has Node $major."
+    else
+        ui_warn "This AI needs Node $1 or newer, and I cannot tell which Node this computer has."
+    fi
+}
+
+# soa_need_node [MIN]: 0 when node and npm are both available (and, when MIN is
+# given, Node is version MIN or newer). Otherwise offer to install Node with the
+# launcher's own installer (the terminal stays attached so its questions work),
+# then check again, and return 1 when it still does not fit.
 soa_need_node() {
-    command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && return 0
+    local min="${1:-}" args=(--only node --yes)
+    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && soa_node_fits "$min"; then
+        return 0
+    fi
     if [ ! -f "$SOA_ROOT/install.sh" ]; then
-        ui_warn 'This AI needs a free helper program called Node, and it is not on this computer.'
+        if [ -n "$min" ] && command -v node >/dev/null 2>&1; then soa_node_say_old "$min"
+        else ui_warn 'This AI needs a free helper program called Node, and it is not on this computer.'; fi
         return 1
     fi
-    ui_say 'This AI needs a free helper program called Node. I can add it for you now.'
+    if [ -n "$min" ] && command -v node >/dev/null 2>&1; then
+        soa_node_say_old "$min"
+        ui_say 'I can try to add a newer one for you now.'
+    else
+        ui_say 'This AI needs a free helper program called Node. I can add it for you now.'
+    fi
     ui_confirm 'Go ahead?' y || return 1
-    bash "$SOA_ROOT/install.sh" --only node --yes
+    [ -n "$min" ] && args=(--only node --min "$min" --yes)
+    bash "$SOA_ROOT/install.sh" "${args[@]}" || return 1
+    soa_node_fits "$min" || { soa_node_say_old "$min"; return 1; }
+}
+
+# _npm_ai_node_min BIN: the Node version an npm-installed AI needs, from the
+# AI's own file (prov_<BIN>_node_min). Empty when it declares none.
+_npm_ai_node_min() {
+    declare -F "prov_${1}_node_min" >/dev/null 2>&1 && "prov_${1}_node_min"
+    return 0
+}
+
+# soa_npm_ai_node_ok BIN PACKAGE: 0 unless BIN is the launcher's own npm copy
+# and the Node on this computer is older than that AI needs (or is missing).
+# A copy installed another way is not judged here.
+soa_npm_ai_node_ok() {
+    local found min
+    found="$(command -v "$1" 2>/dev/null)" || return 0
+    soa_npm_is_ours "$found" "$2" || return 0
+    min="$(_npm_ai_node_min "$1")"
+    soa_node_fits "$min"
 }
 
 # soa_npm_install PACKAGE: install or update an npm package under ~/.local,
@@ -53,11 +112,16 @@ soa_npm_is_ours() {
 # that the new copy is the one that will run. Status 0 = BIN is ready.
 soa_npm_ai_install() {
     local bin="$1" package="$2" label="$3" found="$HOME/.local/bin/$1"
-    command -v "$bin" >/dev/null 2>&1 && return 0
+    if command -v "$bin" >/dev/null 2>&1; then
+        soa_npm_ai_node_ok "$bin" "$package" && return 0
+        soa_need_node "$(_npm_ai_node_min "$bin")" || return 1
+        soa_npm_ai_node_ok "$bin" "$package"
+        return
+    fi
     if [ -e "$found" ] || [ -L "$found" ]; then
         soa_npm_is_ours "$found" "$package" || { _bad "There is already a file called $bin in .local/bin that $(soa_name) did not install, so I will not replace it."; return 1; }
     fi
-    soa_need_node && soa_npm_install "$package" || return 1
+    soa_need_node "$(_npm_ai_node_min "$bin")" && soa_npm_install "$package" || return 1
     found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label was added, but this window cannot see it yet. Close $(soa_name) and open it again."; return 1; }
     soa_npm_is_ours "$found" "$package" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
 }
@@ -73,6 +137,7 @@ soa_npm_ai_update() {
     found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label is not installed."; return 1; }
     if soa_npm_is_ours "$found" "$package"; then
         command -v npm >/dev/null 2>&1 || { _bad "$label is updated with Node, which is missing."; return 1; }
+        soa_npm_ai_node_ok "$bin" "$package" || { _bad "$label needs a newer Node than this computer has, so I left it as it is."; return 1; }
         soa_npm_install "$package" || return 1
         found="$(command -v "$bin" 2>/dev/null)"
         if ! soa_npm_is_ours "$found" "$package"; then
