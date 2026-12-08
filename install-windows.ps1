@@ -131,7 +131,10 @@ function Save-Value([string]$Key, [string]$Value) {
         Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
         Move-IntoPlace $temp $StateFile
     } catch {
-        $why = "$($_.Exception.Message)".Trim()
+        $inner = $_.Exception
+        while ($inner.InnerException) { $inner = $inner.InnerException }
+        $why = (("$($inner.Message)" -split "`r?`n")[0]).Trim()
+        $why = ($why -replace '^Exception calling .*?:\s*"?', '').TrimEnd('"').Trim()
         Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
         Stop-Setup "Setup could not save its progress to $StateFile (Windows said: $why). Nothing was changed there. Check that the file is not read-only and that you may write to that folder, then run this again."
     }
@@ -412,12 +415,13 @@ function Resolve-FeatureExit($Code) {
 
 # Milliseconds since Windows started, from the system clock counter (a second
 # way to know, independent of WMI). -1 when it cannot be read.
+function ConvertTo-UptimeMs([int64]$Ticks, [int64]$PerSecond) {
+    if ($PerSecond -le 0 -or $Ticks -lt 0) { return -1 }
+    return ([double]$Ticks / [double]$PerSecond * 1000)
+}
 function Get-UptimeMs {
-    try {
-        $t = [double][Environment]::TickCount
-        if ($t -lt 0) { $t += 4294967296 }
-        return $t
-    } catch { return -1 }
+    try { return (ConvertTo-UptimeMs ([System.Diagnostics.Stopwatch]::GetTimestamp()) ([System.Diagnostics.Stopwatch]::Frequency)) }
+    catch { return -1 }
 }
 
 # A note of which start of Windows this is: the boot time from WMI ('cim:...'),

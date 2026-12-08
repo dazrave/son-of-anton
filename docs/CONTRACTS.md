@@ -803,7 +803,7 @@ Acceptance cases:
     created without `-Force` so it must not already exist, and removed when
     setup ends or stops for a restart.
 14. Restarts never loop. `restart-after` holds a boot stamp: `cim:<time>`
-    (WMI boot time) or `up:<time>` (clock minus `GetTickCount64`), or
+    (WMI boot time) or `up:<time>` (clock minus the high-resolution counter, which does not wrap), or
     `unreadable`. Two stamps within two minutes are the same boot. If either
     cannot be read (or an old `unknown` is found) setup says so, clears the
     marker and carries on to the WSL check itself instead of asking for a
@@ -904,7 +904,7 @@ Acceptance cases:
     `.Run`/`.Exec`, `Win32_Process`, `Invoke-CimMethod`/`Invoke-WmiMethod`, `schtasks`,
     `wscript`/`cscript`, `rundll32`, `Start-Job`, `Add-Type`, `Invoke-Expression`, `cmd`
     or an `&` call; a test fails on any of them. (Setup compiles nothing: the
-    uptime fallback reads `[Environment]::TickCount`.) The Desktop shortcut targets
+    uptime fallback reads `[System.Diagnostics.Stopwatch]::GetTimestamp()` divided by its `Frequency`.) The Desktop shortcut targets
     `launch.bat` itself (no `cmd /c` string), and Windows Terminal is given
     `-d "<folder>"` and `"<cmd.exe>" /c launch.bat` by plain name. (g) The switch-on is
     given up on after 60 minutes (a slow line downloads a large package), with

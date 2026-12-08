@@ -47,7 +47,8 @@ assert_contains "$(tr -d '\r' <"$SETUP")" '-File "%~dp0install-windows.ps1" -Use
 t_case "the README's one-line install does not switch local files on"
 assert_not_contains "$(cat "$SOA_ROOT/README.md")" 'UseLocalFiles'
 t_case 'a restart is judged by two sources of the boot time'
-assert_contains "$CODE" '[Environment]::TickCount'
+assert_contains "$CODE" '[System.Diagnostics.Stopwatch]::GetTimestamp()'
+assert_not_contains "$CODE" 'TickCount'
 t_case 'launch.bat never hands its own full path to cmd /c inside quotes'
 assert_not_contains "$(tr -d '\r' <"$LAUNCH")" 'cmd /c "%~f0"'
 t_case 'wsl.exe is started by one resolver, by its full path in the Windows folder'
@@ -281,6 +282,7 @@ assert_contains "$vm" 'safe-temp-limit-message=Windows is taking too long to swi
 assert_contains "$vm" 'safe-temp-our-process-stopped=True'; assert_contains "$vm" 'safe-temp-quick-step-fine=ok'; assert_contains "$vm" 'safe-temp-test-folders-removed=True'
 t_case 'a read-only progress file gives a plain message naming the file, keeps the old state, leaves no temp file'
 assert_contains "$vm" 'progress-file-message=STOP: Setup could not save its progress to'; assert_contains "$vm" 'progress-file-no-dotnet-text=True'; assert_contains "$vm" 'progress-file-names-the-file=True'
+assert_contains "$vm" 'uptime-100-days-ms=True'; assert_contains "$vm" 'uptime-bad-input=-1 -1'; assert_contains "$vm" 'uptime-real-positive=True'
 assert_contains "$vm" 'progress-file-state-unchanged=True'; assert_contains "$vm" 'progress-file-no-temp-left=True'
 t_case 'the elevated switch-on makes its own temp folder (a fresh environment with a space in TEMP is not inherited): own random folder, no space, TEMP and TMP the same, folder there during the call and removed after, wsl.exe called by the full path with the right arguments, exit code passed on'
 assert_contains "$vm" 'elevated-powershell-found-by-full-path=True'; assert_contains "$vm" 'elevated-arguments-encoded=True'; assert_contains "$vm" 'elevated-arguments-paste-no-path=True'

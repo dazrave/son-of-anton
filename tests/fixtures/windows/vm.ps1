@@ -108,7 +108,7 @@ $parts = ($seen[$seen.Count - 1]) -split '\|'
 "safe-temp-private-folder-under-base=" + $parts[0].StartsWith((Join-Path $script:SafeTempBase 'tmp'), [StringComparison]::OrdinalIgnoreCase)
 "safe-temp-private-folder-no-space=" + (-not (Test-HasSpace $parts[0]))
 "safe-temp-tmp-too=" + ($parts[0] -eq $parts[1])
-"safe-temp-not-a-link=" + $parts[2] + " acl-protected=" + $parts[3]
+"safe-temp-not-a-link=" + ($parts[2] -replace '^link=', '') + " acl-protected=" + ($parts[3] -replace '^protected=', '')
 "safe-temp-env-restored=" + ($env:TEMP -eq $spaced -and $env:TMP -eq $spaced)
 "safe-temp-folder-removed=" + (@(Get-ChildItem -LiteralPath (Join-Path $script:SafeTempBase 'tmp') -ErrorAction SilentlyContinue).Count -eq 0)
 $boom = Msg { Invoke-WithSafeTemp { throw 'boom' } }
@@ -259,3 +259,9 @@ Remove-Item Env:SOA_STUB_SLEEP
 Save-Value 'switch-on-process' 'garbage'
 "switch-on-running-garbage-value=" + (Test-SwitchOnRunning)
 Save-Value 'switch-on-process' ''
+
+# ---- the uptime fallback does not wrap: 100 days at 10 MHz, and bad input ----
+""uptime-large-value-ms=" + (ConvertTo-UptimeMs ([int64]86400000000000) 10000000)
+"uptime-100-days-ms=" + ((ConvertTo-UptimeMs ([int64]8640000000000000) 10000000) -eq 864000000000)
+"uptime-bad-input=" + (ConvertTo-UptimeMs 5 0) + " " + (ConvertTo-UptimeMs -5 10)
+"uptime-real-positive=" + ((Get-UptimeMs) -gt 0)
