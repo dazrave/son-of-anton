@@ -393,8 +393,18 @@ History file `state_dir/history.tsv`, one chat per line, tab separated, no
 header:
 
 ```
-entry_id  started(epoch)  brain  ai  project  role  chat_id  model
+entry_id  started(epoch)  brain  ai  project  role  chat_id  model  signin_set
 ```
+
+`signin_set` (column 9, added by lane 2j) is the id of the sign-in set the chat
+was started in, empty for this computer's own sign-ins. Lines written before it
+existed have 8 columns and count as the default (an awk read of `$9` gives
+empty). It is the only change to the format from this lane, so it merges with
+any other change that adds a field at the end. `history_last`,
+`history_second_since` (and so "Carry on" and "Last time") only see lines of
+the current set; `_chat_go resume` refuses an id that the history records under
+another set (`history_in_other_set`), and Older chats come from the AI's own
+list, which is per set already.
 
 `entry_id` is a unique uuid per line; `brain` is the brain's full path with
 links resolved (`brain_canonical`); `project` is a slug or empty (a plain
@@ -405,9 +415,10 @@ known yet; `model` empty = usual model. All writes happen under lock
 
 | Function | Does |
 |---|---|
-| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain added) after checking every field; prints the new entry id. Status 1 if refused. |
+| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain and current sign-in set added) after checking every field; prints the new entry id. Status 1 if refused. |
 | `history_last [AI] [PROJECT]` | newest matching line **for the current brain only** and **never a second opinion** (role `second`); `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. Values reach `awk` through the environment (`ENVIRON`), never `awk -v`, so a backslash in a folder name is kept as it is. |
 | `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
+| `history_drop ENTRY_ID` | takes an entry back (a run that never started: second opinion refused because the brain was busy). |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`), odd (`{{@}}`) or malformed placeholders (a span holding another opener, like `{{odd {{A}}}}`) stay exactly as written, their contents never rescanned, with no error output; the first of a repeated key wins. |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. When the AI refuses, its own stderr message is shown once (first line a warning, further lines notes) and status 1 is returned; with no message of its own "Could not start that chat." is shown. Callers (`_chat_go`, `_project_chat_go`) only `return 1`, so a person never sees two stacked messages, and nothing is recorded in the history for a refused start. |
@@ -421,6 +432,27 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `pair_notes MAIN SECOND` | before a pair-up starts, shows the main AI's `careful_note CAREFUL new` and the second AI's `careful_note CAREFUL second_opinion`. Lane 2c calls it in `pair_menu`. |
 
 ### 7.1 `soa second-opinion` (`lib/opinion.sh`)
+
+Stopping (review round 2, B1): when the second AI's main process ends, on
+success as well as on time-out and signals, `run_limited` (with
+`SOA_LIMITED_REAP=1`) stops its WHOLE process group (TERM, a short grace, KILL)
+before the `second` lock is released, so a helper it left running (an add-on
+server, a background shell) can never keep the lock open. The timer is frozen,
+its `sleep` ended and then the timer itself killed, in that order
+(`_stop_watcher`), so there is no race with the group stop. Lock functions are
+not changed.
+
+One limit means one limit (S6): `OP_DEADLINE` is computed once; the wait for
+the `second` lock, both `brain` waits, the Codex add-ons check
+(`SOA_PROBE_LIMIT`), the AI's run and the kill grace all draw on what is left.
+The AI needs at least `SOA_OPINION_MIN_RUN` seconds (20, or half of a limit
+under 40); if less would remain it is not started and the busy line is given.
+The whole command returns within `SOA_OPINION_LIMIT` plus about 3 seconds. The
+answer is never started without a safe cache folder: "I have no safe place to
+keep the answer while it is written. Nothing was asked." (status 2).
+`briefs/pair.md` says to run it in the foreground and wait; INT is only
+handled when the command is not started as a background job (a background job
+ignores INT), TERM and HUP always.
 
 Time limit and clean-up (review D7): the whole command, waiting for another
 opinion included, has one limit, `SOA_OPINION_LIMIT` seconds (default 110;
@@ -1109,9 +1141,14 @@ and GitHub are shared).
   sets or clears the exported `SOA_SIGNIN_SET` (for the brain wiring to call).
   `signin_set_create ID NAME`, `signin_set_list`, `signin_set_name ID`,
   `signin_set_rename ID NAME`, `signin_ai_dir SET AI`.
-- A set that is named but does not exist: `signin_set_warn` says so once at an
-  interactive start (default used); `signin_set_require` makes `soa
-  second-opinion` and `soa msg` refuse with status 2 and start nothing.
+- A set that is named but does not exist (or was removed while the menu is
+  open, or whose folder or the `sign-ins` folder is a link, loose or owned by
+  someone else) is refused EVERYWHERE and never falls back to the default
+  sign-ins: `bin/soa` stops at start (menu, `--setup-only`, sign-in, key save,
+  all routes) with one plain line and status 2; `msg` and `second-opinion` the
+  same; `_session_child`, `signin_call` and the key and route writers call
+  `signin_set_require` themselves; `signin_files_dir` then gives a place that
+  cannot exist, so the default's keys are never read or written in its place.
 - `signin_env_for AI` validates what the provider printed (name on its own
   `signin_vars` list, shaped `[A-Z][A-Z0-9_]*`, value inside the AI's folder, no
   `..`) and fills `SIGNIN_ENV` / `SIGNIN_CLEAR`; a bad answer refuses the start
@@ -1125,4 +1162,68 @@ and GitHub are shared).
   Codex add-ons check. Tool installs and updates are per tool, not per set.
 - Keys and routes: `keys_file` and `routes_file` follow the current set.
 - `signin_shared_note AI` and `signin_ai_lines` give the plain words for a
-  screen ("Gemini uses the same sign-in everywhere"); GitHub is always shared.
+  screen (see 22.1); GitHub is always shared.
+
+### 22.1 What is said about each AI in a set (S2, S3, S4)
+
+Only what is known is called separate. `signin_ai_status AI` gives `KIND reason`
+(KIND = `separate`, `unproven`, `notsep` or `shared`) from the provider's
+optional `signin_status DIR`; `signin_ai_line` turns it into the screen line,
+shown when a set is made (`signin_set_create` makes each separate AI's folder
+and prints `signin_ai_lines`) and on the set's screen:
+
+- `separate`: "Claude: separate sign-in. <what was checked>"
+- `unproven`: "Codex: meant to be separate, not proven on this computer. <why>"
+- `notsep`: "Gemini: not separate. Gemini also reads a key from <path>, ..."
+- `shared`: "Antigravity: the same sign-in in every set. A Gemini key it uses is
+  the one saved for the set it is started in."
+
+Per AI: Claude separate (an empty folder shows signed out; a Console sign-in
+without a saved key is shared by the tool, said in the line). Codex: when its
+set folder is made `signin_prepare` writes `cli_auth_credentials_store =
+"file"` into `config.toml` (never over a file that exists), then it is
+separate; if the person's own file lacks it: unproven, keyring reason. Gemini:
+separate only for versions up to 0.29.5 (checked in its source), unproven
+after; Grok: unproven (never run); GitHub and Antigravity: shared.
+
+Gemini walks up from the working folder and reads the FIRST `.gemini/.env` or
+`.env` it finds; if that file names `GEMINI_API_KEY`, `GOOGLE_API_KEY` or
+`GOOGLE_APPLICATION_CREDENTIALS` the key can come back into a set. Only names
+are read, never values. The label becomes `notsep` with the file's path, and
+`signin_start_gate` (called in `_session_child`, from the optional provider
+function `signin_start_warn WORKDIR`) says so once and asks "Start it anyway?"
+(default no); where it cannot ask it refuses.
+
+Cleared in a set (`signin_clear`), besides each AI's key variables: Claude
+`ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_VERTEX_PROJECT_ID`;
+Codex `OPENAI_ORG_ID`, `OPENAI_PROJECT`, `OPENAI_BASE_URL`; Gemini
+`GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`, `GOOGLE_CLOUD_PROJECT`,
+`GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`CLOUDSDK_CONFIG`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`,
+`GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_USE_COMPUTE_ADC` (Gemini names read from
+the installed 0.29.5 source; the Claude, Codex and Grok lists are from their
+documentation and were not re-verified against a running tool; Grok adds
+nothing).
+
+### 22.2 What the launcher promises about the environment (review E1)
+
+The person's OWN shell environment (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`,
+`GOOGLE_APPLICATION_CREDENTIALS` outside a set, and the like) is passed to AIs
+as the person set it. The launcher's promise is narrower: the keys IT saved,
+and the declared key and sign-in variables of OTHER AIs, never cross from one
+AI to another. Inside a set the variables in 22.1 are also cleared.
+
+### 22.3 Requirements for the multi-brain lane (from the 2j review)
+
+1. The set is a process-wide exported variable and the second opinion trusts
+   the one it inherits. Once a brain binds a set, `soa second-opinion` and `soa
+   msg` must check that the inherited `SOA_SIGNIN_SET` equals the set bound to
+   the brain they resolve (`SOA_BRAIN`) and refuse on a mismatch; otherwise a
+   main AI started in brain A can ask in brain B with A's accounts.
+2. The binding must use `signin_set_select`, which exports. A plain assignment
+   works inside the launcher but children fall back to the default set.
+3. A brain bound to a deleted set must refuse, not fall back (see above).
+4. History needs the set column before brains switch sets (done: column 9;
+   keep it as one clearly named field when history becomes per brain).
+5. If the brains lane moves `config_dir` per brain, `sign-ins/` and the default
+   keys move with it. Decide this explicitly.

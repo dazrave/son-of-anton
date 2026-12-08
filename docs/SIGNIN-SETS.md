@@ -45,3 +45,11 @@ Open risks
 - Codex default credential store is not documented; a non-default set on a machine with a working keyring could share the default's sign-in. The launcher can only warn; it cannot read the store.
 - Gemini storage may change in later versions (keychain), which would silently stop separating accounts.
 - Claude "Console without API key" sign-ins are shared by design.
+
+## Review round 2 additions
+
+- Gemini (0.29.5, `config/settings.js` `findEnvFile`) walks up from the working folder and reads the first `.gemini/.env` or `.env`; only at `/` does it use the home folder, which follows `GEMINI_CLI_HOME`. A key file in `$HOME` (above a brain under `$HOME`) can therefore bring the default account's key into a set. The launcher cannot stop it, so it labels Gemini "not separate" with the file's path and asks before starting (docs/CONTRACTS.md 22.1).
+- Codex: the launcher now writes `cli_auth_credentials_store = "file"` into a new set's Codex `config.toml` (never over an existing file). Whether keyring entries are keyed by folder is still not verified.
+- Variables that select an account, project or endpoint are cleared in a set (list in docs/CONTRACTS.md 22.1). The extra Gemini names were read from the installed 0.29.5 source; the Claude and Codex ones from documentation and were not run.
+- Grok has never been run here: its label stays "meant to be separate, not proven".
+
