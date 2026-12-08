@@ -125,4 +125,15 @@ assert_eq "$out" '{{}} {{@}} {{*}} {{ }} 1'
 t_case 'brief_render: odd placeholders return 0'
 assert_rc "$rc" 0
 
+t_case 'brief_render: a malformed span holding another opener passes through unchanged'
+printf '{{odd {{A}}}} {{{{A}}\n' >"$T_TMP/b2.md"
+out="$(brief_render "$T_TMP/b2.md" 'A=1' 2>&1)"
+assert_eq "$out" '{{odd {{A}}}} {{{{A}}'
+
+t_case 'ui_read_key: a successful read after end of input clears the flag'
+ui_read_key </dev/null
+ended=$UI_EOF
+ui_read_key <<<'x'
+[ "$ended" = 1 ] && assert_eq "$UI_EOF" 0 || t_bad "flag was $ended after end of input"
+
 t_finish

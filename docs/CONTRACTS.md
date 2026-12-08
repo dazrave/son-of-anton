@@ -337,7 +337,7 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `history_last [AI] [PROJECT]` | newest matching line **for the current brain only** and **never a second opinion** (role `second`); `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. Values reach `awk` through the environment (`ENVIRON`), never `awk -v`, so a backslash in a folder name is kept as it is. |
 | `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
-| `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`) or odd (`{{@}}`) placeholders stay exactly as written, with no error output; the first of a repeated key wins. |
+| `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`), odd (`{{@}}`) or malformed placeholders (a span holding another opener, like `{{odd {{A}}}}`) stay exactly as written, their contents never rescanned, with no error output; the first of a repeated key wins. |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. |
 | `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. **Keys hook:** when a function `keys_run_with` exists (the keys lane), the AI is started as `keys_run_with AI_ID "${SOA_CMD[@]}"` instead of `exec`; core never exports or prints a key. `AI_ID` is `SOA_CMD_AI`, set in ONE place: `provider_call ID command ...` sets it to `ID` when the command was built successfully and clears it on every failure (and `session_run` clears it after every run or early failure). So it can never name a different AI than the command in `SOA_CMD`. A lane that fills `SOA_CMD` by hand (not through `provider_call`) gets the executable name passed instead. |
 | `session_after AI ENTRY_ID STARTED CHAT_ID` | saves an id found with `chat_since` (only when exactly one fits), then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
@@ -420,8 +420,8 @@ keys) it updates, then prints how to open it and exits 0.
 6. Main menu: `1 chat_new`, `2 chat_carry_on`, `3 chat_older`,
    `4 projects_menu` (2c), `5 pair_menu` (2c), `S settings_menu`, `0` close.
 
-Wizard end of input: `ui_read_key` sets `UI_EOF=1` when its read fails
-(the wizard resets it before each step). When a step returns `SOA_BACK` on
+Wizard end of input: `ui_read_key` sets `UI_EOF` to 0 before its read and to 1 only when
+that read fails (the wizard also resets it before each step). When a step returns `SOA_BACK` on
 the first step and `UI_EOF` is 1, `setup_wizard` says "Setup was stopped
 before it finished." and returns 1. No extra read is ever made, so nothing
 typed ahead is lost. A step that sends the person back must have read a key.

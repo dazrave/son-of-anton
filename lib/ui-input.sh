@@ -6,6 +6,7 @@
 UI_EOF=0
 ui_read_key() {
     local rest=''
+    UI_EOF=0
     IFS= read -rsn1 UI_KEY || { UI_KEY=''; UI_EOF=1; return 1; }
     if [ "$UI_KEY" = $'\033' ]; then
         # Arrow keys and friends arrive as ESC [ x; swallow the rest.

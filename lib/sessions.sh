@@ -108,6 +108,11 @@ brief_render() {
         if [[ "$rest" == *'}}'* ]] && [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] && [ -n "${values[$name]+x}" ]; then
             out+="${values[$name]}"
             rest="${rest#*'}}'}"
+        elif [[ "$rest" == *'}}'* ]]; then
+            # A bad span (empty, odd, or holding another opener) is passed
+            # through as written, and its contents are not looked at again.
+            out+="{{$name}}"
+            rest="${rest#*'}}'}"
         else
             out+='{{'
         fi
