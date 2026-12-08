@@ -31,7 +31,7 @@ than editing core files. Everything here is tested in `tests/`.
   backed out, `SOA_BACK` (10) "go back one step" (wizard steps only), `75`
   lock busy, `124` time limit hit.
 - Tests: `tests/test_<area>*.sh`, sourcing `tests/helpers.sh`; throwaway
-  `HOME`; stub AIs in `tests/stubs/` (`claude`, `codex`) log `BIN=`, `CWD=`,
+  `HOME`; stub AIs in `tests/stubs/` (`claude`, `codex`, `gemini`, `grok`, `agy`) and the GitHub tool (`gh`) log `BIN=`, `CWD=`,
   one `ARG=` per argument, then `END` to `$STUB_LOG`. `t_sandbox` points
   `SOA_PROVIDERS_DIR` at copies of the two core providers and
   `SOA_EXTRA_LIB` at `tests/fixtures/lanes.sh` (stand-in lane functions that
@@ -46,21 +46,23 @@ than editing core files. Everything here is tested in `tests/`.
 providers sessions opinion chats remote self-update setup menu`, then
 `stubs.sh`, then each lane file **if it exists**: `keys setup-ai setup-github
 brain projects pair setup-shortcut` (`keys` first, so `keys_run_with` and
-the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. Lane files therefore replace the "coming soon" stubs
-by defining the same function names. Lanes never edit `stubs.sh`; the
-integrator deletes each stub after its lane merges. `lib/selftest.sh` is
+the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. A lane file replaces a "coming soon" stand-in by
+defining the same function name. Lanes never edit `stubs.sh`; the integrator
+deletes each stand-in once its lane has merged. Lanes 2a, 2b and 2c have
+merged, so `stubs.sh` now holds only `setup_shortcut_step` (lane 2d). `lib/selftest.sh` is
 loaded by `bin/soa` only.
 
 | Lane | Owns (only these) |
 |---|---|
 | Core (wave 1) | `bin/soa`, every `lib/*.sh` not listed below, `providers/claude.sh`, `providers/codex.sh`, `briefs/solo.md`, `tests/run.sh`, `tests/helpers.sh`, `tests/stubs/`, core `tests/test_*.sh`, CI |
-| 2a | `providers/gemini.sh`, `providers/grok.sh`, `lib/setup-ai.sh`, `tests/test_setup_ai*.sh`, `tests/test_provider_gemini*.sh`, `tests/test_provider_grok*.sh`, extra stubs `tests/stubs/gemini`, `tests/stubs/grok` |
-| 2b | `lib/brain.sh`, `lib/setup-github.sh`, `template/brain/`, `tests/test_brain*.sh`, `tests/test_github*.sh`, stub `tests/stubs/gh` |
-| 2c | `lib/projects.sh`, `lib/pair.sh`, `briefs/` (except `solo.md`), `tests/test_projects*.sh`, `tests/test_pair*.sh` (not `test_pair_proof.sh`) |
+| 2a | `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`, `lib/keys.sh`, `lib/setup-ai.sh`, `tests/test_setup_ai*.sh`, `tests/test_provider_gemini*.sh`, `tests/test_provider_grok*.sh`, `tests/test_provider_antigravity*.sh`, `tests/test_vendor_flags.sh`, `tests/fixtures/vendor-help/`, extra stubs `tests/stubs/gemini`, `tests/stubs/grok`, `tests/stubs/agy` |
+| 2b | `lib/brain.sh`, `lib/brain-send.sh`, `lib/setup-github.sh`, `template/brain/`, `tests/test_brain*.sh`, `tests/test_github*.sh`, stub `tests/stubs/gh` |
+| 2c | `lib/projects.sh`, `lib/pair.sh`, `briefs/` (`common.md`, `pair.md`, `project.md`, `project-part.md`; `solo.md` stays core), `tests/test_projects*.sh`, `tests/test_pair*.sh` (not `test_pair_proof.sh`) |
 | 2d | `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`, `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`, `tests/test_install*.sh` |
 
-New core helpers a lane needs: ask the integrator; do not add them to core
-files from a lane branch.
+Integration tests that cross lanes (`tests/test_integration_*.sh`,
+`tests/test_gemini_copy.sh`) belong to the integrator. New core helpers a lane
+needs: ask the integrator; do not add them to core files from a lane branch.
 
 ## 3. Providers (one file per AI)
 
@@ -98,6 +100,11 @@ Optional:
 | Function | Arguments | Does |
 |---|---|---|
 | `remote_args` | `NAME` | Only with capability `remote`. Sets `SOA_ARGS` to the flags that let a phone follow the chat. |
+| `sign_in_methods` | | Prints `id\|Label\|note` lines for the ways to sign in (`account`, `key`, `existing`). Add an AI asks which one when there is more than one, remembers the choice (`routes_set`) and calls `sign_in ROUTE`. |
+| `key_env` | | Prints the names of the variables that hold this AI's key (for example `GEMINI_API_KEY`). The saved key is handed to the AI as one of these, only on the `key` route (9.2). |
+| `ambient_key_env` | | Prints every variable that could make the AI sign in differently from the chosen route; they are removed from its environment on the `key` and `account` routes. Defaults to `key_env`. |
+| `refresh_signin` | | Re-checks a sign-in that is expensive to look at (Antigravity). Run only when a person picks that AI in Add an AI, never while a menu is drawn. |
+| `signin_unchecked` | | Status 0 when `signed_in` said yes only because the check could not be made (Antigravity's cached "unknown"). Used by `provider_state` (3.4) so screens say "not checked yet". Never means signed out. |
 | `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
 
 ### 3.2 `command` actions
@@ -118,7 +125,11 @@ stderr): an unknown careful mode; a model not in `models`; a `CWD` or
 not a uuid; `resume` without an id ("No saved chat was chosen."); `second_opinion`
 without a question ("A second opinion needs a question.") or with extra
 folders ("A second opinion works in one folder only."); an action the
-AI's `caps` lack. Options go first, then anything in the global array
+AI's `caps` lack. A provider may also refuse at start (status 1, plain message
+on stderr) when the chosen sign-in route disagrees with the tool's own settings
+(Gemini's saved sign-in type, for example); nothing is started. `session_build`
+shows that message once, as it is, and callers add nothing (section 7).
+Options go first, then anything in the global array
 `SOA_EXTRA_OPTS` (callers set it, e.g. phone-remote flags), then `--`, then
 the id and/or prompt. Every argument containing spaces, quotes, `$`, `&`,
 `;`, `*` stays one array element; a prompt such as
@@ -230,7 +241,8 @@ spaces and unusual JSON spacing are tested.
 | `provider_available ID` | Status 0 unless `available` exists and fails. |
 | `provider_call ID FN [ARGS...]` | Calls it; status 2 if unknown AI or missing function; refuses gated functions for unavailable AIs (section 3.1). |
 | `provider_can ID CAP` | Status 0 if available and `CAP` is in `caps`. |
-| `provider_ready ID` | Installed and signed in. |
+| `provider_ready ID` | Installed and signed in. An Antigravity whose account check is unknown counts (it is never treated as signed out). |
+| `provider_state ID` | Prints one of `set_up`, `needs_signin`, `not_checked`, `not_installed`, `not_available`. The one source of the words on screen: "set up", "installed - needs sign-in", "installed - not checked yet". |
 | `providers_installed`, `providers_ready`, `first_ready_ai` | Print ids (ready = the only AIs menus offer). |
 | `provider_check_command ID ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [DIRS]` | Shared validation for `command` (3.2). |
 | `chat_id_ok ID`, `abs_path_ok PATH`, `provider_model_ok ID MODEL` | The checks it uses. |
@@ -338,7 +350,7 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`), odd (`{{@}}`) or malformed placeholders (a span holding another opener, like `{{odd {{A}}}}`) stay exactly as written, their contents never rescanned, with no error output; the first of a repeated key wins. |
-| `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. |
+| `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. When the AI refuses, its own stderr message is shown once (first line a warning, further lines notes) and status 1 is returned; with no message of its own "Could not start that chat." is shown. Callers (`_chat_go`, `_project_chat_go`) only `return 1`, so a person never sees two stacked messages, and nothing is recorded in the history for a refused start. |
 | `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. **Keys hook:** when a function `keys_run_with` exists (the keys lane), the AI is started as `keys_run_with AI_ID "${SOA_CMD[@]}"` instead of `exec`; core never exports or prints a key. `AI_ID` is `SOA_CMD_AI`, set in ONE place: `provider_call ID command ...` sets it to `ID` when the command was built successfully and clears it on every failure (and `session_run` clears it after every run or early failure). So it can never name a different AI than the command in `SOA_CMD`. A lane that fills `SOA_CMD` by hand (not through `provider_call`) gets the executable name passed instead. |
 | `session_after AI ENTRY_ID STARTED CHAT_ID` | saves an id found with `chat_since` (only when exactly one fits), then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
 | `changed_files_since DIR EPOCH` | count, ignoring `.git`. |
@@ -456,29 +468,46 @@ wizard and error lines.
 | `soa_need_node` | 0 when `node` and `npm` are both available. Otherwise, if `$SOA_ROOT/install.sh` exists: one plain line ("This AI needs a free helper program called Node..."), asks "Go ahead?", on yes runs `bash "$SOA_ROOT/install.sh" --only node --yes` with the terminal attached and returns its status; on no returns 1. With no `install.sh`: says plainly that Node is needed and returns 1. Never use it in unattended code (it asks a question). |
 | `soa_npm_install PACKAGE` | `npm install -g --prefix "$HOME/.local" PACKAGE`; returns npm's status. For installs AND updates, so no administrator rights are ever needed. |
 
-Codex works on the copy that actually runs (`command -v codex`, links
-resolved). The launcher's own npm copy is the one under
-`~/.local/lib/node_modules/`.
-- `prov_codex_install`: does nothing when a `codex` is already found. Refuses
-  to replace a foreign file at `~/.local/bin/codex`. Otherwise
-  `soa_need_node && soa_npm_install @openai/codex@latest`, then checks that
-  `command -v codex` is now the new copy; if another copy is in front (or it
-  is not visible yet) it says so plainly and returns 1.
-- `prov_codex_update`: no codex = fail; the launcher's own npm copy =
-  `soa_npm_install`; any other copy = its own `codex update`; if that fails,
-  "This copy of Codex was installed another way, so it has to be updated the
-  way it was installed." (status 1, so the caller never says "up to date").
-  It never creates a second copy and never asks a question.
+Every AI installed with npm (Codex, Gemini) uses two shared helpers, so the
+"only touch the copy that actually runs" rule is written once:
+
+| Function | Does |
+|---|---|
+| `soa_npm_is_ours FILE` | 0 when `FILE` (links resolved) is the launcher's own npm copy, the one under `~/.local/lib/node_modules/`. |
+| `soa_npm_ai_install BIN PACKAGE LABEL` | Does nothing when `BIN` is already found. Refuses to replace a foreign file at `~/.local/bin/BIN`. Otherwise `soa_need_node && soa_npm_install PACKAGE`, then checks `command -v BIN` is the new copy; if another copy is in front (or it is not visible yet) it says so plainly and returns 1. |
+| `soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]` | `BIN` not found = fail; the launcher's own npm copy = `soa_npm_install PACKAGE`; any other copy runs `BIN OWN_UPDATE_ARG...` when the tool has an update command, and otherwise (or if that fails) says "This copy of LABEL was installed another way, so it has to be updated the way it was installed." (status 1, so the caller never says "up to date"). Never creates a second copy, never asks a question. |
+
+The providers: `prov_codex_install` = `soa_npm_ai_install codex @openai/codex@latest Codex`,
+`prov_codex_update` = `soa_npm_ai_update codex @openai/codex@latest Codex update`;
+`prov_gemini_install` / `prov_gemini_update` the same with
+`@google/gemini-cli@latest` and no own update command (Gemini has none).
+Grok and Antigravity use their vendors' own installers (`curl` to a temporary
+file, then run), not npm.
 
 ## 9.2 Keys and routes hooks
 
-- `lib/keys.sh` (keys lane) is loaded before `setup-ai` when present.
-- `keys_run_with AI_ID CMD [ARG...]` (optional): when defined, core starts
-  every AI through it (chat start in `session_run`, second opinion in
-  `soa second-opinion`). Core never exports or prints a key.
-- `setup_ai_remove_key` (optional): 0 = a key was removed or the person
-  cancelled, 1 = nothing to remove. Settings shows "Remove a saved key" only
-  when it exists.
+- `lib/keys.sh` (keys lane) is loaded before `setup-ai`. Its functions:
+  `keys_set NAME` (reads the value from standard input, hidden), `keys_get`,
+  `keys_check NAME REGEX`, `keys_list` (names only), `keys_remove NAME`,
+  `keys_env_for AI` (fills `KEYS_ENV` with `NAME=value` for the names the AI's
+  `key_env` lists, only on the `key` route), `routes_get AI`, `routes_set AI
+  ROUTE`, `routes_clear AI` (`ROUTE` = `account`, `key` or `existing`; none
+  chosen = nothing handed over). Keys live in `config_dir/keys`, routes in
+  `config_dir/routes`, both owner-only and written under lock `config`.
+- `keys_run_with AI_ID CMD [ARG...]`: core starts every AI through it when it
+  exists (chat start in `session_run`, second opinion in `soa second-opinion`).
+  On the `key` route the AI sees its saved key and none of its other key
+  variables; on the `account` route none of its key variables; on `existing`
+  or no route the environment is untouched. The export is done in a subshell
+  by a builtin, so a key is never in argv, output, history or the brain. Core
+  never exports or prints a key.
+- `AI_ID` is `SOA_CMD_AI`, set only by `provider_call ID command`. Lane code
+  never builds `SOA_CMD` by hand: project chats and Pair up go through
+  `session_build` / `session_run`, so the id for Antigravity is `antigravity`,
+  never the program name `agy`.
+- `setup_ai_remove_key` (lane 2a): 0 = a key was removed, 1 = nothing removed
+  (it says "You have no saved keys." and core adds "There is no saved key to
+  remove."). Settings shows "Remove a saved key" only when it exists.
 
 ## 10. Lane contracts and acceptance cases
 
@@ -489,7 +518,9 @@ every question; no jargon on screen; no `eval`; no personal data.
 
 ### Lane 2a: more AIs and "Add an AI"
 
-Files: `providers/gemini.sh`, `providers/grok.sh`, `lib/setup-ai.sh`.
+Files: `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`,
+`lib/keys.sh`, `lib/setup-ai.sh` (Antigravity and the keys file were added
+after the first contract; see 3.1 and 9.2 for their functions).
 
 Functions:
 - every function in section 3.1 for `gemini` and `grok` (including
@@ -533,7 +564,13 @@ Acceptance cases:
 
 ### Lane 2b: brain, GitHub, Save my notes
 
-Files: `lib/brain.sh`, `lib/setup-github.sh`, `template/brain/`.
+Files: `lib/brain.sh`, `lib/brain-send.sh` (review and send of saved notes,
+loaded by `setup-github.sh`), `lib/setup-github.sh`, `template/brain/`.
+Real names: `setup_git_name_step`, `setup_git_name_change`, `setup_github_step`,
+`setup_github_settings`, `brain_link_step`, `brain_settings`,
+`brain_make_online_copy`, `brain_save_notes`, `brain_update_at_launch`,
+`brain_conf_get`, `brain_scaffold`, `brain_scaffold_locked`,
+`brain_check_folders`.
 
 Functions:
 - `setup_git_name_step`, `setup_github_step`, `brain_link_step` (wizard
@@ -595,7 +632,10 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
 ### Lane 2c: projects and pair up
 
 Files: `lib/projects.sh`, `lib/pair.sh`, `briefs/` (pair, project,
-common; `solo.md` stays core).
+project-part, common; `solo.md` stays core). Briefs are filled with core's
+single-pass `brief_render`; there is no second renderer. Real names:
+`projects_menu`, `projects_add`, `project_brief`, `project_path`,
+`pair_menu`, `pair_brief`.
 
 Functions:
 - `projects_menu` (menu item 4), `projects_add`, `pair_menu` (item 5,
