@@ -24,7 +24,6 @@ USES_NAME=(
     'lib/tidy.sh|$(soa_name) never deletes any of these.|1'
     'lib/setup-shortcut.sh|and $(soa_name) did not make it.|1'
     'lib/setup-shortcut.sh|a terminal program to start $(soa_name) from a shortcut.|1'
-    'lib/brain-send.sh|open $(soa_name) again to download them|2'
     'lib/helpers-menu.sh|$(soa_name) cannot give it that access|1'
     'bin/soa|is ready. Open it in a terminal window to see the menu.|1'
     'lib/ui.sh|"$UI_MID" "$SOA_NAME_CUSTOM"|1'

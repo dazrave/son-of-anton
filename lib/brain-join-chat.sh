@@ -53,7 +53,7 @@ _bsave_finish_join() {
     local dir="$1" p
     local -a marked=() private=()
     if ! _bjchat_read_mark "$dir"; then
-        _bsave_err "A bringing-together was started outside $(soa_name), so it was left alone and nothing was saved. Tell the person."
+        _bsave_err 'A bringing-together was started by another tool, so it was left alone and nothing was saved. Tell the person.'
         return 1
     fi
     _bjchat_files "$dir"
@@ -92,7 +92,7 @@ _bjchat_start_locked() {
     brain_join_recover "$dir"
     if brain_join_chat_open "$dir"; then _bjchat_files "$dir"; _bjchat_say_marked "${BJCHAT_FILES[@]}"; return 6; fi
     if _brain_midway "$dir"; then
-        _bsave_err "Something else (not $(soa_name)) left a change to the brain half finished, so nothing was done. Tell the person."
+        _bsave_err 'Another tool left a change to the brain half finished, so nothing was done. Tell the person.'
         return 1
     fi
     head="$(brain_git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" || return 1
@@ -185,7 +185,7 @@ _bjchat_stop_locked() {
         return 0
     fi
     if _bjoin_has_merge "$dir"; then
-        _bsave_err "That was started outside $(soa_name), so it was left alone. Tell the person."
+        _bsave_err 'That was started by another tool, so it was left alone. Tell the person.'
         return 1
     fi
     rm -f -- "$(_bjoin_chat_mark "$dir")" 2>/dev/null

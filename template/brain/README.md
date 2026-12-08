@@ -15,7 +15,7 @@ notes now on this computer; until you have done that once, it keeps the notes
 on this computer.
 
 If your notes changed in two places (another computer, or a message from an
-app), Son of Anton brings them together by itself. If the same note was changed
+app), the launcher brings them together by itself. If the same note was changed
 in both places it changes nothing, tells you, and asks you to start a chat and
 say "bring my notes together".
 

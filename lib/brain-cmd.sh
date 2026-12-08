@@ -82,7 +82,7 @@ _bsave_save_locked() {
         _bsave_finish_join "$dir" || return $?
         BSAVE_FINISHED=1
     elif _brain_midway "$dir"; then
-        _bsave_err "Something else (not $(soa_name)) left a change to the brain half finished, so nothing was saved. Tell the person."
+        _bsave_err 'Another tool left a change to the brain half finished, so nothing was saved. Tell the person.'
         return 1
     fi
     _brain_note_rels "$dir" || return 1
