@@ -239,10 +239,15 @@ printf 'a question\n' >"$T_TMP/q.md"
 )
 assert_contains "$(head -n1 "$T_TMP/keys.log" 2>/dev/null)" 'KEYS codex codex exec'
 
+# The real lane files define these hooks; the "absent" cases hide them.
+cat >"$T_TMP/no-hooks.sh" <<EOS
+source "$TESTS_DIR/fixtures/lanes.sh"
+unset -f keys_run_with setup_ai_remove_key
+EOS
 t_case 'without keys_run_with a chat starts as before'
 rm -f "$T_TMP/bin/codex"
 : >"$STUB_LOG"
-t_run_keys '1\nx0'
+SOA_EXTRA_LIB="$T_TMP/no-hooks.sh" t_run_keys '1\nx0'
 assert_contains "$(t_stub_log)" 'BIN=claude'
 
 cat >"$T_TMP/rm-lane.sh" <<EOS
@@ -250,7 +255,7 @@ source "$TESTS_DIR/fixtures/lanes.sh"
 setup_ai_remove_key() { ui_say 'FIXTURE remove key'; return \${RM_RC:-1}; }
 EOS
 t_case 'settings: Remove a saved key hidden when the function is missing'
-t_run_keys 's00'
+SOA_EXTRA_LIB="$T_TMP/no-hooks.sh" t_run_keys 's00'
 assert_not_contains "$T_OUT" 'Remove a saved key'
 t_case 'settings: Remove a saved key shown when the function exists'
 SOA_EXTRA_LIB="$T_TMP/rm-lane.sh" t_run_keys 's00'

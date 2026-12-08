@@ -20,7 +20,3 @@ project_path() {
     [ "$1" = fixture-site ] || return 1
     printf '%s\n' "${SOA_FIXTURE_PROJECT:-}"
 }
-# Optional hooks from real lane files (lib/keys.sh, lib/setup-ai.sh) must not
-# leak into core tests, which test the "hook is absent" path. Tests of the
-# real lane code unset SOA_EXTRA_LIB, so they keep these functions.
-unset -f keys_run_with setup_ai_remove_key
