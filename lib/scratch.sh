@@ -289,6 +289,19 @@ _scratch_reusable() {
     _scratch_lock_take "${SCRATCH_REAL##*/}" s
 }
 
+# scratch_brief_text: the lines of a brief about the chat's test folder. A
+# folder is only promised where one can be made; even then the AI is told to
+# check SOA_SCRATCH first, because making it can still fail as the chat
+# starts. No path is ever built from an empty SOA_SCRATCH.
+scratch_brief_text() {
+    if scratch_supported; then
+        printf '%s\n' '- A test folder is normally made for this chat, and its full path is in SOA_SCRATCH. Check it first (run: printenv SOA_SCRATCH). If it shows a folder, put throwaway test folders, trial clones and downloads there, not in /tmp or the project. If it shows nothing, there is no test folder: ask the person before making test copies anywhere, and never build a path from an empty SOA_SCRATCH.' \
+            '- Never keep work you need in the test folder: the launcher clears it when it is no longer needed. Never delete it yourself. Anything you want to keep goes in the project or the brain.'
+    else
+        printf '%s\n' '- There is no test folder for this chat on this computer, and SOA_SCRATCH is not set. Ask the person before making test copies, trial clones or downloads anywhere, and never build a path from SOA_SCRATCH.'
+    fi
+}
+
 # scratch_enter AI DIR: ONLY inside the chat's own subshell. Makes the test
 # folder (or shares an inherited one), keeps its lock for as long as this
 # process and everything it starts lives, and exports SOA_SCRATCH and TMPDIR.

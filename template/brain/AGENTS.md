@@ -32,8 +32,23 @@ The rules:
    folder. Update that page; do not start a second page for the same project.
 3. **Never store secrets.** No passwords, keys, tokens or private codes in
    any note. Write where a secret is kept, never the secret itself.
-4. **Save notes before finishing.** Nothing is saved automatically. Before you
-   end a session, tell the owner to choose "Save my notes now" in Son of
-   Anton. That saves today's notes on this computer and then offers to send
-   them to GitHub.
+4. **Save notes with `soa save`.** Nothing is saved automatically. After each
+   piece of work (not only at the end), run `soa save "what changed"`. It
+   checks for passwords and keys, saves only the folders above, brings in
+   anything new from GitHub and sends to the place the owner approved. Never
+   run `git commit`, `git push` or `git pull` in this brain yourself. If it
+   says something private-looking was found, tell the owner and do not try
+   to get around it. The owner can also choose "Save my notes now" in Son of
+   Anton, which does the same and asks before sending.
 5. **Say what you changed.** Finish each session with a plain summary.
+
+**Bringing notes together.** If `soa save` says the same note was changed in
+two places, or the owner says "bring my notes together", run
+`soa save --join`. It marks each note in question: the two versions sit
+between a line starting `<<<<<<<` and a line starting `>>>>>>>`, split by a
+line of `=======`. Edit each one so that both sets of changes are kept (never
+leave either side out without asking the owner), take the marker lines out,
+then run `soa save "brought notes together"`. "Finish bringing my notes
+together" means the same: `soa save --join` shows which notes are still
+marked. "Stop bringing my notes together" means `soa save --join --stop`,
+which puts everything back as it was.

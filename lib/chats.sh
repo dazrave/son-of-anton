@@ -57,7 +57,14 @@ _solo_brief() {
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/solo.md" "BRAIN_NAME=$(config_get BRAIN_NAME)" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
-        "BRAIN_DIR=$(brain_dir)" "AI_NAME=$(provider_call "$1" label)" "TODAY=$(date +%Y-%m-%d)"
+        "BRAIN_DIR=$(brain_dir)" "AI_NAME=$(provider_call "$1" label)" "TODAY=$(date +%Y-%m-%d)" "SCRATCH=$(_brief_scratch)"
+}
+
+# The test-folder lines of a brief (lib/scratch.sh), or the plain "no test
+# folder" line when that part of the launcher is not there.
+_brief_scratch() {
+    if declare -F scratch_brief_text >/dev/null; then scratch_brief_text
+    else printf '%s\n' '- There is no test folder for this chat. Ask the person before making test copies anywhere.'; fi
 }
 
 # _chat_go ACTION AI MODEL CHAT_ID PROMPT: record, run, summarise.

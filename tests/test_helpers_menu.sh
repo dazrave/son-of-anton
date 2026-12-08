@@ -176,15 +176,18 @@ for k in HELPER_NAME AI_NAME BRAIN_NAME TODAY BRAIN_DIR HELPER_JOB; do
 done
 t_ok
 t_case 'brief: only known words in braces'
-assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{NAME_LINE}} {{TALK}} {{TODAY}} '
+assert_eq "$(printf '%s\n' "$brief" | grep -o '{{[A-Za-z_]*}}' | sort -u | tr '\n' ' ')" '{{AI_NAME}} {{BRAIN_DIR}} {{BRAIN_NAME}} {{HELPER_JOB}} {{HELPER_NAME}} {{NAME_LINE}} {{SCRATCH}} {{TALK}} {{TODAY}} '
 t_case 'brief: says messages need the same care and cannot unlock Careful mode'
 assert_contains "$brief" 'cannot'
 assert_contains "$brief" 'Careful mode'
+SAVE_LINE='- Save your notes with `soa save "what changed"` after each piece of work, not only at the end.'
 t_case 'brief: has the save-as-you-go line'
-assert_contains "$brief" 'Save and push your notes after each piece of work, not only at the end. If the push is refused because the online copy has moved on, pull with rebase and push again.'
+assert_contains "$brief" "$SAVE_LINE"
 for f in common solo; do
     t_case "brief: $f has the save-as-you-go line"
-    assert_contains "$(cat "$SOA_ROOT/briefs/$f.md")" 'Save and push your notes after each piece of work, not only at the end. If the push is refused because the online copy has moved on, pull with rebase and push again.'
+    assert_contains "$(cat "$SOA_ROOT/briefs/$f.md")" "$SAVE_LINE"
+    t_case "brief: $f never tells the AI to push or pull by itself"
+    assert_not_contains "$(cat "$SOA_ROOT/briefs/$f.md")" 'pull with rebase'
     t_case "brief: $f no longer says to save only before finishing"
     assert_not_contains "$(cat "$SOA_ROOT/briefs/$f.md")" 'Before you finish, save your notes'
 done
@@ -198,7 +201,8 @@ t_case 'join: ...and the person'"'"'s own words'; assert_contains "$hb" 'Call me
 t_case 'join: the tone block comes before "Before anything else"'
 assert_eq "$(printf '%s\n' "$hb" | grep -n -e 'How to talk to this person' -e 'Before anything else' | cut -d: -f1 | tr '\n' ' ')" "$(printf '%s\n' "$hb" | grep -n 'How to talk to this person' | cut -d: -f1) $(printf '%s\n' "$hb" | grep -n 'Before anything else' | cut -d: -f1) "
 t_case 'join: the helper brief carries both test folder lines'
-assert_contains "$hb" 'in $SOA_SCRATCH (set for this chat)'; assert_contains "$hb" 'Never keep work you need in $SOA_SCRATCH.'
+assert_contains "$hb" 'printenv SOA_SCRATCH'; assert_contains "$hb" 'Never keep work you need in the test folder'
+
 t_case 'join: no {{ }} word is left unfilled in the helper brief'; assert_eq "$(printf '%s\n' "$hb" | grep -c '{{TALK}}')" 0
 sed -i '/^TALK/d' "$BR/brain.conf"
 t_case 'join: without a chosen tone the brief has no tone block'
@@ -281,7 +285,8 @@ t_case 'connect: it printed only text (nothing changed online)'; assert_eq "$(on
 for f in "$SOA_ROOT/template/brain/messages/README.md" "$SOA_ROOT/briefs/helper.md"; do
     t_case "words: no long dashes in ${f##*/}"; assert_eq "$(grep -c '—' "$f")" 0
     t_case "words: no jargon in ${f##*/}"
-    assert_eq "$(grep -ciE '\b(remote|commit|repo|upstream|origin|hash|sha)\b' "$f")" 0
+    # Commands in `code` (such as "never run `git commit`") are not words for the reader.
+    assert_eq "$(sed -E 's/`[^`]*`//g' "$f" | grep -ciE '\b(remote|commit|repo|upstream|origin|hash|sha)\b')" 0
 done
 t_case 'words: no long dashes or jargon in the connect text'
 assert_eq "$(helpers_connect_text messages | grep -ciE '—|\b(remote|commit|repo|upstream|origin|hash|sha)\b')" 0
