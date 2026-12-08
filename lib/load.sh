@@ -7,15 +7,31 @@
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
 SOA_CORE_LIBS=(config state ui ui-input ui-intro node providers sessions opinion chats remote self-update setup menu)
-SOA_LANE_LIBS=(keys setup-ai setup-github brain projects pair setup-shortcut talk talk-ui)
+# brain-send is sourced again by setup-github, and keys by setup-ai, so both
+# are listed (and checked) here too. selftest.sh is loaded by bin/soa itself.
+SOA_LANE_LIBS=(keys brain-send setup-ai setup-github brain projects pair setup-shortcut talk talk-ui)
+# The AI files the launcher expects (providers_load reads whatever is in the
+# providers folder, so a missing one would otherwise just vanish from the menu).
+SOA_PROVIDER_FILES=(claude codex gemini grok antigravity)
+
+# Every required file must exist before anything is sourced.
+soa_libs_present() {
+    local name
+    for name in "${SOA_CORE_LIBS[@]}" "${SOA_LANE_LIBS[@]}"; do
+        [ -f "$SOA_ROOT/lib/$name.sh" ] || return 1
+    done
+    for name in "${SOA_PROVIDER_FILES[@]}"; do
+        [ -f "$SOA_ROOT/providers/$name.sh" ] || return 1
+    done
+}
 
 soa_load_libs() {
     local name
+    if ! soa_libs_present; then
+        echo 'Part of Son of Anton is missing. Please run the Son of Anton installer again.' >&2
+        return 1
+    fi
     for name in "${SOA_CORE_LIBS[@]}" "${SOA_LANE_LIBS[@]}"; do
-        if [ ! -f "$SOA_ROOT/lib/$name.sh" ]; then
-            echo 'Part of Son of Anton is missing. Please run the Son of Anton installer again.' >&2
-            return 1
-        fi
         # shellcheck source=/dev/null
         source "$SOA_ROOT/lib/$name.sh" || return 1
     done

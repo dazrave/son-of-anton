@@ -84,12 +84,20 @@ assert_file "$SOA_ROOT/windows/make-icon.py"
 # Windows temp folder, which is outside this test's own temporary folder (and
 # File.Replace does not work on a Linux-side path). So they only run when asked
 # for: SOA_TEST_WINDOWS=1. On a Linux CI machine there is no powershell.exe anyway.
-if [ -n "$PSX" ] && [ -d /mnt/c ] && [ "${SOA_TEST_WINDOWS:-}" != 1 ]; then
-    echo 'note: real PowerShell checks skipped (they write to the Windows temp folder); run with SOA_TEST_WINDOWS=1'
+if [ "${SOA_TEST_WINDOWS:-}" != 1 ]; then
+    echo 'note: the real PowerShell checks are skipped (they write to the Windows temp folder); switch them on with SOA_TEST_WINDOWS=1'
+else
+    # Asked for, so every missing prerequisite is a failure with its reason.
+    t_case 'Windows checks asked for: powershell.exe is on PATH'
+    if [ -n "$PSX" ]; then t_ok; else t_bad 'powershell.exe was not found; run these on WSL, or leave SOA_TEST_WINDOWS unset'; fi
+    t_case 'Windows checks asked for: the Windows drive is mounted at /mnt/c'
+    if [ -d /mnt/c ]; then t_ok; else t_bad '/mnt/c is not there; run these on WSL, or leave SOA_TEST_WINDOWS unset'; fi
 fi
 if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -d /mnt/c ]; then
     base="$(cd /mnt/c && "$PSX" -NoProfile -Command '$env:TEMP' 2>/dev/null | tr -d '\r')"
     wbase="$(wslpath -u "$base" 2>/dev/null)"
+    t_case 'Windows checks asked for: the Windows temp folder could be found'
+    if [ -n "$base" ] && [ -d "$wbase" ]; then t_ok; else t_bad 'asking PowerShell for $env:TEMP gave no usable folder'; fi
     if [ -d "$wbase" ]; then
         work="$wbase/soa-dryrun-$$"
         mkdir -p "$work" && cp "$PS1" "$work/"

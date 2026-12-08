@@ -91,6 +91,44 @@ t_case 'every named library is required: loading stops with the plain line'
 assert_eq "$bad" ''
 t_case 'every named library is required: soa --selftest fails with the same line'
 assert_eq "$badsoa" ''
+# The AI files the launcher expects, and the two files bin/soa loads itself.
+badprov=''
+for name in $(bash -c 'source "$SOA_ROOT/lib/load.sh"; printf "%s\n" "${SOA_PROVIDER_FILES[@]}"'); do
+    mv "$T_TMP/copy/providers/$name.sh" "$T_TMP/copy/$name.away"
+    got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --selftest 2>&1 >/dev/null)"; rc=$?
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badprov+=" $name"
+    mv "$T_TMP/copy/$name.away" "$T_TMP/copy/providers/$name.sh"
+done
+t_case 'every AI file the launcher expects is required: soa --selftest fails with the same line'
+assert_eq "$badprov" ''
+badbin=''
+for name in load selftest; do
+    mv "$T_TMP/copy/lib/$name.sh" "$T_TMP/copy/$name.away"
+    got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --selftest 2>&1)"; rc=$?
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badbin+=" $name[$got]"
+    mv "$T_TMP/copy/$name.away" "$T_TMP/copy/lib/$name.sh"
+done
+t_case 'load.sh and selftest.sh missing: exactly the one plain line, no "No such file", non-zero'
+assert_eq "$badbin" ''
+t_case 'brain-send.sh (loaded indirectly) is in the required list'
+bash -c 'source "$SOA_ROOT/lib/load.sh"; printf "%s\n" "${SOA_LANE_LIBS[@]}"' | grep -qx brain-send; assert_rc $? 0
+
+# A file added to lib/ later cannot be forgotten: each one is required by the
+# lists in load.sh, loaded by bin/soa itself (load, selftest), or named in the
+# allow-list below. The allow-list is for files that are deliberately optional;
+# it is expected to stay empty.
+OPTIONAL_LIBS=()
+listed=" $(bash -c 'source "$SOA_ROOT/lib/load.sh"; echo "${SOA_CORE_LIBS[@]} ${SOA_LANE_LIBS[@]}"') load selftest ${OPTIONAL_LIBS[*]:-} "
+unlisted=''
+for f in "$SOA_ROOT"/lib/*.sh; do
+    n="$(basename "$f" .sh)"
+    case "$listed" in *" $n "*) ;; *) unlisted+=" $n" ;; esac
+done
+t_case 'every file in lib/ is required by load.sh, loaded by bin/soa, or on the (empty) optional list'
+assert_eq "$unlisted" ''
+t_case 'the optional list is empty'
+assert_eq "${#OPTIONAL_LIBS[@]}" 0
+
 t_case 'the loop really covered the libraries (not an empty list)'
 [ "$count" -ge 20 ] && t_ok || t_bad "only $count"
 t_case 'with nothing missing the copy loads and passes its self-check'

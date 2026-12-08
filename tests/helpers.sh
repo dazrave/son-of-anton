@@ -39,6 +39,19 @@ t_sandbox() {
     cp "$SOA_ROOT/providers/claude.sh" "$SOA_ROOT/providers/codex.sh" "$T_TMP/providers/"
     export SOA_PROVIDERS_DIR="$T_TMP/providers"
     export SOA_EXTRA_LIB="$TESTS_DIR/fixtures/lanes.sh"
+    # Before: nothing here touched git's own settings, so GIT_DIR, GIT_WORK_TREE,
+    # GIT_INDEX_FILE, GIT_CONFIG_GLOBAL and friends set on the machine running
+    # the tests stayed live (a test's git write could land in a real repository,
+    # and the system git config was still read). Now every variable that moves
+    # where git reads or writes is cleared, the global config is a file inside
+    # the sandbox and the system config is switched off.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_CONFIG GIT_CONFIG_SYSTEM \
+        GIT_CONFIG_PARAMETERS GIT_PREFIX GIT_INDEX_VERSION GIT_REPLACE_REF_BASE GIT_QUARANTINE_PATH
+    local _gv
+    for _gv in $(compgen -v | grep -E '^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)$'); do unset "$_gv"; done
+    export GIT_CONFIG_GLOBAL="$T_TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
+    : >"$GIT_CONFIG_GLOBAL"
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
     export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
     : >"$STUB_LOG"

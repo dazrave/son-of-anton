@@ -32,6 +32,10 @@ Usage: soa [option]
 EOF
 }
 
+if [ ! -f "$SOA_ROOT/lib/load.sh" ]; then
+    echo 'Part of Son of Anton is missing. Please run the Son of Anton installer again.' >&2
+    exit 1
+fi
 # shellcheck source=lib/load.sh
 source "$SOA_ROOT/lib/load.sh" || { echo 'Son of Anton could not load its files.' >&2; exit 1; }
 if [ ! -f "$SOA_ROOT/lib/selftest.sh" ]; then

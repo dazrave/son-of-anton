@@ -31,6 +31,17 @@ git -C "$work" -c user.name=t -c user.email=t@example.invalid commit -qm 'workin
 git clone -q --bare "$work" "$T_TMP/origin.git"
 : >"$T_TMP/answers"
 
+# A recording mktemp, first on PATH for every subprocess below: it makes the
+# real one do the work and logs the path that came back. Created here, in the
+# test's own bin folder, and only if nothing is there.
+REAL_MKTEMP="$(command -v mktemp)"
+MKTEMP_LOG="$T_TMP/mktemp.log"
+: >"$MKTEMP_LOG"
+if [ ! -e "$T_TMP/bin/mktemp" ] && [ ! -L "$T_TMP/bin/mktemp" ]; then
+    printf '#!/bin/sh\nout="$("%s" "$@")" || exit $?\nprintf "%%s\\n" "$out" >>"%s"\nprintf "%%s\\n" "$out"\n' "$REAL_MKTEMP" "$MKTEMP_LOG" >"$T_TMP/bin/mktemp"
+    chmod +x "$T_TMP/bin/mktemp"
+fi
+
 # What this project's temporary files are called in the SYSTEM temp folder
 # (mktemp default names and the chat-build file). Nothing of ours may appear
 # there: every subprocess below gets TMPDIR inside the sandbox.
@@ -202,31 +213,42 @@ assert_rc "$IRC" 2
 
 # ---- a missing launcher file: refused, self-check fails, installer check flags it
 # (and a re-run repairs it). Done on the installed copy, inside the temp home.
-rm -f "$DATA/lib/setup-shortcut.sh"
-t_case 'a missing library: the launcher refuses to start with one plain line'
-out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" --no-update </dev/null 2>&1)"
-rc=$?
-assert_eq "$out" 'Part of Son of Anton is missing. Please run the Son of Anton installer again.'
-assert_rc "$rc" 1
-t_case 'a missing library: soa --selftest fails'
-env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest >/dev/null 2>&1
-assert_rc $? 1
-t_case 'a missing library: install.sh --check reports a damaged copy'
-run_install --check
-assert_rc "$IRC" 1
-assert_contains "$IO" 'Son of Anton is not installed here, or its copy is damaged.'
-assert_contains "$IO" 'Run the installer again to repair it.'
-t_case 'a missing library: running the installer again repairs it'
-run_install --yes --no-start
-assert_rc "$IRC" 0
-if [ -f "$DATA/lib/setup-shortcut.sh" ]; then t_ok; else t_bad 'the file did not come back'; fi
-run_install --check
-assert_rc "$IRC" 0
+# lib/setup-shortcut.sh is a lane file, lib/brain-send.sh is loaded indirectly
+# (by setup-github.sh), lib/load.sh is the loader itself, providers/gemini.sh
+# is an AI file the launcher expects.
+WANT='Part of Son of Anton is missing. Please run the Son of Anton installer again.'
+for rel in lib/setup-shortcut.sh lib/brain-send.sh lib/load.sh lib/selftest.sh providers/gemini.sh; do
+    rm -f "$DATA/$rel"
+    t_case "missing $rel: the launcher refuses to start with exactly one plain line"
+    out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" --no-update </dev/null 2>&1)"
+    rc=$?
+    assert_eq "$out" "$WANT"
+    assert_rc "$rc" 1
+    t_case "missing $rel: soa --selftest fails"
+    env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest >/dev/null 2>&1
+    assert_rc $? 1
+    t_case "missing $rel: install.sh --check reports a damaged copy"
+    run_install --check
+    assert_rc "$IRC" 1
+    assert_contains "$IO" 'Son of Anton is not installed here, or its copy is damaged.'
+    assert_contains "$IO" 'Run the installer again to repair it.'
+    t_case "missing $rel: running the installer again repairs it"
+    run_install --yes --no-start
+    assert_rc "$IRC" 0
+    if [ -f "$DATA/$rel" ]; then t_ok; else t_bad 'the file did not come back'; fi
+    run_install --check
+    assert_rc "$IRC" 0
+done
 
 # ---- temporary files stay in the sandbox -----------------------------------
 t_case 'the self-check really uses TMPDIR (it cannot run when that folder is missing)'
 env -i HOME="$HOME" TMPDIR="$T_TMP/no-such-folder" PATH="$T_TMP/bin:$T_TMP/sys" "$LINK" --selftest >/dev/null 2>&1
 assert_rc $? 1
+t_case 'every temporary file or folder the installer and launcher asked for was made inside the sandbox'
+logged="$(wc -l <"$MKTEMP_LOG" | tr -d ' ')"
+[ "$logged" -ge 3 ] && t_ok || t_bad "only $logged were recorded (the shim is not on the path?)"
+outside="$(grep -vc "^$T_TMP/" "$MKTEMP_LOG")"
+assert_eq "$outside" 0
 t_case 'nothing of this project was left in the system temp folder during this test'
 assert_eq "$(sys_temp_list)" "$TEMP_BEFORE"
 
