@@ -54,10 +54,12 @@ _tidy_list() {
 
 _tidy_left_alone() {
     local ws
+    scratch_scan_begin
     for ws in "${SCRATCH_PATHS[@]}"; do
         scratch_check "$ws" && continue
         ui_note "  Left alone: ${ws##*/} ($SCRATCH_WHY)"
     done
+    scratch_scan_end
 }
 
 _tidy_finish() {
@@ -85,7 +87,9 @@ tidy_clear_old() {
 tidy_clear_all() {
     local ws
     local -a todo=()
+    scratch_scan_begin
     for ws in "${SCRATCH_PATHS[@]}"; do scratch_check "$ws" && todo+=("$ws"); done
+    scratch_scan_end
     if [ "${#todo[@]}" -eq 0 ]; then ui_note 'No test folders are free to clear.'; _tidy_left_alone; return 0; fi
     ui_say 'These test folders are not in use:'
     _tidy_list "${todo[@]}"

@@ -70,7 +70,22 @@ _scratch_marker_get() {
     return 1
 }
 
-# scratch_basis_epoch PATH: when the chat ended, else when it began, else now.
+# scratch_ended_epoch PATH: when the chat ended, from its stamp. Status 1 when
+# there is no stamp: eligibility to clear is only ever measured from this.
+scratch_ended_epoch() {
+    local v
+    v="$(_scratch_marker_get "$1/.soa-ended" ended 2>/dev/null)"
+    [[ "$v" =~ ^[0-9]+$ ]] || return 1
+    printf '%s\n' "$v"
+}
+
+# scratch_stamp_ended PATH: write the ended stamp (now) unless one exists.
+# Noclobber means a link or an existing file is never written through.
+scratch_stamp_ended() {
+    ( set -C; printf 'ended=%s\n' "$(_scratch_now)" >"$1/.soa-ended" ) 2>/dev/null
+}
+
+# scratch_basis_epoch PATH: for showing an age only: ended, else began, else now.
 scratch_basis_epoch() {
     local ws="$1" v
     v="$(_scratch_marker_get "$ws/.soa-ended" ended 2>/dev/null)"
@@ -105,15 +120,17 @@ _scratch_structure() {
     return 0
 }
 
-# Try to take a test folder's chat lock without waiting. Status 1 = held.
+# Try to take a test folder's lock without waiting. MODE x (default) is the
+# exclusive lock tidy needs; s is the shared lock every chat keeps, so the
+# folder is in use while any one of them lives. Status 1 = could not take it.
 _scratch_lock_take() {
-    local name="$1" root lockdir
+    local name="$1" mode="${2:-x}" root lockdir
     root="$(resolve_path "$(scratch_root)")" || return 1
     lockdir="$root/.locks"
     if [ -L "$lockdir" ]; then return 1; fi
     (umask 077; mkdir -p -- "$lockdir") 2>/dev/null || return 1
     exec {SCRATCH_LOCK_FD}>>"$lockdir/$name.lock" 2>/dev/null || return 1
-    if ! flock -n "$SCRATCH_LOCK_FD"; then
+    if ! flock "-${mode}n" "$SCRATCH_LOCK_FD"; then
         exec {SCRATCH_LOCK_FD}>&-
         SCRATCH_LOCK_FD=''
         return 1
@@ -126,17 +143,45 @@ _scratch_lock_drop() {
     SCRATCH_LOCK_FD=''
 }
 
-# Does any process of this user have its current folder inside DIR?
+# _scratch_cwd_scan: SCRATCH_CWD_LIST = the current folder of every process
+# we can see. Time-limited. Status 1 on a timeout, an error or an empty scan.
+_scratch_cwd_scan() {
+    local out rc
+    SCRATCH_CWD_LIST=''
+    [ -d /proc/self ] || return 1
+    out="$(timeout "${SCRATCH_SCAN_WAIT:-5}" find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -printf "%l\n" 2>/dev/null)"
+    rc=$?
+    [ "$rc" -lt 124 ] || return 1
+    # This very process always has a current folder; none means a failed scan.
+    [ -n "$out" ] || return 1
+    SCRATCH_CWD_LIST="$out"
+}
+
+# scratch_scan_begin / scratch_scan_end: a planning pass scans once and every
+# check in it reuses the list. Removal never uses it: it scans afresh.
+scratch_scan_begin() {
+    SCRATCH_PASS_BAD=0
+    _scratch_cwd_scan || SCRATCH_PASS_BAD=1
+    SCRATCH_PASS_CWDS="$SCRATCH_CWD_LIST"
+    SCRATCH_PASS=1
+}
+
+scratch_scan_end() { SCRATCH_PASS=0; SCRATCH_PASS_CWDS=''; SCRATCH_PASS_BAD=0; }
+
+# Does any process of this user have its current folder inside DIR? A scan
+# that failed or timed out counts as yes.
 _scratch_cwd_inside() {
-    local dir="$1" cwd n=0
-    [ -d /proc/self ] || return 0
+    local dir="$1" cwd list
+    if [ "${SCRATCH_PASS:-0}" = 1 ]; then
+        [ "${SCRATCH_PASS_BAD:-0}" = 0 ] || return 0
+        list="$SCRATCH_PASS_CWDS"
+    else
+        _scratch_cwd_scan || return 0
+        list="$SCRATCH_CWD_LIST"
+    fi
     while IFS= read -r cwd; do
-        n=$((n + 1))
         path_inside "$cwd" "$dir" && return 0
-    done < <(find /proc -maxdepth 2 -path "/proc/[0-9]*/cwd" -printf "%l\n" 2>/dev/null)
-    # This very process always has a current folder; seeing none means the
-    # scan did not work, so say "in use" rather than guess.
-    [ "$n" -gt 0 ] || return 0
+    done <<<"$list"
     return 1
 }
 
@@ -169,14 +214,26 @@ _scratch_drop_why() { _scratch_lock_drop; SCRATCH_WHY="$1"; }
 
 # ---- the one function that removes (rules 6 and 7) -------------------------
 
+# Remove NAME from ROOT without looking either up a second time: step into
+# the checked root, confirm it is still that folder, then remove "./NAME".
+_scratch_rm_anchored() {
+    local root="$1" name="$2"
+    (
+        cd -P -- "$root" 2>/dev/null || exit 1
+        [ "$(pwd -P)" = "$root" ] || exit 1
+        [ -d "./$name" ] && [ ! -L "./$name" ] || exit 1
+        rm -rf --one-file-system -- "./$name" || exit 1
+        rm -f -- "./.locks/$name.lock"
+    )
+}
+
 _scratch_remove_locked() {
-    local real lockfile rc
+    local SCRATCH_PASS=0 real rc
     scratch_check "$1" hold || return 1
     real="$SCRATCH_REAL"
-    lockfile="${real%/*}/.locks/${real##*/}.lock"
-    rm -rf --one-file-system -- "$real"
+    if [ -n "${SCRATCH_HOOK_AFTER_CHECK:-}" ] && declare -F "$SCRATCH_HOOK_AFTER_CHECK" >/dev/null; then "$SCRATCH_HOOK_AFTER_CHECK"; fi
+    _scratch_rm_anchored "${real%/*}" "${real##*/}"
     rc=$?
-    [ "$rc" -ne 0 ] || rm -f -- "$lockfile"
     _scratch_lock_drop
     [ "$rc" -eq 0 ] || SCRATCH_WHY='some files could not be removed'
     return "$rc"
@@ -207,7 +264,10 @@ _scratch_marker_write() {
 _scratch_reusable() {
     _scratch_structure "$1" || return 1
     if _scratch_lock_take "${SCRATCH_REAL##*/}"; then _scratch_lock_drop; return 1; fi
-    [ -d "$SCRATCH_REAL/tmp" ]
+    [ -d "$SCRATCH_REAL/tmp" ] || return 1
+    # Held by a chat: join it with a shared lock of our own, kept for as long
+    # as this process lives, so the folder stays in use after the first chat.
+    _scratch_lock_take "${SCRATCH_REAL##*/}" s
 }
 
 # scratch_enter AI DIR: ONLY inside the chat's own subshell. Makes the test
@@ -227,7 +287,7 @@ scratch_enter() {
     name="$(printf '%(%Y%m%d-%H%M%S)T' -1)-$BASHPID"
     ws="$root/$name"
     # The lock comes first, so a cleanup can never see a folder with no owner.
-    _scratch_lock_take "$name" || { _scratch_say_failed; return 0; }
+    _scratch_lock_take "$name" s || { _scratch_say_failed; return 0; }
     if ! (umask 077; mkdir -- "$ws" && mkdir -- "$ws/tmp") 2>/dev/null \
         || ! (umask 077; _scratch_marker_write "$ws" "$ai" "$dir" "$BASHPID") 2>/dev/null; then
         _scratch_say_failed
@@ -265,11 +325,23 @@ scratch_du_kb() {
     printf '%s\n' "$out"
 }
 
-# Nothing in the folder but the marker and an empty tmp folder.
+# Empty means: the top level holds only the marker (and the ended stamp) and
+# a tmp folder with no entries at all. Decided by globs, never by walking in.
 _scratch_is_empty() {
-    local extra
-    extra="$(find "$1" -mindepth 1 ! -name .soa-scratch ! -path "$1/tmp" 2>/dev/null | head -n 1)"
-    [ -z "$extra" ]
+    (
+        shopt -s dotglob nullglob
+        cd -P -- "$1" 2>/dev/null || exit 1
+        local e
+        for e in *; do
+            case "$e" in
+                .soa-scratch|.soa-ended) ;;
+                tmp) [ -d tmp ] && [ ! -L tmp ] || exit 1 ;;
+                *) exit 1 ;;
+            esac
+        done
+        local -a inner=(tmp/*)
+        [ "${#inner[@]}" -eq 0 ]
+    )
 }
 
 # This launcher's folders that have not been marked as ended.
@@ -296,7 +368,7 @@ scratch_chat_ended() {
         [ -n "$ws" ] || continue
         if _scratch_lock_take "${ws##*/}"; then _scratch_lock_drop; else continue; fi
         if _scratch_is_empty "$ws"; then scratch_remove "$ws"; continue; fi
-        printf 'ended=%s\n' "$(_scratch_now)" >"$ws/.soa-ended" 2>/dev/null
+        scratch_stamp_ended "$ws"
         kb="$(scratch_du_kb "$ws")" || continue
         [ "$kb" -gt "$big" ] || continue
         ui_confirm "This chat left $(size_human "$kb") of test files. Clear them now?" n || continue

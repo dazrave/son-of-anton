@@ -28,7 +28,7 @@ mkws() {
 
 # hold_lock NAME: another process holds the chat lock until released.
 hold_lock() {
-    ( exec {fd}>>"$root/.locks/$1.lock"; flock -n "$fd" || exit 1; : >"$T_TMP/held.$1"; exec sleep 60 ) &
+    ( exec {fd}>>"$root/.locks/$1.lock"; flock -s -n "$fd" || exit 1; : >"$T_TMP/held.$1"; exec sleep 60 ) &
     T_HOLDERS+=("$!")
     t_wait_for test -e "$T_TMP/held.$1"
 }
@@ -63,7 +63,7 @@ printf 'x\n' >"$other/real/.soa-scratch"
 ln -s "$other/real" "$root/$N1"
 scratch_remove "$root/$N1"
 rc=$?
-if [ "$rc" -ne 0 ] && [ -f "$other/real/keep" ] && [ -L "$root/$N1" ]; then t_ok; else t_bad "rc=$rc"; fi
+if [ "$rc" -ne 0 ] && [ -f "$other/real/keep" ] && [ -L "$root/$N1" ] && [ "$SCRATCH_WHY" = 'is a link or not a folder' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
 rm -f "$root/$N1"
 
 t_case 'rule 2: a root that is a link is refused and the real folder survives'
@@ -93,7 +93,7 @@ mkdir -p "$root/$N1/$N2/tmp"
 printf 'x\n' >"$root/$N1/$N2/.soa-scratch"
 scratch_remove "$root/$N1/$N2"
 rc=$?
-if [ "$rc" -ne 0 ] && [ -d "$root/$N1/$N2" ]; then t_ok; else t_bad "rc=$rc"; fi
+if [ "$rc" -ne 0 ] && [ -d "$root/$N1/$N2" ] && [ "$SCRATCH_WHY" = 'not inside the test folder area' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
 
 t_case 'rule 1: a well named folder outside the root is refused'
 mkdir -p "$HOME/Work/$N2/tmp"
@@ -101,7 +101,7 @@ printf 'x\n' >"$HOME/Work/$N2/.soa-scratch"
 printf 'mine\n' >"$HOME/Work/$N2/work.txt"
 scratch_remove "$HOME/Work/$N2"
 rc=$?
-if [ "$rc" -ne 0 ] && [ -f "$HOME/Work/$N2/work.txt" ]; then t_ok; else t_bad "rc=$rc"; fi
+if [ "$rc" -ne 0 ] && [ -f "$HOME/Work/$N2/work.txt" ] && [ "$SCRATCH_WHY" = 'not inside the test folder area' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
 
 t_case 'rule 1: a path that climbs out with .. is refused'
 scratch_remove "$root/$N1/../$N1/.."
@@ -231,6 +231,41 @@ if [ "$rc" -eq 75 ] && [ -f "$root/$N1/file" ] && [ "$SCRATCH_WHY" = 'another cl
 release_holders
 clear_ws
 
+t_case 'item 1: swapping the root for a link after the check deletes nothing outside'
+mkws "$N1"
+outside="$T_TMP/outside-root"
+mkdir -p "$outside/$N1/tmp"
+printf 'x\n' >"$outside/$N1/.soa-scratch"
+printf 'keep\n' >"$outside/$N1/file"
+swap_root() { mv "$root" "$root.moved" && ln -s "$outside" "$root"; }
+SCRATCH_HOOK_AFTER_CHECK=swap_root scratch_remove "$root/$N1"
+rc=$?
+rm -f "$root"
+mv "$root.moved" "$root"
+if [ "$rc" -ne 0 ] && [ -f "$outside/$N1/file" ] && [ -f "$root/$N1/file" ]; then t_ok; else t_bad "rc=$rc outside=$([ -f "$outside/$N1/file" ] && echo kept || echo DELETED)"; fi
+clear_ws
+
+# item 2: a second opinion that shares a folder keeps it in use
+t_case 'item 2: with the main chat gone, a sharing second opinion still keeps the folder in use'
+rm -f "$T_TMP/main.ws" "$T_TMP/second.up"
+chat_dir="$T_TMP/project"; mkdir -p "$chat_dir"
+( scratch_enter claude "$chat_dir"; printf '%s' "$SOA_SCRATCH" >"$T_TMP/main.ws"; exec sleep 60 ) &
+main_pid=$!
+t_wait_for test -s "$T_TMP/main.ws"
+share_ws="$(cat "$T_TMP/main.ws")"
+( export SOA_SCRATCH="$share_ws"; scratch_enter claude "$chat_dir"; : >"$T_TMP/second.up"; exec sleep 60 ) &
+second_pid=$!
+t_wait_for test -e "$T_TMP/second.up"
+kill "$main_pid"; wait "$main_pid" 2>/dev/null
+scratch_remove "$share_ws"
+rc=$?
+if [ "$rc" -ne 0 ] && [ -d "$share_ws" ] && [ "$SCRATCH_WHY" = 'still in use by a chat' ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
+t_case 'item 2: when the second opinion ends too, the folder is cleared'
+kill "$second_pid"; wait "$second_pid" 2>/dev/null
+scratch_remove "$share_ws"
+rc=$?
+if [ "$rc" -eq 0 ] && [ ! -d "$share_ws" ]; then t_ok; else t_bad "rc=$rc why=$SCRATCH_WHY"; fi
+
 # ---- making one for a chat ---------------------------------------------------
 
 stubcmd="$T_TMP/chatcmd.sh"
@@ -238,6 +273,7 @@ cat >"$stubcmd" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n%s\n' "${SOA_SCRATCH:-}" "${TMPDIR:-}" >"$SEEN"
 if [ -n "${WAIT_FOR:-}" ]; then while [ ! -e "$WAIT_FOR" ]; do sleep 0.05; done; fi
+if [ -n "${TMP_MARK:-}" ]; then printf 'data\n' >"$SOA_SCRATCH/tmp/.soa-scratch"; fi
 if [ -n "${WRITE_KB:-}" ]; then head -c "$((WRITE_KB * 1024))" /dev/zero >"$SOA_SCRATCH/big.bin"; fi
 exit 0
 EOF
@@ -317,6 +353,13 @@ run_chat
 scratch_chat_ended
 assert_eq "$(count_ws)" '0'
 
+t_case 'item 5: a marker-named file deeper inside means the folder is not empty'
+TMP_MARK=1 run_chat
+scratch_chat_ended
+ws="$(first_ws)"
+if [ -f "$ws/tmp/.soa-scratch" ] && grep -q '^ended=[0-9]' "$ws/.soa-ended"; then t_ok; else t_bad 'removed or not stamped'; fi
+clear_ws
+
 t_case 'chat end: a folder with files stays and gets an ended stamp'
 WRITE_KB=2 run_chat
 scratch_chat_ended
@@ -358,13 +401,30 @@ ws="$(sed -n 1p "$SEEN")"
 : >"$T_TMP/go"
 wait "$chat_bg"
 
-t_case 'a failed workspace does not stop the chat'
-chmod 500 "$root" 2>/dev/null
-rm -f "$SEEN"
-run_chat 2>/dev/null
+t_case 'item 6: a stalled scan of running programs counts as in use and returns promptly'
+mkws "$N1"
+printf '#!/usr/bin/env bash\nexec sleep 30\n' >"$T_TMP/bin/find"
+chmod +x "$T_TMP/bin/find"
+hash -r
+start=$SECONDS
+SCRATCH_SCAN_WAIT=1 scratch_check "$root/$N1"
 rc=$?
-chmod 700 "$root"
-[ "$rc" -eq 0 ] && [ -f "$SEEN" ] && t_ok || t_bad "rc=$rc"
+why="$SCRATCH_WHY"
+elapsed=$((SECONDS - start))
+rm -f "$T_TMP/bin/find"
+hash -r
+if [ "$rc" -ne 0 ] && [ "$why" = 'still in use by a program' ] && [ "$elapsed" -lt 5 ]; then t_ok; else t_bad "rc=$rc why=$why took ${elapsed}s"; fi
+clear_ws
+
+t_case 'item 7: when the test folder area cannot be made the chat still runs, with no SOA_SCRATCH or test TMPDIR'
+mkdir -p "$T_TMP/cache3"
+printf 'in the way\n' >"$T_TMP/cache3/son-of-anton"
+rm -f "$SEEN"
+XDG_CACHE_HOME="$T_TMP/cache3" run_chat 2>/dev/null
+rc=$?
+seen_ws="$(sed -n 1p "$SEEN" 2>/dev/null)"
+seen_tmp="$(sed -n 2p "$SEEN" 2>/dev/null)"
+if [ "$rc" -eq 0 ] && [ -f "$SEEN" ] && [ -z "$seen_ws" ] && [ "$seen_tmp" = "$env_before_tmp" ]; then t_ok; else t_bad "rc=$rc ws=[$seen_ws] tmp=[$seen_tmp]"; fi
 
 release_holders
 t_finish

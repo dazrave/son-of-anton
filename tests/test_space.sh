@@ -32,7 +32,7 @@ mkws() {
 }
 
 hold_lock() {
-    ( exec {fd}>>"$root/.locks/$1.lock"; flock -n "$fd" || exit 1; : >"$T_TMP/held.$1"; exec sleep 60 ) &
+    ( exec {fd}>>"$root/.locks/$1.lock"; flock -s -n "$fd" || exit 1; : >"$T_TMP/held.$1"; exec sleep 60 ) &
     T_HOLDERS+=("$!")
     t_wait_for test -e "$T_TMP/held.$1"
 }
@@ -155,6 +155,55 @@ names=''; for p in "${SPACE_PLAN[@]}"; do names+="${p##*/} "; done
 assert_eq "$names" "$A $B $D "
 release_holders
 config_set SCRATCH_CAP_GB 5
+
+# mkws_made NAME CREATED_DAYS_AGO SIZE_KB: made long ago, never stamped as ended.
+mkws_unstamped() {
+    mkdir -p "$root/$1/tmp"
+    printf 'created=%s\nai=x\nproject=/x\npid=1\nlauncher=1\n' $((SOA_NOW - $2 * DAY)) >"$root/$1/.soa-scratch"
+    printf '%s\t%s\t%s\n' "$1" "$3" "$SOA_NOW" >>"$(space_cache_file)"
+}
+
+t_case 'item 3: an idle folder with no ended stamp is not eligible, and is stamped now'
+reset_ws; config_set SCRATCH_CAP_GB 5
+mkws_unstamped $A 10 $((1 * GB))
+space_cache_load
+space_plan
+if [ "${#SPACE_PLAN[@]}" -eq 0 ] && [ "$(_scratch_marker_get "$root/$A/.soa-ended" ended)" = "$SOA_NOW" ]; then t_ok; else t_bad "plan=${#SPACE_PLAN[@]} stamp=$(cat "$root/$A/.soa-ended" 2>&1)"; fi
+t_case 'item 3: a later pass more than 7 days on clears it'
+SOA_NOW=$((SOA_NOW + 8 * DAY)) space_plan
+assert_eq "${SPACE_PLAN[*]##*/}" "$A"
+t_case 'item 3: a stamp that is a link is not written through'
+reset_ws
+mkws_unstamped $B 10 100
+mkdir -p "$T_TMP/elsewhere"
+ln -s "$T_TMP/elsewhere/target" "$root/$B/.soa-ended"
+space_plan
+[ ! -e "$T_TMP/elsewhere/target" ] && t_ok || t_bad 'wrote through a link'
+
+t_case 'item 4: over the cap, the one that ended first goes first, not the one named first'
+reset_ws; config_set SCRATCH_CAP_GB 1
+mkws $A 1 $((1 * GB)); mkws $B 3 $((1 * GB)); mkws $C 2 $((1 * GB))
+space_cache_load
+space_plan
+names=''; for p in "${SPACE_PLAN[@]}"; do names+="${p##*/} "; done
+assert_eq "$names" "$B $C "
+config_set SCRATCH_CAP_GB 5
+
+t_case 'item 6: planning scans running programs once, and each removal scans afresh'
+reset_ws
+mkws $A 30 100; mkws $B 20 100; mkws $C 10 100
+space_cache_load
+printf '#!/usr/bin/env bash\nprintf "x\\n" >>"%s/find.log"\nexec /usr/bin/find "$@"\n' "$T_TMP" >"$T_TMP/bin/find"
+chmod +x "$T_TMP/bin/find"
+hash -r
+rm -f "$T_TMP/find.log"
+space_plan
+plan_scans="$(grep -c . "$T_TMP/find.log")"
+space_clear "${SPACE_PLAN[@]}"
+total_scans="$(grep -c . "$T_TMP/find.log")"
+rm -f "$T_TMP/bin/find"
+hash -r
+assert_eq "$plan_scans $total_scans" "1 4"
 
 # ---- the launch check -------------------------------------------------------
 

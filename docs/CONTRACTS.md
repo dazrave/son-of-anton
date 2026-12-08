@@ -807,16 +807,16 @@ written. The chat's lock lives outside the folder in `scratch/.locks/<name>.lock
 | `size_human KB` | "3.4 GB", "120 MB", "under 1 MB". The only size formatter. |
 | `space_launch_check` | Called from `soa_start` before the menu: low-space line, background measure, the once-a-day question or automatic clear. Reads only the cache. |
 | `space_df`, `space_is_low` | Free space on the home folder (`SPACE_FREE_KB`, `SPACE_TOTAL_KB`); low = under 5 GB or 5%. |
-| `space_plan` | `SPACE_PLAN` = what a tidy-up would clear: ended over 7 days ago, then the oldest others while over the cap; never anything in use. |
+| `space_plan` | `SPACE_PLAN` = what a tidy-up would clear: ended over 7 days ago (measured only from the ended stamp; an idle folder with none is stamped now and left for a later pass), then the others that ended earliest while over the cap; never anything in use. |
 | `tidy_menu` | Settings, "Tidy up". `tidy_report` is the report-only "What else is using space". |
 
 **Deletion rules** (all of them, every time, fail closed): only a direct child
 of the root; root is not a link; child is a real folder (not a link) whose
 resolved parent equals the resolved root and whose name matches
 `^[0-9]{8}-[0-9]{6}-[0-9]+$`; it holds `.soa-scratch` as a regular file owned
-by this user; the chat lock can be taken without waiting; no process of this
+by this user; no chat holds the folder (each chat and each second opinion sharing it keeps a shared lock, tidy needs the exclusive lock without waiting); the scan of running programs is time-limited and a failure counts as in use; no process of this
 user has its current folder inside; no mount point lies inside; removal runs
-under the `tidy` lock with a full, absolute, resolved path; nothing outside
+under the `tidy` lock, stepping into the checked root and removing `./NAME` so the path is never looked up twice; nothing outside
 the root (a project, the brain, `/tmp`, a worktree) is ever deleted. The
 checks need `flock` and `/proc`; without them no folder is made and none is
 cleared.

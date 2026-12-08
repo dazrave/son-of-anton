@@ -109,23 +109,33 @@ space_measure_bg() {
 
 # ---- what may be cleared ---------------------------------------------------
 
-# space_plan: SPACE_PLAN = what a tidy-up would clear (oldest first), and
-# SPACE_PLAN_KB its size. Everything ended over 7 days ago, then, when the
-# total is still over the cap, the oldest of the rest that are not in use.
-# SPACE_OLD_KB is the part that is old enough. Uses the cached sizes.
+# space_plan: SPACE_PLAN = what a tidy-up would clear, and SPACE_PLAN_KB its
+# size. Only chats that ended over 7 days ago (measured from the ended stamp),
+# then, while the total is still over the cap, the others that ended earliest.
+# A folder that is idle but has no stamp is stamped now and left for a later
+# pass. Never anything in use. Scans running programs once for the whole pass.
 space_plan() {
-    local ws kb total=0 cutoff cap left basis
-    local -a old=() rest=()
+    local ws kb total=0 cutoff cap left ended line
+    local -a entries=() sorted=() old=() rest=()
     SPACE_PLAN=() SPACE_PLAN_KB=0 SPACE_OLD_KB=0 SPACE_TOTAL_HELD_KB=0
     cutoff=$(( $(_scratch_now) - SPACE_OLD_DAYS * 86400 ))
     cap="$(space_cap_kb)"
     scratch_list
+    scratch_scan_begin
     for ws in "${SCRATCH_PATHS[@]}"; do
         kb="$(space_size_kb "$ws")"
         total=$((total + ${kb:-0}))
         scratch_check "$ws" || continue
-        basis="$(scratch_basis_epoch "$ws")"
-        if [ "$basis" -lt "$cutoff" ]; then old+=("$ws"); else rest+=("$ws"); fi
+        if ! ended="$(scratch_ended_epoch "$ws")"; then scratch_stamp_ended "$ws"; continue; fi
+        entries+=("$ended"$'\t'"$ws")
+    done
+    scratch_scan_end
+    if [ "${#entries[@]}" -gt 0 ]; then
+        mapfile -t sorted < <(printf '%s\n' "${entries[@]}" | sort -t $'\t' -k1,1n -s)
+    fi
+    for line in "${sorted[@]}"; do
+        ws="${line#*$'\t'}"
+        if [ "${line%%$'\t'*}" -lt "$cutoff" ]; then old+=("$ws"); else rest+=("$ws"); fi
     done
     SPACE_TOTAL_HELD_KB="$total"
     left="$total"
@@ -147,13 +157,15 @@ space_plan() {
 # Cheap test on the cache alone: over the cap, or more than 1 GB old enough
 # to clear (before any in-use check; space_plan applies those).
 space_worth_a_look() {
-    local ws kb total=0 oldkb=0 cutoff
+    local ws kb total=0 oldkb=0 cutoff ended
     cutoff=$(( $(_scratch_now) - SPACE_OLD_DAYS * 86400 ))
     scratch_list
     for ws in "${SCRATCH_PATHS[@]}"; do
         kb="$(space_size_kb "$ws")"
         total=$((total + ${kb:-0}))
-        [ "$(scratch_basis_epoch "$ws")" -lt "$cutoff" ] && oldkb=$((oldkb + ${kb:-0}))
+        # No stamp yet counts as "maybe old", so a pass runs and stamps it.
+        ended="$(scratch_ended_epoch "$ws")" || ended=0
+        [ "$ended" -lt "$cutoff" ] && oldkb=$((oldkb + ${kb:-0}))
     done
     [ "$total" -gt "$(space_cap_kb)" ] || [ "$oldkb" -gt "$SPACE_OLD_BIG_KB" ]
 }
