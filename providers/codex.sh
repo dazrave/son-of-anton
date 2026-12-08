@@ -343,4 +343,5 @@ prov_codex_chat_since() { prov_codex_list_chats "$1" | only_chat_since "$2"; }
 # signin_clear are the variables removed in a set so no other account comes in.
 prov_codex_signin_vars() { printf '%s\n' CODEX_HOME; }
 prov_codex_signin_env() { abs_path_ok "${1:-}" && printf 'CODEX_HOME=%s\n' "$1"; }
-prov_codex_signin_clear() { prov_codex_ambient_key_env; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+prov_codex_signin_clear() { prov_codex_ambient_key_env; printf '%s\n' OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL; }

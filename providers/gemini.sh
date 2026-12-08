@@ -279,4 +279,5 @@ prov_gemini_chat_since() { return 0; }
 # signin_clear are the variables removed in a set so no other account comes in.
 prov_gemini_signin_vars() { printf '%s\n' GEMINI_CLI_HOME; }
 prov_gemini_signin_env() { abs_path_ok "${1:-}" && printf 'GEMINI_CLI_HOME=%s\n' "$1"; }
-prov_gemini_signin_clear() { prov_gemini_ambient_key_env; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+prov_gemini_signin_clear() { prov_gemini_ambient_key_env; printf '%s\n' GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION CLOUDSDK_CONFIG GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC; }

@@ -204,4 +204,22 @@ assert_eq "$(signin_seen_lines)" "$(printf '%s\nENV_GEMINI_API_KEY=set' "$exp_ge
 t_case 'keys: neither key value is in the log'
 assert_eq "$(grep -c 'KEY-VALUE' "$STUB_LOG")" '0'
 
+# ---- S4: what picks an account, a project or an endpoint is cleared in a set ------
+declare -A pick=(
+  [claude]='ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL'
+  [codex]='OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL'
+  [gemini]='GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION CLOUDSDK_CONFIG GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC')
+for ai in claude codex gemini; do
+    for v in ${pick[$ai]}; do
+        signin_set_select work
+        ( export "$v=person-value"; run_chat "$ai"; grep -q "^ENV_$v=" "$STUB_LOG" && echo SEEN >"$T_TMP/seen.$ai.$v" || : >"$T_TMP/seen.$ai.$v" )
+        t_case "set: $v is cleared before $ai starts"
+        assert_eq "$(cat "$T_TMP/seen.$ai.$v")" ''
+        unset SOA_SIGNIN_SET
+        ( export "$v=person-value"; run_chat "$ai"; grep -q "^ENV_$v=person-value" "$STUB_LOG" && echo SEEN >"$T_TMP/seen.$ai.$v" || : >"$T_TMP/seen.$ai.$v" )
+        t_case "default: $v is the person's own and passes through to $ai"
+        assert_eq "$(cat "$T_TMP/seen.$ai.$v")" 'SEEN'
+    done
+done
+
 t_finish

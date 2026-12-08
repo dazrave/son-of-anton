@@ -286,4 +286,5 @@ prov_claude_remote_args() { SOA_ARGS=("--remote-control=$1"); }
 # signin_clear are the variables removed in a set so no other account comes in.
 prov_claude_signin_vars() { printf '%s\n' CLAUDE_CONFIG_DIR; }
 prov_claude_signin_env() { abs_path_ok "${1:-}" && printf 'CLAUDE_CONFIG_DIR=%s\n' "$1"; }
-prov_claude_signin_clear() { prov_claude_ambient_key_env; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+prov_claude_signin_clear() { prov_claude_ambient_key_env; printf '%s\n' ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID; }
