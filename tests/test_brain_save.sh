@@ -672,6 +672,21 @@ assert_eq "$(git -C "$BR" for-each-ref)" "$refs_before"
 t_case 'refs: it did not touch FETCH_HEAD'
 assert_eq "$(cat "$BR/.git/FETCH_HEAD")" sentinel
 
+# _brain_fetch_tip itself: no ref of any kind moves, remote-tracking names included
+git -C "$BR" fetch -q origin 2>/dev/null
+git -C "$OTHER" checkout -q main 2>/dev/null; printf 'more\n' >"$OTHER/more.md"
+git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m more && git -C "$OTHER" push -q origin main
+newtip="$(git -C "$OTHER" rev-parse HEAD)"
+_brain_dest_resolve "$BR"
+refs_before="$(git -C "$BR" for-each-ref)"
+printf 'sentinel\n' >"$BR/.git/FETCH_HEAD"
+_brain_fetch_tip "$BR" "$newtip"; rc=$?
+t_case 'refs: _brain_fetch_tip brings the save here'; assert_rc "$rc" 0
+t_case 'refs: _brain_fetch_tip moved no ref (not even origin/main)'
+assert_eq "$(git -C "$BR" for-each-ref)" "$refs_before"
+t_case 'refs: _brain_fetch_tip left FETCH_HEAD alone'
+assert_eq "$(cat "$BR/.git/FETCH_HEAD")" sentinel
+
 new_world
 git -C "$OTHER" checkout -q main 2>/dev/null; printf 'theirs\n' >"$OTHER/theirs.md"
 git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m theirs && git -C "$OTHER" push -q origin main
