@@ -38,9 +38,11 @@ The rules:
    anything new from GitHub and sends to the place the owner approved. Never
    run `git commit`, `git push` or `git pull` in this brain yourself. If it
    says something private-looking was found, tell the owner and do not try
-   to get around it. If it says notes were updated from GitHub since you
-   last read them, nothing was saved: read them again (your version is kept
-   where it says), put your change back in, and run `soa save` again. The
+   to get around it. If it says notes were changed (from GitHub, or by
+   another chat) since you last read them, nothing was saved: read them
+   again (your version is kept where it says), put your change back in, and
+   run `soa save` again. If it names notes as joined automatically, read
+   them again before you change them. The
    owner can also choose "Save my notes now" in the launcher, which does the
    same and asks before sending.
 5. **Say what you changed.** Finish each session with a plain summary.
