@@ -837,8 +837,11 @@ files, builds, calls `msg_push`, and on 3 starts again, at most 5 times
 Commands (`soa msg ...`, text on standard input, never in arguments; "who am
 I" is `--as NAME` or `SOA_DESK`): `send --to NAME [--re ID]`, `wait [--for
 MINUTES]` (looks at most once per `SOA_MSG_WAIT_INTERVAL_MS`, default 60000;
-total `SOA_MSG_WAIT_TOTAL_MS` or `--for`, default 9 minutes; both settings
-must be whole numbers; Ctrl+C stops at once; "Nothing new." and status 0 when
+total `SOA_MSG_WAIT_TOTAL_MS` or `--for`, default 9 minutes. `--for` is whole
+minutes, 0 to 1440, no leading zero, checked as typed before it is converted;
+`SOA_MSG_WAIT_INTERVAL_MS` is 0 to 999999 milliseconds and
+`SOA_MSG_WAIT_TOTAL_MS` 0 to 999999999 milliseconds, same rule; anything else
+is refused; Ctrl+C stops at once; "Nothing new." and status 0 when
 the time is up), `check`, `take ID`, `reply ID` (reply plus done receipt in
 one save), `list`, `tidy`. Everything that was received is shown between
 `----- message begins: ID -----` and `----- message ends: ID -----`, every

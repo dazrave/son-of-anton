@@ -122,7 +122,8 @@ SOA_MSG_WAIT_INTERVAL_MS=abc bad 'wait with a bad interval setting' wait --as vo
 SOA_MSG_WAIT_TOTAL_MS=1.5 bad 'wait with a bad total setting' wait --as voice
 SOA_MSG_WAIT_INTERVAL_MS=010 bad 'wait with a leading zero interval setting' wait --as voice
 SOA_MSG_WAIT_TOTAL_MS=08 bad 'wait with a leading zero total setting' wait --as voice
-SOA_MSG_WAIT_TOTAL_MS=1234567 bad 'wait with a total setting of seven digits' wait --as voice
+SOA_MSG_WAIT_TOTAL_MS=1234567890 bad 'wait with a total setting of ten digits' wait --as voice
+SOA_MSG_WAIT_INTERVAL_MS=1234567 bad 'wait with an interval setting of seven digits' wait --as voice
 SOA_DESK='Bad Desk' bad 'a bad SOA_DESK' check
 SOA_DESK='' bad 'an empty SOA_DESK and no --as' check
 SOA_DESK=all bad 'the name all as SOA_DESK' check
@@ -133,6 +134,26 @@ assert_contains "$(online_ids)" '-network-engineer-to-voice-'
 t_case 'who: --as beats SOA_DESK'
 say 'by as' | SOA_DESK=network-engineer on_computer 1 soa_msg_main send --to voice --as planner >/dev/null 2>&1
 assert_contains "$(online_ids)" '-planner-to-voice-'
+
+# ---- the wait times, worked out without waiting ----
+wait_times() { # FOR_VALUE|-: prints "status|total|interval"
+    (
+        unset SOA_MSG_WAIT_INTERVAL_MS SOA_MSG_WAIT_TOTAL_MS
+        declare -gA MSG_OPT=()
+        [ "$1" = - ] || MSG_OPT[for]="$1"
+        _msg_wait_times 2>/dev/null; rc=$?
+        echo "$rc|${MSG_TOTAL_MS:-}|${MSG_INTERVAL_MS:-}"
+    )
+}
+for pair in -:540000 0:0 9:540000 17:1020000 60:3600000 1440:86400000; do
+    v="${pair%%:*}"; want="${pair##*:}"
+    t_case "wait times: --for $v gives $want ms"; assert_eq "$(wait_times "$v")" "0|$want|60000"
+done
+for v in 1441 08 -1 1.5 '' 010 00 12345678901234567890 abc; do
+    t_case "wait times: --for [$v] is refused"; assert_eq "$(wait_times "$v" | cut -d'|' -f1)" 2
+done
+t_case 'wait times: the environment total is kept as it is (milliseconds)'
+assert_eq "$( ( export SOA_MSG_WAIT_TOTAL_MS=123456789; unset SOA_MSG_WAIT_INTERVAL_MS; declare -gA MSG_OPT=(); _msg_wait_times; echo "$MSG_TOTAL_MS" ))" 123456789
 
 # ---- what goes in a message ----
 new_world
@@ -408,5 +429,50 @@ t_case 'tidy by history: only that one'; assert_contains "$T_OUT" 'Moved 1 finis
 t_case 'tidy by history: a receipt that only claims to be old is not moved'; assert_contains "$(online_files)" "$LIAR.md"
 t_case 'tidy by history: 29 days is not old enough, whatever the text says'; assert_contains "$(online_files)" "$TWENTYNINE.md"
 t_case 'tidy by history: a time in the future is left alone'; assert_contains "$(online_files)" "$FUTURE.md"
+
+
+# ---- tidy and merges: a receipt that arrived through a merge ----
+# merge_in WHEN [evil FILE CONTENT | side FILE CONTENT]: in a scratch clone, a
+# side branch and a main-line commit (both dated 31 days ago), merged with
+# --no-ff at time WHEN. With "side" the receipt is added on the side branch;
+# with "evil" it is added by the merge commit itself.
+merge_in() {
+    local when="$1" kind="$2" file="$3" content="$4" old w="$T_TMP/merger"
+    old="$(date -u -d '31 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+    rm -rf "$w"; git clone -q "$ORIGIN" "$w" 2>/dev/null
+    git -C "$w" checkout -q -b side
+    if [ "$kind" = side ]; then printf '%s\n' "$content" >"$w/$MSGS/$file"; else printf 'x\n' >"$w/side.txt"; fi
+    git -C "$w" add -A; GIT_COMMITTER_DATE="$old" GIT_AUTHOR_DATE="$old" git -C "$w" commit -q -m side
+    git -C "$w" checkout -q main
+    printf 'x\n' >"$w/mainline.txt"; git -C "$w" add -A
+    GIT_COMMITTER_DATE="$old" GIT_AUTHOR_DATE="$old" git -C "$w" commit -q -m mainline
+    GIT_COMMITTER_DATE="$when" GIT_AUTHOR_DATE="$when" git -C "$w" merge -q --no-ff --no-commit side >/dev/null 2>&1
+    if [ "$kind" = evil ]; then printf '%s\n' "$content" >"$w/$MSGS/$file"; git -C "$w" add -A; fi
+    GIT_COMMITTER_DATE="$when" GIT_AUTHOR_DATE="$when" git -C "$w" commit -q -m merge
+    git -C "$w" push -q origin HEAD:main
+    rm -rf "$w"
+}
+d31="$(date -u -d '31 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+today="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+MA='20250301-100000-voice-to-x-aaaa'
+MB='20250302-100000-voice-to-x-bbbb'
+MC='20250303-100000-voice-to-x-cccc'
+new_world
+ADD_DATE="$d31" add_online "$MA.md" $'to: x\nfrom: voice\n\nA' "$MA.done-by-x.md" "$d31"
+merge_in "$today" side "$MA.done-by-y.md" "$d31"
+ADD_DATE="$d31" add_online "$MB.md" $'to: x\nfrom: voice\n\nB'
+merge_in "$d31" evil "$MB.done-by-x.md" "$d31"
+ADD_DATE="$d31" add_online "$MC.md" $'to: x\nfrom: voice\n\nC' "$MC.done-by-x.md" "$d31"
+# C: the log "forgets" its receipt (a hook on the parsed index, not shipped code)
+cp_fn() { eval "$(declare -f "$1" | sed "1s/$1/$2/")"; }
+cp_fn _msg_done_times real_done_times
+_msg_done_times() { real_done_times; unset "MSG_DONE_AT[$MC.done-by-x.md]"; }
+run_snap 'tidy with merges' 1 soa_msg_main tidy
+unset -f _msg_done_times; cp_fn real_done_times _msg_done_times
+t_case 'tidy merges: only the one whose every receipt is old is moved'; assert_contains "$T_OUT" 'Moved 1 finished message'
+t_case 'tidy merges: an old receipt plus one added by a merge dated today stays'; assert_contains "$(online_files)" "$MA.md"
+t_case 'tidy merges: a receipt that only a 31-day-old merge added counts, and its message is moved'
+assert_contains "$(git -C "$ORIGIN" ls-tree -r --name-only main)" "$MSGS/archive/${d31:0:7}/$MB.md"
+t_case 'tidy merges: a receipt the history did not list keeps its message where it is'; assert_contains "$(online_files)" "$MC.md"
 
 t_finish

@@ -194,18 +194,28 @@ _msg_now_ms() {
 
 _msg_sleep_ms() { sleep "$(printf '%d.%03d' $(($1 / 1000)) $(($1 % 1000)))"; }
 
-# Sets MSG_INTERVAL_MS and MSG_TOTAL_MS. The environment can shorten both so
-# tests take moments; anything that is not a whole number is refused.
+# Sets MSG_INTERVAL_MS and MSG_TOTAL_MS. What was typed is checked before
+# anything is worked out: --for is whole minutes, 0 to 1440, no leading zero.
+# The environment can shorten both so tests take moments, each in its own unit:
+# SOA_MSG_WAIT_INTERVAL_MS 0 to 999999 milliseconds, SOA_MSG_WAIT_TOTAL_MS 0 to
+# 999999999 milliseconds. Anything else is refused.
 _msg_wait_times() {
-    local minutes="${MSG_OPT[for]:-9}"
+    local minutes="${MSG_OPT[for]-9}"
     MSG_INTERVAL_MS="${SOA_MSG_WAIT_INTERVAL_MS:-60000}"
     MSG_TOTAL_MS="${SOA_MSG_WAIT_TOTAL_MS:-}"
-    if ! [[ "$minutes" =~ $_MSG_NUM_RE ]]; then msg_err 'How long to wait must be a whole number of minutes.'; return 2; fi
-    [ -n "$MSG_TOTAL_MS" ] || MSG_TOTAL_MS=$((minutes * 60000))
-    if ! [[ "$MSG_INTERVAL_MS" =~ $_MSG_NUM_RE ]] || ! [[ "$MSG_TOTAL_MS" =~ $_MSG_NUM_RE ]]; then
-        msg_err 'SOA_MSG_WAIT_INTERVAL_MS and SOA_MSG_WAIT_TOTAL_MS must be whole numbers.'
+    if ! [[ "$minutes" =~ ^(0|[1-9][0-9]{0,3})$ ]] || [ "$minutes" -gt 1440 ]; then
+        msg_err 'How long to wait must be a whole number of minutes, from 0 to 1440.'
         return 2
     fi
+    if ! [[ "$MSG_INTERVAL_MS" =~ $_MSG_NUM_RE ]]; then
+        msg_err 'SOA_MSG_WAIT_INTERVAL_MS must be a whole number from 0 to 999999.'
+        return 2
+    fi
+    if [ -n "$MSG_TOTAL_MS" ] && ! [[ "$MSG_TOTAL_MS" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+        msg_err 'SOA_MSG_WAIT_TOTAL_MS must be a whole number from 0 to 999999999.'
+        return 2
+    fi
+    [ -n "$MSG_TOTAL_MS" ] || MSG_TOTAL_MS=$((minutes * 60000))
     [ "$MSG_INTERVAL_MS" -ge 1 ] || MSG_INTERVAL_MS=1
 }
 
@@ -324,9 +334,10 @@ _msg_cmd_list() {
 
 # ---- tidy ----------------------------------------------------------------------
 
-# MSG_DONE_AT[id] = the committer time (seconds) of the newest save that ADDED
-# a "done" receipt for that message, read from the history of the online copy
-# in one call. What a receipt says inside is never trusted for its age.
+# MSG_DONE_AT[receipt file name] = the newest committer time (seconds) of any
+# save that ADDED that "done" receipt, relative to any of its parents (merges
+# included), read from the history of the online copy in one call. What a
+# receipt says inside is never trusted for its age.
 _msg_done_times() {
     local line ct='' name
     declare -gA MSG_DONE_AT=()
@@ -340,11 +351,28 @@ _msg_done_times() {
                 [ -n "$ct" ] || continue
                 msg_file_is_receipt "$name" || continue
                 [ "$MSG_R_KIND" = 'done' ] || continue
-                if [ -z "${MSG_DONE_AT["$MSG_R_ID"]+x}" ] || [ "$ct" -gt "${MSG_DONE_AT["$MSG_R_ID"]}" ]; then
-                    MSG_DONE_AT["$MSG_R_ID"]="$ct"
+                if [ -z "${MSG_DONE_AT["$name"]+x}" ] || [ "$ct" -gt "${MSG_DONE_AT["$name"]}" ]; then
+                    MSG_DONE_AT["$name"]="$ct"
                 fi ;;
         esac
-    done < <(msg_git -C "$MSG_DIR" log --no-renames --diff-filter=A --name-only --format=$'%x01%ct' "$MSG_TIP" -- "$MSG_REL/" 2>/dev/null)
+    done < <(msg_git -C "$MSG_DIR" log -m --no-renames --diff-filter=A --name-only --format=$'%x01%ct' "$MSG_TIP" -- "$MSG_REL/" 2>/dev/null)
+}
+
+# Is every "done" receipt of ID in the tip old enough? Sets MSG_T_AT to the
+# newest of their times. Status 1 when any has no known time, is in the future
+# or is not more than the cutoff old (so the message stays).
+_msg_done_old_enough() {
+    local id="$1" now="$2" cutoff="$3" kind who name ct n=0
+    MSG_T_AT=0
+    while IFS='|' read -r kind who; do
+        [ "$kind" = 'done' ] || continue
+        name="$(msg_receipt_name "$id" done "$who")"
+        ct="${MSG_DONE_AT["$name"]:-}"
+        [ -n "$ct" ] && [ "$ct" -le "$now" ] && [ "$ct" -lt "$cutoff" ] || return 1
+        [ "$ct" -le "$MSG_T_AT" ] || MSG_T_AT="$ct"
+        n=$((n + 1))
+    done <<<"${MSG_RECS_OF["$id"]:-}"
+    [ "$n" -gt 0 ]
 }
 
 # The files of one message (the message and every receipt for it) into
@@ -372,8 +400,8 @@ _msg_plan_tidy() {
     for id in "${MSG_IDS[@]}"; do
         [ "$n" -lt 100 ] || break
         msg_any_receipt "$id" 'done' || continue
-        ct="${MSG_DONE_AT["$id"]:-}"
-        [ -n "$ct" ] && [ "$ct" -le "$now" ] && [ "$ct" -lt "$cutoff" ] || continue
+        _msg_done_old_enough "$id" "$now" "$cutoff" || continue
+        ct="$MSG_T_AT"
         _msg_tidy_files "$id" || continue
         month="$(msg_epoch_month "$ct")" || continue
         for name in "${MSG_T_NAMES[@]}"; do
