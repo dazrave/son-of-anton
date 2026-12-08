@@ -85,8 +85,8 @@ per binary.
 | `update` | | Updates the tool. Status 0 on success. Called with a 300 s limit. |
 | `models` | | Prints `id\|Label\|note` lines. First line is the default. An empty id means "no model flag" (the account's usual model). |
 | `opinion_model` | | Prints the model id used for second opinions (empty = the provider's usual model, the default). |
-| `careful_args` | `MODE USE` | Sets `SOA_ARGS` (array). `MODE` = `ask`\|`go`; `USE` = `new`\|`resume`\|`carry_on`\|`second_opinion`. Status 1 on anything else. `ask` must be the strictest setting that is verified to work for that use. `second_opinion` gives the same verified read-only set in **both** modes. |
-| `careful_note` | `MODE USE` | Prints ONE plain sentence saying honestly what the AI may do without asking with those settings. Shown in Settings -> Careful mode, before a pair-up starts (`pair_notes`) and by `soa second-opinion`. Where asking before edits could not be verified, the sentence must not claim it. For `second_opinion` it says the AI can read but never change files. |
+| `careful_args` | `MODE USE` | Sets `SOA_ARGS` (array). `MODE` = `ask`\|`go`; `USE` = `new`\|`resume`\|`carry_on`\|`second_opinion`. Status 1 on anything else. `ask` must be the strictest setting that is verified to work for that use. `second_opinion` gives the same verified read-only set in **both** modes. The set may include `-c` settings (Codex does), but anything that needs to look at the machine (Codex's add-on list) belongs in `command`, not here. |
+| `careful_note` | `MODE USE` | Prints ONE plain sentence saying honestly what the AI may do without asking with those settings. Shown in Settings -> Careful mode, before a pair-up starts (`pair_notes`) and by `soa second-opinion`. Where asking before edits could not be verified, the sentence must not claim it, and it must not overpromise: if the tool honours things the user already chose to allow (Claude's "always allow", Codex rules), the sentence says so ("... except for things you have already told it to always allow"). For `second_opinion` it says the AI can read but never change files. |
 | `command` | `ACTION CAREFUL MODEL CWD CHAT_ID PROMPT [EXTRA_DIR...]` | Sets `SOA_CMD` (array, first word is the executable) and `SOA_CMD_CWD` (folder to run in). See 3.3. |
 | `new_chat_id` | | Prints an id to pass as `CHAT_ID` for a new chat if the tool lets the caller choose one; prints an empty line if the tool picks its own. |
 | `list_chats` | `DIR` | Prints `id<TAB>epoch<TAB>title`, newest first, for chats the tool kept for `DIR`. Ids must pass `chat_id_ok`; titles are decoded with `jq`: one line, no tab or `\|`, at most 60 characters. |
@@ -106,7 +106,7 @@ Optional:
 | `new` | new interactive chat | optional preset id (from `new_chat_id`) | optional opening brief |
 | `carry_on` | the tool's own "continue the latest chat in this folder" | ignored | optional |
 | `resume` | reopen chat `CHAT_ID` | **required** | optional |
-| `second_opinion` | non-interactive, read-only run that prints its answer on standard output and exits; **no extra folders** (refused) | ignored | **required**; `-` = read the question from standard input |
+| `second_opinion` | non-interactive, read-only run that prints its answer on standard output and exits; **no extra folders** (refused). A provider may refuse (status 1, plain message on stderr) when it cannot make the run read-only: Codex does when `codex mcp list --json` cannot be read | ignored | **required**; `-` = read the question from standard input |
 
 `CAREFUL` is `ask` or `go`. `MODEL` may be empty. `EXTRA_DIR`s are extra
 folders the AI may use (amendment A4); empty strings are skipped. Every
@@ -147,13 +147,16 @@ Careful mode (`careful_args MODE USE`):
 | AI | `ask` + `new`/`resume`/`carry_on` | `go` + `new`/`resume`/`carry_on` | `second_opinion` (`ask` or `go`) |
 |---|---|---|---|
 | claude | `(--permission-mode default)` | `(--dangerously-skip-permissions)` | `(--permission-mode plan --restricted --tools Read,Grep,Glob --strict-mcp-config)` |
-| codex | `(--sandbox read-only --ask-for-approval on-request)` | `(--dangerously-bypass-approvals-and-sandbox)` | `(--sandbox read-only --skip-git-repo-check)` |
+| codex | `(--sandbox read-only --ask-for-approval on-request -c approvals_reviewer="user")` | `(--dangerously-bypass-approvals-and-sandbox)` | `(--sandbox read-only --skip-git-repo-check -c approval_policy="never" -c web_search="disabled")` plus `-c mcp_servers.<id>.enabled=false` for every configured add-on (added by `command`) |
 
 Why: Claude's `default` mode asks before edits and commands (docs:
 permission modes; "Manual"). Codex's docs ("Agent approvals & security")
 say read-only + on-request "requires approval to make edits, run commands,
 or access network"; workspace-write + on-request (the "Auto" preset) edits
-inside the folder without asking, so it is not used for `ask`. Neither was
+inside the folder without asking, so it is not used for `ask`. `approvals_reviewer="user"`
+makes sure the yes comes from a person, not an automatic reviewer from the
+user's own Codex settings (the key and its value were checked with
+`codex -c ... features list`: a wrong value is rejected). Neither was
 exercised in a real chat (no real chats in tests): both rest on the vendor
 docs.
 
@@ -164,7 +167,19 @@ settings files (so no settings hooks); `--tools Read,Grep,Glob` leaves only
 read tools; `--strict-mcp-config` with no `--mcp-config` loads no MCP
 servers. Codex `exec --sandbox read-only` (exec never stops to ask, so
 anything outside read-only is refused); `--skip-git-repo-check` only lets it
-start outside a git folder. Parser checks with a signed-out `HOME`: both
+start outside a git folder. The read-only sandbox does **not** cover web
+search or tools from the user's own Codex add-ons (MCP servers), so Codex
+also gets `approval_policy="never"`, `web_search="disabled"` and one
+`-c mcp_servers.<id>.enabled=false` per add-on. The add-ons come from
+`codex mcp list --json` (run in the working folder, 20 s limit; checked: it
+prints a JSON array of objects with a `name`, and `-c
+mcp_servers.<id>.enabled=false` makes it list the server as disabled;
+`-c mcp_servers={}` does not work and `--disable mcp` is refused). If the
+list cannot be read (no `jq`, error, time-out, not an array, or a name
+that is empty or not `[A-Za-z0-9_-]+`) `command` refuses with "I could not
+check which Codex add-ons you have, so Codex cannot give a second opinion
+safely right now." rather than run unprotected. `--selftest` only builds
+the `second_opinion` command for an AI that is installed. Parser checks with a signed-out `HOME`: both
 full layouts reach "Not logged in" / the version line, and Claude now
 rejects an unknown option (`--bogus-flag`), so the check is meaningful. Not
 exercised in a real chat; Codex printing only its final answer on standard
@@ -174,8 +189,8 @@ output is from its docs, not tested here.
 
 | AI | `ask` chat | `go` chat | `second_opinion` (both modes) |
 |---|---|---|---|
-| claude | reads freely, asks before changing a file or running a command | acts without asking anywhere the account reaches | can only read files; cannot change files or run commands |
-| codex | reads and runs read-only commands freely, asks before changing a file or using the internet | acts without asking, outside its safe area | can read and run read-only commands; cannot change files or use the internet |
+| claude | reads freely, asks before changing a file or running a command, except for things already always allowed | acts without asking anywhere the account reaches | can only read files; cannot change files or run commands |
+| codex | reads and runs read-only commands freely, asks you before changing a file or using the internet, except for anything already allowed | acts without asking, outside its safe area | can read and run read-only commands; cannot change files, use the internet or use Codex add-ons |
 
 Commands (`SOA_CMD`; `[ ]` = only when given; `X...` = `SOA_EXTRA_OPTS`):
 
@@ -188,7 +203,7 @@ Commands (`SOA_CMD`; `[ ]` = only when given; `X...` = `SOA_EXTRA_OPTS`):
 runs the command from `SOA_CMD_CWD` (`session_run` does). Codex extra
 folders are checked but not passed: in `ask` it may read anywhere and asks
 before any write; in `go` nothing is fenced. Phone remote (claude only):
-`remote_args NAME` -> `(--remote-control NAME)`, placed by `session_build`
+`remote_args NAME` -> `(--remote-control=NAME)` (one argument, so a name that starts with `-` can never become an option; checked with `claude --remote-control=--x --bogus`, which reports only `--bogus`), placed by `session_build`
 through `SOA_EXTRA_OPTS`.
 
 Sign-in checks: `claude auth status` and `codex login status` both exit 0
@@ -291,7 +306,7 @@ State folder: `${SOA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/son-of-anton}`
 | Function | Does |
 |---|---|
 | `state_dir` | path. |
-| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME` (`flock`, or a lock folder where `flock` is missing). Status of `CMD`, or 75 if still busy after the wait. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). |
+| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME` (`flock`, or a lock folder where `flock` is missing). Status of `CMD`, or 75 if still busy after the wait. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). **Lock order: `second` first, then `brain`; never hold `brain` while an AI runs and never take `second` while holding `brain`.** |
 | `chat_register PID DIR AI` / `chat_unregister PID` / `chat_reap` | records of chats this launcher started (`running/<pid>` = `DIR<TAB>AI`). `session_run` does this for you. |
 | `ai_active_in DIR` | status 0 if a recorded live chat, or any process named in `SOA_AI_PROCESS_NAMES`, has its working folder at or below `DIR`. Lane 2b must not pull a brain while this is true. |
 | `path_inside PATH ROOT` | equal or below (not just a shared prefix). |
@@ -318,13 +333,15 @@ known yet; `model` empty = usual model. All writes happen under lock
 | Function | Does |
 |---|---|
 | `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain added) after checking every field; prints the new entry id. Status 1 if refused. |
-| `history_last [AI] [PROJECT]` | newest matching line **for the current brain only**; `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. |
+| `history_last [AI] [PROJECT]` | newest matching line **for the current brain only** and **never a second opinion** (role `second`); `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. Values reach `awk` through the environment (`ENVIRON`), never `awk -v`, so a backslash in a folder name is kept as it is. |
+| `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` literally (no expansion of the value). |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. |
 | `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. |
 | `session_after AI ENTRY_ID STARTED CHAT_ID` | saves an id found with `chat_since` (only when exactly one fits), then prints the one-line summary ("Nice work. 3 notes changed in your brain."). |
 | `changed_files_since DIR EPOCH` | count, ignoring `.git`. |
+| `chat_carry_on` (menu 2) | reopens the newest non-second chat. A generic "most recent chat" could be a second opinion asked in the brain, so when one is recorded after that chat the launcher resumes the newest chat that is not a known second opinion, by id; if a second opinion's id is not known (or nothing else is left) it says it cannot tell and starts nothing ("Choose Older chats"). Same in the "no history yet" fallback. |
 | `choose_ai CAP` | "Which AI?" over ready AIs that have `CAP`; skipped when only one; `DEFAULT_AI` is the Enter choice. Sets `SOA_AI`; status 1 = back or none ready (it says so). |
 | `choose_model AI` | "Which model?"; Enter = first. Sets `SOA_MODEL`; status 1 = back. |
 | `careful_ok AI` | in `ask` mode, warns and asks before starting an AI without `careful`. |
@@ -347,14 +364,26 @@ full path to an existing folder or a slug passed to `project_path SLUG`
 "Another second opinion is still running; waiting for it to finish.", up to
 `SOA_OPINION_WAIT`, default 900 s), runs the second AI **read-only** in the
 project folder (or the brain), no extra folders, question on standard
-input, standard output to a temporary file. On success the answer is moved
-to `handoff/OPINION-<name>.md` in the brain (`<name>` = the project slug,
+input, standard output to a temporary file in `handoff`. While it runs the
+launcher records itself as a running chat **in the brain** (`chat_register`,
+removed at the end), so a brain update sees the brain as busy for the whole
+opinion even when the second AI works in a project folder. The folder and
+answer-path checks, the temporary file and that record are made inside a
+short `brain` lock section (busy for `SOA_BRAIN_LOCK_WAIT`: "Your brain is
+being updated just now...", status 74); the save is a second short `brain`
+section. The final path is checked: if it exists it must be a regular file
+inside the brain once links are resolved (a folder, a dangling link or a
+link to anywhere outside is refused with "I could not save the answer:
+something is in the way ...", status 2, before the AI runs). On success the
+answer is printed, then moved with `mv -T` (never into a folder) to
+`handoff/OPINION-<name>.md` in the brain (`<name>` = the project slug,
 the project folder's name made safe, or `brain`; the latest answer replaces
-the previous one), printed, and followed by "(Saved in your brain:
+the previous one), followed by "(Saved in your brain:
 handoff/OPINION-<name>.md)". History role `second` (with the slug when
-given). Exit status: the second AI's (no answer saved on failure); 2 bad
-input; 74 brain busy; 75 another second opinion still running after the
-wait ("Try again when it has finished.").
+given). If saving fails the answer is still shown, with "I could not save
+the answer in your brain" and status 1. Exit status: the second AI's (no
+answer saved on failure); 2 bad input; 74 brain busy; 75 another second
+opinion still running after the wait ("Try again when it has finished.").
 
 ## 8. Self-update (`lib/self-update.sh`, `lib/selftest.sh`)
 
@@ -363,7 +392,7 @@ wait ("Try again when it has finished.").
 | `selfupdate_launcher` | under lock `install` (no wait): if the installed copy tracks an upstream, `git fetch` with a 20 s limit (`SOA_NET_TIMEOUT`); offline = silent. Skips if the copy has local edits. **Before switching**, the new commit is exported (`git archive \| tar`) to a temporary folder and its `bin/soa --selftest` run there; failure = bad commit remembered (not retried), "Update skipped". Then `merge --ff-only --no-overwrite-ignore` (an untracked or ignored file in the way = "Update skipped: some files in the installed copy are in the way."). Then the installed copy's own selftest; on failure `reset --keep` back, checking its status **and** that HEAD is the old commit. If that roll-back fails: a `updates-paused` marker in the state folder, "Updates are paused ... Please run the Son of Anton installer again.", and no further update attempts. Status `SOA_UPDATE_RESTART` (10) = updated; `bin/soa` then restarts itself. |
 | `soa_version` | short commit id. |
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
-| `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built only for available providers and only for declared capabilities, config/history/menu round trip in a throwaway folder. |
+| `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built only for available providers and only for declared capabilities (a `second_opinion` command only for an installed AI, because Codex's asks its add-on list), config/history/menu round trip in a throwaway folder. |
 
 `bin/soa` options: `--help`, `--selftest`, `--version`, `--no-update`, and
 the subcommand `second-opinion` (7.1).
@@ -416,10 +445,12 @@ Functions:
 Acceptance cases:
 1. `soa --selftest` passes with the new provider files present.
 2. Each new provider's `careful_args` returns the exact verified arrays for
-   `ask`/`go` x `new`/`resume`/`carry_on`/`second_opinion` (tested element by
-   element); `caps` lists only verified capabilities.
-3. Each new provider's `command` builds exact arrays for all four actions,
-   with spaces, quotes, `$`, `&`, `;` in folders and prompts kept intact.
+   `ask`/`go` x each use the provider declares (`new`, and `resume` /
+   `carry_on` / `second_opinion` where its `caps` have `older_chats` /
+   `carry_on` / `second_opinion`), tested element by element; `caps` lists
+   only verified capabilities.
+3. Each new provider's `command` builds exact arrays for every action it
+   declares (an action whose capability is missing is refused), with spaces, quotes, `$`, `&`, `;` in folders and prompts kept intact.
 4. A provider whose official CLI could not be confirmed reports
    `available` = 1 and is shown as "not available yet", never installed;
    `provider_call` refuses its install/sign-in/command with the plain
@@ -429,7 +460,7 @@ Acceptance cases:
    edits (otherwise `careful_ok` warns).
 4b. `command` starts with `provider_check_command` and uses the
    options-then-`--` layout: leading-dash prompts, ids, folders and models
-   are tested for all four actions.
+   are tested for every action the provider declares.
 4c. `second_opinion` is declared only with a read-only argument set checked
    against the tool's own help and docs (cite them in a comment); otherwise
    the AI cannot be the second opinion.
@@ -528,7 +559,8 @@ Acceptance cases:
 4. Work on a project: `choose_ai new`, `choose_model`, `careful_ok`, then
    `session_build new AI MODEL ID BRIEF "$project_dir"`; the AI starts in
    the brain with the project as its one extra folder (stub log shows
-   `CWD=<brain>` and the add-dir / `--add-dir` flag).
+   `CWD=<brain>`; the extra-folder flag is asserted per provider: Claude
+   gets `--add-dir`, Codex gets none because it only checks the folder).
 5. The brief holds the project README and latest notes, the folder, branch,
    unsaved changes and recent commits, and tells the AI to read the
    project's own instruction files and to keep code commits in the project
