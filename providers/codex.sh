@@ -12,31 +12,11 @@ prov_codex_process_names() { printf 'codex\n'; }
 prov_codex_installed() { command -v codex >/dev/null 2>&1; }
 
 # ---- Install and update: only ever touch the copy that actually runs --------
-
-# The npm copy this launcher installs lives under ~/.local/lib/node_modules.
-_codex_npm_home() { printf '%s/lib/node_modules/\n' "$(resolve_path "$HOME/.local")"; }
-
-# Is FILE (a path or link) the launcher's own npm copy?
-_codex_is_npm_copy() {
-    local real
-    real="$(resolve_path "$1")" || return 1
-    case "$real" in "$(_codex_npm_home)"*) return 0 ;; esac
-    return 1
-}
+# (shared with the other npm-installed AIs: soa_npm_ai_install/_update in lib/node.sh)
 
 # Official npm package (https://github.com/openai/codex README). Needs Node;
-# installed under ~/.local so no administrator rights are needed. Only runs
-# when no Codex is found; then checks the new copy is the one that will run.
-prov_codex_install() {
-    local found="$HOME/.local/bin/codex"
-    command -v codex >/dev/null 2>&1 && return 0
-    if [ -e "$found" ] || [ -L "$found" ]; then
-        _codex_is_npm_copy "$found" || { _bad 'There is already a file called codex in .local/bin that Son of Anton did not install, so I will not replace it.'; return 1; }
-    fi
-    soa_need_node && soa_npm_install @openai/codex@latest || return 1
-    found="$(command -v codex 2>/dev/null)" || { _bad 'Codex was added, but this window cannot see it yet. Close Son of Anton and open it again.'; return 1; }
-    _codex_is_npm_copy "$found" || { _bad "Codex was added, but another copy of Codex is found first ($found). Remove or update that one instead."; return 1; }
-}
+# installed under ~/.local so no administrator rights are needed.
+prov_codex_install() { soa_npm_ai_install codex @openai/codex@latest Codex; }
 
 # `codex login status` exits 0 only when signed in (checked both ways).
 prov_codex_signed_in() { codex login status >/dev/null 2>&1; }
@@ -44,18 +24,7 @@ prov_codex_sign_in() { codex login; }
 # Updates work on the copy that runs (never a second one) and never ask
 # questions (they run unattended): the launcher's own npm copy is updated
 # through npm; any other copy with its own update command.
-prov_codex_update() {
-    local found
-    found="$(command -v codex 2>/dev/null)" || { _bad 'Codex is not installed.'; return 1; }
-    if _codex_is_npm_copy "$found"; then
-        command -v npm >/dev/null 2>&1 || { _bad 'Codex is updated with Node, which is missing.'; return 1; }
-        soa_npm_install @openai/codex@latest
-        return
-    fi
-    codex update && return 0
-    _bad 'This copy of Codex was installed another way, so it has to be updated the way it was installed.'
-    return 1
-}
+prov_codex_update() { soa_npm_ai_update codex @openai/codex@latest Codex update; }
 
 prov_codex_models() {
     printf '%s\n' \

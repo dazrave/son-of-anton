@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gemini provider: exact verified argument sets, nothing a person supplies
 # becomes a flag, honest notes, and only verified capabilities.
-# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2119
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2119,SC2030,SC2031
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 cp "$SOA_ROOT/providers/gemini.sh" "$T_TMP/providers/"
@@ -184,11 +184,21 @@ cat >"$T_TMP/bin/npm" <<'NPM'
 #!/usr/bin/env bash
 printf 'NPM'; printf ' %s' "$@"; printf '\n'
 NPM
-chmod +x "$T_TMP/bin/npm"
-t_case 'install uses the official npm package'
-assert_eq "$(provider_call gemini install)" 'NPM install -g @google/gemini-cli@latest'
-t_case 'update uses the official npm package'
-assert_eq "$(provider_call gemini update)" 'NPM install -g @google/gemini-cli@latest'
+printf '#!/bin/sh\nexit 0\n' >"$T_TMP/bin/node"
+chmod +x "$T_TMP/bin/npm" "$T_TMP/bin/node"
+# Core's Node helpers: installs and updates go under ~/.local (no admin rights)
+# and only for the copy that runs (see test_gemini_copy.sh for the full set).
+t_case 'install uses the official npm package, under the launcher prefix'
+out="$( ( PATH="$T_TMP/bin:/usr/bin:/bin"; rm -f "$T_TMP/bin/gemini"; provider_call gemini install ) 2>&1 )"
+assert_contains "$out" "NPM install -g --prefix $HOME/.local @google/gemini-cli@latest"
+t_case 'update uses the official npm package, under the launcher prefix'
+mkdir -p "$HOME/.local/lib/node_modules/gem/bin" "$HOME/.local/bin"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/lib/node_modules/gem/bin/gemini"
+chmod +x "$HOME/.local/lib/node_modules/gem/bin/gemini"
+ln -sf "$HOME/.local/lib/node_modules/gem/bin/gemini" "$HOME/.local/bin/gemini"
+out="$( ( PATH="$HOME/.local/bin:$T_TMP/bin:/usr/bin:/bin"; provider_call gemini update ) 2>&1 )"
+assert_eq "$out" "NPM install -g --prefix $HOME/.local @google/gemini-cli@latest"
+rm -f "$HOME/.local/bin/gemini" "$T_TMP/bin/node"
 rm -f "$T_TMP/bin/npm"
 # Hide every real npm so nothing is ever installed for real.
 mkdir -p "$T_TMP/nonpm"
@@ -198,7 +208,7 @@ t_case 'install without Node says so plainly and fails'
 out="$(provider_call gemini install 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && t_ok || t_bad "rc $rc"
 t_case 'install message has no jargon command lines'
-assert_contains "$out" 'installer again'
+assert_contains "$out" 'free helper program called Node'
 export PATH="$OLD_PATH"
 t_case 'sign in tells the person how to get back'
 assert_contains "$(provider_call gemini sign_in 2>&1 </dev/null)" '/quit'

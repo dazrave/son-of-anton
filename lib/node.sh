@@ -21,3 +21,49 @@ soa_need_node() {
 soa_npm_install() {
     npm install -g --prefix "$HOME/.local" "$1"
 }
+
+# ---- AIs installed with npm: only ever touch the copy that actually runs ----
+# The launcher's own npm copy lives under ~/.local/lib/node_modules. Any other
+# copy of the same AI (a system package, another tool's folder) is left alone.
+
+# soa_npm_is_ours FILE: 0 when FILE (a path or link) is the launcher's own npm copy.
+soa_npm_is_ours() {
+    local real home
+    real="$(resolve_path "$1")" || return 1
+    home="$(resolve_path "$HOME/.local")/lib/node_modules/"
+    case "$real" in "$home"*) return 0 ;; esac
+    return 1
+}
+
+# soa_npm_ai_install BIN PACKAGE LABEL: install LABEL with npm when no BIN is
+# found. Refuses to replace a foreign file at ~/.local/bin/BIN, then checks
+# that the new copy is the one that will run. Status 0 = BIN is ready.
+soa_npm_ai_install() {
+    local bin="$1" package="$2" label="$3" found="$HOME/.local/bin/$1"
+    command -v "$bin" >/dev/null 2>&1 && return 0
+    if [ -e "$found" ] || [ -L "$found" ]; then
+        soa_npm_is_ours "$found" || { _bad "There is already a file called $bin in .local/bin that Son of Anton did not install, so I will not replace it."; return 1; }
+    fi
+    soa_need_node && soa_npm_install "$package" || return 1
+    found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label was added, but this window cannot see it yet. Close Son of Anton and open it again."; return 1; }
+    soa_npm_is_ours "$found" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
+}
+
+# soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]: update the copy that
+# runs. The launcher's own npm copy goes through npm; any other copy runs
+# "BIN OWN_UPDATE_ARG..." when the tool has an update command, and otherwise
+# (or if that fails) is left alone with a plain explanation, status 1. Never
+# creates a second copy and never asks a question.
+soa_npm_ai_update() {
+    local bin="$1" package="$2" label="$3" found
+    shift 3
+    found="$(command -v "$bin" 2>/dev/null)" || { _bad "$label is not installed."; return 1; }
+    if soa_npm_is_ours "$found"; then
+        command -v npm >/dev/null 2>&1 || { _bad "$label is updated with Node, which is missing."; return 1; }
+        soa_npm_install "$package"
+        return
+    fi
+    if [ "$#" -gt 0 ] && "$bin" "$@"; then return 0; fi
+    _bad "This copy of $label was installed another way, so it has to be updated the way it was installed."
+    return 1
+}

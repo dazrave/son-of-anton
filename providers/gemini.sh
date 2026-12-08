@@ -38,17 +38,13 @@ prov_gemini_installed() { command -v gemini >/dev/null 2>&1; }
 
 # Official npm package (https://github.com/google-gemini/gemini-cli README):
 #   npm install -g @google/gemini-cli
-# "@latest" is the stable channel named on the same page. Needs Node.
-_gemini_npm() {
-    if ! command -v npm >/dev/null 2>&1; then
-        printf 'Gemini needs a helper called Node, which is missing. Please run the Son of Anton installer again.\n' >&2
-        return 1
-    fi
-    npm install -g @google/gemini-cli@latest
-}
-prov_gemini_install() { _gemini_npm; }
-# Same page: updating is installing the "latest" tag again.
-prov_gemini_update() { _gemini_npm; }
+# "@latest" is the stable channel named on the same page. Needs Node, through
+# the launcher's own helpers (lib/node.sh), installed under ~/.local so no
+# administrator rights are needed. Updating is installing the "latest" tag
+# again, but only for the copy that runs: Gemini has no update command of its
+# own, so a copy installed another way is left alone and said so plainly.
+prov_gemini_install() { soa_npm_ai_install gemini @google/gemini-cli@latest Gemini; }
+prov_gemini_update() { soa_npm_ai_update gemini @google/gemini-cli@latest Gemini; }
 
 _gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
 
