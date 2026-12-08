@@ -60,18 +60,24 @@ _intro_rain() {
 }
 
 _intro_reveal() {
-    local word noise='01#%&*+=/<>?' pass i out row col
+    local word noise='01#%&*+=/<>?' pass i out row col ch
+    local -a chars
     word="$(soa_name_title)"
+    _name_width "$word"
+    _name_chars "$word"
+    chars=("${NAME_CHARS[@]}")
     row=$(( INTRO_H / 2 ))
-    col=$(( (INTRO_W - ${#word}) / 2 ))
+    col=$(( (INTRO_W - NAME_WIDTH) / 2 ))
     [ "$col" -ge 1 ] || col=1
     for pass in 3 2 1 0; do
         out=''
-        for ((i = 0; i < ${#word}; i++)); do
-            if [ "${word:i:1}" != ' ' ] && (( RANDOM % 4 < pass )); then
-                out+="${noise:RANDOM % ${#noise}:1}"
+        for ch in "${chars[@]}"; do
+            if [ "$ch" != ' ' ] && (( RANDOM % 4 < pass )); then
+                # A wide character is replaced by two noise marks, so the line keeps its width.
+                _name_width "$ch"
+                for ((i = 0; i < NAME_WIDTH; i++)); do out+="${noise:RANDOM % ${#noise}:1}"; done
             else
-                out+="${word:i:1}"
+                out+="$ch"
             fi
         done
         printf '\033[2J\033[%s;%sH%s%s%s' "$row" "$col" "$UI_HOT" "$out" "$UI_RESET"

@@ -978,9 +978,18 @@ a guarded `name_block_load` call in the four callers that render them,
 the lines listed below. `brief_render` is not changed.
 
 `brain.conf` key (parsed, never sourced; a commented line is not a setting):
-`NAME=text`. One line, control characters removed, spaces trimmed, runs of
-spaces made one, then 1 to 30 characters (characters, not bytes) with at least
-one letter or digit. The same cleaning is applied on read; a value that fails
+`NAME=text`. One line, control characters removed (including the two-byte
+C1 ones), the bidirectional formatting characters removed (U+061C, U+200E,
+U+200F, U+202A to U+202E, U+2066 to U+2069; the zero-width joiner and the
+variation selectors stay), spaces trimmed, runs of spaces made one, then 1 to
+30 characters with at least one letter or digit. All of this is done on the
+UTF-8 bytes with `LC_ALL=C`, so every locale gives the same answer: a
+character is a byte that is not 0x80 to 0xBF, and any non-ASCII character
+counts as a letter. A name of just `0` is a name like any other; only Esc and
+the end of the input mean "go back". On screen, width is estimated as 1
+column for ASCII and 2 for any other character (`_name_width`); a shown name
+that would not fit is cut and ends in `...` (`_name_fit`), the stored name is
+never changed. The same cleaning is applied on read; a value that fails
 falls back to the original name without a word. An empty `NAME=` means "asked,
 kept the original name"; no `NAME` line means never asked. A `NAME=` holding
 the original name counts as the original name. The brain's own display name

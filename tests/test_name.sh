@@ -67,11 +67,11 @@ t_case 'check: only spaces is refused the same way'
 assert_eq "$(why '     ')" 'Please type a name.'
 t_case 'check: only control characters is refused the same way'
 assert_eq "$(why $'\x01\x02\t')" 'Please type a name.'
-for s in '!!!' '---' '...' '(  )' '{{}}' '$$' '🙂' '🤖🤖'; do
+for s in '!!!' '---' '...' '(  )' '{{}}' '$$'; do
     t_case "check: [$s] has no letter or number and is refused"
     assert_eq "$(why "$s")" 'A name needs at least one letter or number.'
 done
-for s in '7' 'é' 'J!' '!J' 'Robo 🤖' 'Ünï' '2001'; do
+for s in '7' '0' 'é' 'J!' '!J' 'Robo 🤖' 'Ünï' '2001' '界' '🙂' '🤖🤖'; do
     t_case "check: [$s] has a letter or number and is fine"
     assert_eq "$(why "$s")" ''
 done
@@ -94,7 +94,7 @@ t_case 'read: it counts as a name of the person'"'"'s own'
 name_is_custom; assert_rc $? 0
 t_case 'read: and has a choice'
 name_has_choice; assert_rc $? 0
-confs=('A=1\n' 'NAME=\n' 'NAME=   \n' '# NAME=Jarvis\n' 'NAME=!!!\n' "NAME=$(chars 31)\n" 'NAME=\x01\x02\n' 'NAME=Son of Anton\n' 'NAME=🙂\n' ' NAME=Jarvis\n' 'NAMES=Jarvis\n' 'name=Jarvis\n')
+confs=('A=1\n' 'NAME=\n' 'NAME=   \n' '# NAME=Jarvis\n' 'NAME=!!!\n' "NAME=$(chars 31)\n" 'NAME=\x01\x02\n' 'NAME=Son of Anton\n' ' NAME=Jarvis\n' 'NAMES=Jarvis\n' 'name=Jarvis\n')
 for conf in "${confs[@]}"; do
     new_brain 'A=1\n'
     set_conf "$conf"
@@ -330,11 +330,14 @@ assert_eq "$(dump)" "$(printf 'A=1\nONE=uno\nTWO=2\n<end>')"
 brain_conf_put 'opt' '?TWO=' >/dev/null
 t_case 'writer: an optional key that is already there is emptied, not removed'
 assert_eq "$(dump)" "$(printf 'A=1\nONE=uno\nTWO=\n<end>')"
-for bad in 'lower=1' '1X=1' 'A B=1' 'NOEQUALS' '=x' 'A]=1' 'A=line'$'\n'two; do
+for bad in 'lower=1' '1X=1' 'A B=1' 'NOEQUALS' '=x' '?=x' '?' '?=' '??A=x' 'A]=1' 'A=line'$'\n'two $'A\nB=1' '?A B=1'; do
     before="$(commits)"
     out="$(brain_conf_put 'bad' "$bad" 2>&1)"; rc=$?
-    t_case "writer: the pair [$(printf '%s' "$bad" | tr '\n' '~')] is refused and nothing changes"
+    t_case "writer: the pair [$(printf '%s' "$bad" | tr '\n' '~')] is refused with status 1 and nothing changes"
     assert_eq "$rc-$(commits)-$(dump)" "1-$before-$(printf 'A=1\nONE=uno\nTWO=\n<end>')"
+    t_case "writer: and no bash error is printed, and the brain lock is free straight after ([$(printf '%s' "$bad" | tr '\n' '~')])"
+    soa_with_lock brain 1 true; lrc=$?
+    assert_eq "$lrc-$(printf '%s' "$out" | grep -c 'bad array subscript')" '0-0'
 done
 out="$(brain_conf_put 'dup' 'X=1' 'X=2' 2>&1)"; rc=$?
 t_case 'writer: the same key twice is refused'

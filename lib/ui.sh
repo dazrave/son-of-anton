@@ -56,14 +56,19 @@ ui_init() {
 
 # Length of TEXT as seen on screen (colour codes removed).
 ui_visible_len() {
-    local s="$1" out=''
+    local LC_ALL=C s="$1" out='' chars narrow
     while [[ "$s" == *$'\033['* ]]; do
         out+="${s%%$'\033['*}"
         s="${s#*$'\033['}"
         s="${s#*m}"
     done
     out+="$s"
-    printf '%s\n' "${#out}"
+    # Characters, not bytes; one that is probably drawn double width (CJK,
+    # emoji: UTF-8 lead byte 0xE3 or above) counts as 2, so a name made of
+    # them cannot push the right edge of a box out of line.
+    chars="${out//[$'\x80'-$'\xbf']/}"
+    narrow="${chars//[$'\xe3'-$'\xff']/}"
+    printf '%s\n' $(( 2 * ${#chars} - ${#narrow} ))
 }
 
 _ui_repeat() {
@@ -113,7 +118,8 @@ ui_banner() {
     ui_box_top
     printf '  %s%s%s%*s%s%s%*s%s%s%s\n' "$UI_DIM" "$G_V" "$UI_RESET" "$left" '' "$UI_HOT" "$name" "$right" '' "$UI_DIM" "$G_V" "$UI_RESET"
     ui_box_bottom
-    pad=$(( (UI_INNER + 2 - ${#title}) / 2 ))
+    _name_width "$title"
+    pad=$(( (UI_INNER + 2 - NAME_WIDTH) / 2 ))
     [ "$pad" -lt 0 ] && pad=0
     printf '  %*s%s%s%s\n' "$pad" '' "$UI_MID" "$title" "$UI_RESET"
 }

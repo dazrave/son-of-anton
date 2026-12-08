@@ -81,12 +81,11 @@ assert_eq "$(dump)-$(commits)" "$(printf 'A=1\nNAME=\n<end>')-$before"
 new_brain 'A=1\n'
 before="$(commits)"
 typed '0\n' name_setup_step >/dev/null; rc=$?
-t_case 'setup: 0 goes back (status 10)'
-assert_rc "$rc" 10
-t_case 'setup: and writes nothing'
-assert_eq "$(dump)-$(commits)" "$(printf 'A=1\n<end>')-$before"
+t_case 'setup: typing 0 is a name like any other: it is saved and the step is done'
+assert_eq "$rc-$(grep '^NAME=' "$CONF")" '0-NAME=0'
+new_brain 'A=1\n'
 typed '\x1b' name_setup_step >/dev/null; rc=$?
-t_case 'setup: Esc goes back too (status 10)'
+t_case 'setup: Esc goes back (status 10)'
 assert_rc "$rc" 10
 t_case 'setup: nothing is written until the person answers (typing but never pressing Enter)'
 typed 'Jarvi' name_setup_step >/dev/null
@@ -169,8 +168,9 @@ out="$(typed 'n1\x1b00' settings_menu)"
 t_case 'settings: Esc at the question changes nothing and says so'
 assert_eq "$(grep '^NAME=' "$CONF")-$(commits)-$(printf '%s' "$out" | grep -c 'Nothing was changed\.')" "NAME=Jarvis-$before-1"
 out="$(typed 'n10\n00' settings_menu)"
-t_case 'settings: 0 at the question changes nothing'
-assert_eq "$(grep '^NAME=' "$CONF")-$(commits)" "NAME=Jarvis-$before"
+t_case 'settings: typing 0 at the question is a name like any other'
+assert_eq "$(grep '^NAME=' "$CONF")" 'NAME=0'
+typed 'n1Jarvis\n00' settings_menu >/dev/null; before="$(commits)"; name_load
 out="$(typed 'n1Fri' settings_menu)"
 t_case 'settings: input ending half way changes nothing'
 assert_eq "$(grep '^NAME=' "$CONF")-$(commits)" "NAME=Jarvis-$before"
