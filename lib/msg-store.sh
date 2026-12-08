@@ -140,6 +140,26 @@ msg_ls() {
 # index the receipts once: MSG_BEST_RANK and MSG_BEST_WHO (the furthest receipt
 # per message id), MSG_ANY ("id|kind" -> one giver) and MSG_RECS_OF (id ->
 # lines of "kind|who").
+# MSG_ORDER: the loaded message ids, oldest first, in the order the saves
+# that added them were made (one look at the history), never by the time in
+# a name: two messages sent in the same second keep the order they arrived
+# in. Ids added in one save, or not found in the history, are ordered by name
+# (those not found first).
+msg_ids_by_arrival() {
+    local p id rest n=0
+    local -A at=()
+    MSG_ORDER=()
+    while IFS= read -r p; do
+        rest="${p#"$MSG_REL"/}"
+        [ "$rest" != "$p" ] || continue
+        case "$rest" in */* | '') continue ;; esac
+        id="${rest%.md}"
+        [ -n "${MSG_FILE["$id.md"]+x}" ] && [ -z "${at[$id]+x}" ] || continue
+        n=$((n + 1)); at["$id"]="$n"
+    done < <(msg_git -C "$MSG_DIR" log --reverse --no-renames --diff-filter=A --format= --name-only "$MSG_TIP" -- "$MSG_REL" 2>/dev/null)
+    mapfile -t MSG_ORDER < <(for id in "${MSG_IDS[@]}"; do printf '%s\t%s\n' "${at[$id]:-0}" "$id"; done | LC_ALL=C sort -t $'\t' -k1,1n -k2,2 | cut -f2)
+}
+
 msg_load() {
     local i name rank
     MSG_IDS=()
