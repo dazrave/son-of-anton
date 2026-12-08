@@ -122,12 +122,25 @@ run_limited() {
         rc=124
         { wait "$watcher"; } 2>/dev/null
     else
-        pkill -P "$watcher" 2>/dev/null
-        { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+        _stop_watcher "$watcher"
+        # The command ended by itself. When asked to (SOA_LIMITED_REAP=1), stop
+        # whatever it left running in its group, so nothing keeps a lock open.
+        [ "${SOA_LIMITED_REAP:-}" != 1 ] || _kill_group "$pid"
     fi
     rm -f "$flag"
     SOA_LIMITED_PID='' SOA_LIMITED_WATCHER=''
     return "$rc"
+}
+
+# Stop run_limited's timer for good: freeze it first (so it cannot go on to
+# stop the group), then end its `sleep` (which would otherwise outlive it,
+# holding any lock open), then the timer itself.
+_stop_watcher() {
+    [ -n "$1" ] || return 0
+    { kill -STOP "$1"; } 2>/dev/null
+    pkill -P "$1" 2>/dev/null
+    { kill -KILL "$1"; wait "$1"; } 2>/dev/null
+    return 0
 }
 
 # TERM a process group, then KILL whatever is left after a 2 s grace period.

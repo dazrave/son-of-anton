@@ -76,14 +76,16 @@ t_case 'time out: the brain lock is free again'
 soa_with_lock brain 0 true; assert_rc $? 0
 
 # ---- a signal --------------------------------------------------------------------
-for sig in TERM HUP; do
-    rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
-    SOA_OPINION_LIMIT=60 STUB_SLEEP=120 "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" >"$T_TMP/sig.out" 2>&1 &
-    pid=$!
+for sig in TERM HUP INT; do
+    rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid" "$T_TMP/soa.pid"
+    SOA_OPINION_LIMIT=60 STUB_SLEEP=120 t_sigint_default bash -c 'echo $$ >"$1"; shift; exec "$@"' x "$T_TMP/soa.pid" "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" >"$T_TMP/sig.out" 2>&1 &
+    job=$!
+    t_wait_for test -s "$T_TMP/soa.pid"
+    pid="$(cat "$T_TMP/soa.pid")"
     t_wait_for test -s "$T_TMP/child.pid"
     kill -"$sig" "$pid" 2>/dev/null
     t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
-    wait "$pid" 2>/dev/null; rc=$?
+    wait "$job" 2>/dev/null; rc=$?
     t_case "signal $sig: the command ended with a failing status"
     [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
     t_case "signal $sig: the second AI and what it started are gone"
@@ -112,6 +114,40 @@ assert_eq "$(leftovers)" '0'
 t_case 'success: the grandchild the stub left is not our concern, but the group is cleaned'
 t_wait_for bash -c "! kill -0 \$(cat $T_TMP/grandchild.pid) 2>/dev/null"
 alive "$T_TMP/grandchild.pid" && t_bad 'a leftover process survived' || t_ok
+
+# ---- B1: what the second AI leaves running is stopped when it answers -----------------
+rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'B1: the answer came back'
+assert_rc "$rc" 0
+t_case 'B1: what the second AI left running is gone at once (no waiting)'
+alive "$T_TMP/grandchild.pid" && t_bad 'a left-over process is still running' || t_ok
+t_case 'B1: so the next second opinion starts at once'
+second_lock_free; assert_rc $? 0
+start=$SECONDS
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+assert_rc "$rc" 0
+t_case 'B1: ... and it did not wait for anything'
+assert_not_contains "$out" 'still running'
+
+# ---- S6: one limit means one limit ----------------------------------------------------
+for lock in second brain; do
+    marker="$T_TMP/hold-$lock"
+    : >"$marker"
+    ( soa_with_lock "$lock" 0 t_wait_for bash -c "[ ! -e '$marker' ]" ) &
+    holder=$!
+    t_wait_for bash -c "[ -e '$marker' ]"
+    start=$SECONDS
+    out="$(SOA_OPINION_LIMIT=25 SOA_OPINION_WAIT=60 SOA_BRAIN_LOCK_WAIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+    took=$((SECONDS - start))
+    rm -f "$marker"; wait "$holder" 2>/dev/null
+    t_case "S6 $lock busy for ever: the command still returns within the limit"
+    [ "$took" -le 28 ] && t_ok || t_bad "took $took s"
+    t_case "S6 $lock busy for ever: it gives up while the second AI would still have its minimum time (half of a short limit)"
+    [ "$took" -le 15 ] && t_ok || t_bad "took $took s"
+    t_case "S6 $lock busy for ever: it fails with a plain busy line"
+    [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
+done
 
 # ---- a refused second opinion leaves no history line ------------------------------
 hist_lines() { [ -f "$(history_file)" ] && awk -F '\t' '$6 == "second"' "$(history_file)" | wc -l || echo 0; }

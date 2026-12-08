@@ -255,7 +255,7 @@ _codex_mcp_json() {
 _codex_mcp_off_args() {
     local json ids id
     SOA_MCP_ARGS=()
-    if command -v jq >/dev/null 2>&1 && json="$(run_limited 20 _codex_mcp_json "$1")"; then
+    if command -v jq >/dev/null 2>&1 && json="$(run_limited "${SOA_PROBE_LIMIT:-20}" _codex_mcp_json "$1")"; then
         ids="$(printf '%s' "$json" | jq -r 'if type == "array" and all(.[]; (.name | type) == "string" and (.name | length > 0 and (contains("\n") | not)))
             then .[].name else error("not a list") end' 2>/dev/null)" || json=''
     else
