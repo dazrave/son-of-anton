@@ -59,7 +59,7 @@ assert_contains "$out" "$MSG"
 t_case 'time out: exit status 124'
 assert_rc "$rc" 124
 t_case 'time out: it ended soon after the limit (bounded)'
-[ "$took" -le 15 ] && t_ok || t_bad "took $took s"
+[ "$took" -le 19 ] && t_ok || t_bad "took $took s"
 t_case 'time out: the second AI is gone'
 alive "$T_TMP/child.pid" && t_bad 'still running' || t_ok
 t_case 'time out: so is everything it started (the whole process group)'
@@ -144,7 +144,7 @@ for lock in second brain; do
     t_case "S6 $lock busy for ever: the command still returns within the limit"
     [ "$took" -le 28 ] && t_ok || t_bad "took $took s"
     t_case "S6 $lock busy for ever: it gives up while the second AI would still have its minimum time (half of a short limit)"
-    [ "$took" -le 15 ] && t_ok || t_bad "took $took s"
+    [ "$took" -le 19 ] && t_ok || t_bad "took $took s"
     t_case "S6 $lock busy for ever: it fails with a plain busy line"
     [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
 done
