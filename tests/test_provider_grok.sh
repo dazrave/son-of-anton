@@ -416,6 +416,14 @@ api_key="x"'; starts; assert_rc $? 1
     t_case "$r route: a quoted key name does not hide it"
     conf '[model.a]
 "api_key" = "x"'; starts; assert_rc $? 1
+    t_case "$r route: a # inside a string earlier on the line does not hide api_key"
+    conf 'model = { name = "a#b", api_key = "x" }'; starts; assert_rc $? 1
+    t_case "$r route: a # inside a string earlier on the line does not hide env_key"
+    conf 'name = "a#b", env_key = "X"'; starts; assert_rc $? 1
+    t_case "$r route: a trailing comment that mentions api_key counts (deliberate false alarm)"
+    conf 'model = "x"  # api_key = old'; starts; assert_rc $? 1
+    t_case "$r route: an indented whole-line comment is not competing"
+    conf '   	# api_key = "x"'; starts; assert_rc $? 0
     t_case "$r route: a commented-out line is not competing"
     conf '[model.a]
 # api_key = "x"

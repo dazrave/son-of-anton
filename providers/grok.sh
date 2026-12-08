@@ -116,16 +116,19 @@ _grok_competes() {
     _grok_config_has_key
 }
 
-# Conservative on purpose: ANY uncommented api_key or env_key assignment in
-# Grok's config.toml (env_key names another variable that holds a key), in any
-# quoting or spacing and inside inline tables, counts. The value is never read
-# or shown. A "#" earlier on the line hides it, as a comment would.
+# Conservative on purpose: ANY line with an api_key or env_key assignment
+# counts (env_key names another variable that holds a key), in any quoting or
+# spacing and inside inline tables. A line is a comment ONLY when its first
+# non-blank character is "#". A "#" later on a line hides nothing, so a
+# trailing comment such as `model = "x"  # api_key = old` counts as competing:
+# that false alarm is deliberate, a miss is not (strings are not parsed). The
+# value is never read or shown.
 _grok_config_has_key() {
     local file
     file="$(_grok_home)/config.toml"
     [ -e "$file" ] || return 1
     [ -s "$file" ] || return 1
-    grep -Eq '^[^#]*(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*=' "$file" 2>/dev/null
+    grep -Ev '^[[:space:]]*#' "$file" 2>/dev/null | grep -Eq '(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*='
 }
 
 # A per-model key or an external auth command in Grok's own settings file.
