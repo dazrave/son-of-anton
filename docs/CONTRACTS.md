@@ -1,9 +1,8 @@
-# Son of Anton: contracts
+# Son of Anton: contracts for every lane
 
-This document lists the names and rules that the launcher's parts agree on:
-the functions, files and settings each part may rely on. A part is built
-against these names and does not change them on its own; if one is wrong,
-change it here and in the code together. Everything here is tested in `tests/`.
+Wave 1 ("Core") fixes the names below. Wave 2 lanes build against them and
+may not change them; if a contract is wrong, raise it with the planner rather
+than editing core files. Everything here is tested in `tests/`.
 
 ## 1. Ground rules (all code)
 
@@ -781,6 +780,84 @@ Acceptance cases:
    paths anywhere (grep test).
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
+12. Windows setup and awkward names (A-series fix 2n). The Windows setup
+    works when the profile folder has accents, spaces or `& ( ) ' %` in its
+    name, is on another drive, or is long. One rule for paths: the Windows
+    path of `install.sh` goes into Ubuntu as an ARGUMENT
+    (`wsl.exe -d Ubuntu --exec bash -c '<script>' soa <windows path>`, see
+    `Get-InstallerHandoffArgs`), and Ubuntu converts it with `wslpath -u`
+    itself; no path is ever read back from `wsl.exe` and handed in again.
+    One rule for text: everything read from `wsl.exe` is captured as raw
+    bytes (`Invoke-WslCapture`) and decoded by `ConvertFrom-ProgramBytes`
+    (byte order mark, UTF-16 by its zero bytes, else UTF-8, else the PC's old
+    code page), never through the console code page. Arguments are quoted by
+    `ConvertTo-ArgumentString` (only those that need it). A missing
+    installer file inside Ubuntu is exit code 197 and a plain message.
+13. Where the support files come from. Only `Setup-Windows.bat` passes
+    `-UseLocalFiles`, and then `install.sh`, `windows\launch.bat` and
+    `windows\icon.ico` must all be next to the script or nothing local is
+    used. Without the switch (the README's one-line install, which leaves the
+    script in `%TEMP%` among other files) everything is downloaded into a new
+    folder of this run, `%LOCALAPPDATA%\SonOfAnton\download-<32 random hex>`,
+    created without `-Force` so it must not already exist, and removed when
+    setup ends or stops for a restart.
+14. Restarts never loop. `restart-after` holds a boot stamp: `cim:<time>`
+    (WMI boot time) or `up:<time>` (clock minus `GetTickCount64`), or
+    `unreadable`. Two stamps within two minutes are the same boot. If either
+    cannot be read (or an old `unknown` is found) setup says so, clears the
+    marker and carries on to the WSL check itself instead of asking for a
+    restart. WSL counts as ready when `wsl --status` OR `wsl -l -q` succeeds.
+15. The WSL switch-on marker (`feature-on`, cleared by `-Reset`) holds the boot
+    stamp of the switch-on, then `after:<boot stamp>` once the first run after
+    a restart has gone on. The switch-on is asked for at most once in two boots.
+    Each state of the WSL feature stage:
+
+    | WSL ready? | marker | what happens |
+    |---|---|---|
+    | yes | none | `[ok]`, carry on |
+    | yes | any | `[ok]`, marker cleared, carry on |
+    | no | none | ask to switch on (UAC); on success save marker = this boot, ask for a restart; a failed or cancelled prompt saves nothing and stops |
+    | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
+    | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
+    | no | `after:B`, same boot | carry on |
+    | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart" with the one thing to try (Turn Windows features on or off); the next run asks again |
+    | no | boot not readable | carry on, never stops, never asks again |
+16. One `wsl.exe`. Every start of `wsl.exe` (captures, `Invoke-Native`, the
+    elevated step) uses `$script:WslProgram`: the full path
+    `%SystemRoot%\System32\wsl.exe` (`Sysnative` in a 32-bit PowerShell on
+    64-bit Windows), never the bare name (a bare name is searched for in the
+    current folder first). `launch.bat` does the same with
+    `%SystemRoot%\System32\wsl.exe`, and starts Windows Terminal only from
+    `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe` (a Terminal installed some
+    other way is not used: a plain console is). Test seams, never needed in real
+    use: `SOA_WSL_EXE` and `SOA_WT_EXE` name stand-ins;
+    `SOA_TEST_NO_ELEVATE` makes the administrator step refuse (it can only
+    ever refuse).
+17. What setup reads from `wsl.exe`: `Invoke-WslCapture` returns `Code`, `Text`
+    (standard output only, with any `wsl: ...` warning line removed) and `Err`
+    (standard error, used only in `Get-WslNote` for messages). A call that
+    waits prints "Still working, please wait..." every 20 s and is stopped
+    after 3 minutes; the interactive installer, the Ubuntu install and the
+    elevated step have no time limit. The download folder is removed when setup
+    ends, stops for a restart, or is interrupted (Ctrl+C).
+18. `windows\launch.bat` runs with delayed expansion off, starts Windows
+    Terminal with `-d "<its folder>"` (a `;` written `\;`) and
+    `%ComSpec% /c launch.bat`, so no path is re-quoted by Terminal or cmd. A
+    folder with `&` or `;` used to fail to open.
+19. Shortcut names keep accented letters and symbols (only `\ / : * ? " < > |`,
+    control characters and trailing dots or spaces go) and fall back to "Son of
+    Anton" for Windows' reserved names (CON, NUL, COM1 ...). The name in
+    `brain-name.txt` (read by the batch file) stays plain ASCII.
+20. Failure messages from the Windows setup carry what `wsl.exe` said
+    (`Get-WslNote`: its exit code and first line from standard error), and the
+    last lines of a failed health check are shown. Tests:
+    `tests/test_install_windows_wsl.sh` (stand-in `wsl.exe` and `wt.exe` built
+    by `tests/fixtures/windows/make-stubs.ps1`; every harness starts with
+    `guard.ps1`, which rebuilds PATH to the stand-ins plus System32 and refuses to
+    go on if a real `wt.exe` or `wsl.exe` could be reached; the one harness that
+    runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`; the PowerShell parts
+    need `SOA_TEST_WINDOWS=1`). `docs/WINDOWS-VM-CHECKS.md` lists what only a
+    clean Windows 11 machine can prove.
 
 ### Lane 2f: how your AI talks (A16)
 

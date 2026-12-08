@@ -9,7 +9,7 @@ if not exist "%~dp0install-windows.ps1" (
     pause
     exit /b 1
 )
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps1" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-windows.ps1" -UseLocalFiles %*
 if errorlevel 1 (
     echo.
     echo Setup stopped. Read the message above, then double-click this file again.
