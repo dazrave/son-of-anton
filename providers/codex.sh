@@ -307,7 +307,7 @@ _codex_chat_id_in() {
 
 _codex_chat_title() {
     local head60
-    head60="$(head -n 60 "$1" 2>/dev/null)"
+    head60="$(head -n 60 "$1" 2>/dev/null | tr -d '\0')"   # NULs stripped: bash warns about them in $( )
     # jq stops at the first match: fed from a variable, never a pipe it can close early.
     jq -Rrn 'first(inputs | fromjson? | .payload? // empty
         | select(type == "object" and .role == "user") | .content[]? | .text? // empty

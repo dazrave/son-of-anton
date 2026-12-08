@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2319,SC2088,SC2181  # expect script is meant literal; "check NAME $?" reads the status of the test just before it; ~ is in a label
 # Runs INSIDE a bare distro container, as root (CI only: see
 # .github/workflows/installers.yml). It makes a normal user, runs the real
 # install.sh as that user against the checked-out code (SOA_REPO_URL points
@@ -33,18 +34,19 @@ run_as() {
 
 # Harness-only setup (not the installer's job): a user, and optionally sudo.
 pm_setup() {
-    local want_sudo="${1:-1}"
+    local want_sudo="${1:-1}" pk=(expect)
+    [ "$want_sudo" = 1 ] && pk+=(sudo)
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -q || return 1
-        apt-get install -y -q expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        apt-get install -y -q "${pk[@]}" || return 1
     elif command -v dnf >/dev/null 2>&1; then
         # Fedora images ship neither su/runuser nor script: harness tools only.
-        dnf install -y -q util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        dnf install -y -q util-linux "${pk[@]}" || return 1
     elif command -v zypper >/dev/null 2>&1; then
-        zypper --non-interactive install util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        zypper --non-interactive install util-linux "${pk[@]}" || return 1
     elif command -v pacman >/dev/null 2>&1; then
-        pacman -Sy --noconfirm util-linux expect $([ "$want_sudo" = 1 ] && echo sudo) || return 1
+        pacman -Sy --noconfirm util-linux "${pk[@]}" || return 1
     fi
     return 0
 }
@@ -66,10 +68,13 @@ stage_source() {
 
 # The installer runs on a real terminal (a pty driven by expect), like a
 # person at a keyboard: dnf and zypper only ask their own questions on a
-# terminal. expect types the one expected answer to each package-manager
-# question: y for dnf's "Is this ok [y/N]" and zypper's "Continue? [y/n/...]",
+# terminal. expect answers ONLY the package manager's questions, matched narrowly:
+# y for dnf's "Is this ok [y/N]" (also its key import) and zypper's "Continue? [y/n",
 # a ("trust always") for zypper's [r/t/a/?] question about GitHub's key.
-# Exit status is the installer's own.
+# Any other [y/N] question is the installer's own ("Move it aside...?", "Replace it?"),
+# which --yes deliberately does not cover: it is NOT answered, the job fails, and
+# the question is written to the log and the summary.
+# Exit status is the installer's own (125 for an unexpected question).
 EXPECT_SCRIPT='
 set timeout 180
 log_user 1
@@ -78,8 +83,10 @@ set env(TERM) dumb
 set env(NO_COLOR) 1
 spawn {*}$argv
 expect {
+    -re {Is this ok \[y/N\]} { send "y\r"; exp_continue }
+    -re {Continue\? \[y/n} { send "y\r"; exp_continue }
     -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
-    -re {\[y/N\]|\[y/n[^\]]*\]} { send "y\r"; exp_continue }
+    -re {[^\r\n]*\[[yY]/[nN]\][^\r\n]*} { puts "\nUNEXPECTED-QUESTION: $expect_out(0,string)"; exec kill -9 [exp_pid]; exit 125 }
     timeout { puts "\nEXPECT-TIMEOUT: nothing happened for 180s (a question the driver does not know?)"; exec kill -9 [exp_pid]; exit 124 }
     eof
 }
@@ -101,6 +108,22 @@ install_run() { # install_run LOGNAME [extra args]
         echo "(no expect: running without a terminal)" >"$log"
         sh -c "$cmd" </dev/null >>"$log" 2>&1
     fi
+    local rc=$? q
+    q="$(tr -d '\r' <"$log" | grep -a -m1 'UNEXPECTED-QUESTION' | cut -c1-200)"
+    [ -z "$q" ] || record FAIL "the installer asked its own question, which the CI never answers: ${q#*UNEXPECTED-QUESTION: }"
+    return "$rc"
+}
+
+# What a second run must leave exactly as it was: the home folder (whole tree), the shell
+# start-up files, the installed copy's version, the link folder, the package repo folders.
+# No allow-list: the two snapshots must be identical.
+state_snapshot() {
+    find "$USER_HOME" -mindepth 1 | sort
+    for f in .bashrc .profile .bash_profile .bash_login .zshrc; do
+        [ -f "$USER_HOME/$f" ] && sha256sum "$USER_HOME/$f"
+    done
+    run_as 'git -C ~/.local/share/son-of-anton rev-parse HEAD' 2>&1
+    ls -A /etc/apt/sources.list.d /etc/apt/keyrings /etc/yum.repos.d /etc/zypp/repos.d 2>/dev/null
 }
 
 mode_sudo() {
@@ -130,10 +153,12 @@ mode_sudo() {
     [ "$(readlink "$USER_HOME/.local/bin/soa")" = "$USER_HOME/.local/share/son-of-anton/bin/soa" ]; check "~/.local/bin/soa links to the copy" $?
     ls -A "$USER_HOME" >"$OUT/home-listing.txt"
 
+    state_snapshot >"$OUT/state-before-second.txt" 2>&1
     install_run second
     check "second run exits 0" $?
-    grep -q 'Nothing needed changing' "$OUT/install-second.log" \
-        || grep -q 'Everything else was already in place' "$OUT/install-second.log"; check "second run is a no-op" $?
+    grep -q 'Nothing needed changing' "$OUT/install-second.log"; check "second run says nothing needed changing" $?
+    state_snapshot >"$OUT/state-after-second.txt" 2>&1
+    diff "$OUT/state-before-second.txt" "$OUT/state-after-second.txt" >"$OUT/state-diff-second.txt"; check "second run left the home, start-up files, installed copy and repo folders identical" $?
     install_run check --check; check "install.sh --check healthy" $?
 
     # Without a terminal soa only says it is ready (documented); SOA_INPUT=pipe
@@ -158,11 +183,13 @@ mode_nosudo() {
     ! command -v sudo >/dev/null 2>&1; check "harness: sudo is absent" $?
     make_user
     stage_source
+    state_snapshot >"$OUT/state-before-nosudo.txt" 2>&1
     install_run nosudo
     local rc=$?
     [ "$rc" != 0 ]; check "install without sudo refuses (exit $rc)" $?
     grep -q 'needs administrator rights, but "sudo" is not available' "$OUT/install-nosudo.log"; check "plain administrator message shown" $?
-    [ ! -e "$USER_HOME/.local/share/son-of-anton" ] && [ ! -e "$USER_HOME/.local/bin/soa" ]; check "nothing installed" $?
+    state_snapshot >"$OUT/state-after-nosudo.txt" 2>&1
+    diff "$OUT/state-before-nosudo.txt" "$OUT/state-after-nosudo.txt" >"$OUT/state-diff-nosudo.txt"; check "nothing changed in the home folder (whole listing and start-up files)" $?
     grep -q 'Nothing else was changed' "$OUT/install-nosudo.log"; check "says nothing else was changed" $?
 }
 
@@ -172,12 +199,12 @@ mode_unsupported() {
     apk add --no-cache bash expect >/dev/null 2>&1 || apk add --no-cache bash >/dev/null 2>&1 || true
     make_user
     stage_source
-    ls -A "$USER_HOME" | sort >"$OUT/home-before.txt"
+    state_snapshot >"$OUT/home-before.txt" 2>&1
     install_run unsupported
     local rc=$?
     [ "$rc" != 0 ]; check "unsupported system refuses (exit $rc)" $?
     grep -q 'I could not find a package manager' "$OUT/install-unsupported.log"; check "plain no-package-manager message" $?
-    ls -A "$USER_HOME" | sort >"$OUT/home-after.txt"
+    state_snapshot >"$OUT/home-after.txt" 2>&1
     cmp -s "$OUT/home-before.txt" "$OUT/home-after.txt"; check "home folder unchanged" $?
 }
 

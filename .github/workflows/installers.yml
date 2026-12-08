@@ -3,21 +3,33 @@ name: installers
 # The Linux installer on real, bare distro containers (docker run on the
 # runner: the images stay bare, with no git, curl, sudo or node). Free on
 # GitHub's runners and cannot touch anything real.
+#
+# The installer is pointed at the checked-out code (SOA_REPO_URL), not at a
+# download from GitHub, so the same job works whether the repo is private or
+# public, and it tests the commit under review rather than whatever is on main.
 
 on:
   push:
-    branches: [main, ci/installer-distros]
+    branches: [main]
   pull_request:
     paths:
       - install.sh
-      - 'linux/**'
+      - 'lib/**'
+      - 'providers/**'
       - 'bin/**'
+      - 'linux/**'
+      - VERSION
       - 'ci/**'
       - .github/workflows/installers.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push to the same branch or PR cancels the older run.
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   installer:
