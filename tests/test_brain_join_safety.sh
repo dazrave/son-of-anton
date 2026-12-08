@@ -251,7 +251,7 @@ export SOA_CHAT_ID=4242
 on a brain_seen_set "$BA"
 plain_send b notes/topics/shared.md $'line one\nline two\nline three\nB added this'
 SOA_CHAT_ID=777 on a soa_save_main 'other chat' >/dev/null 2>&1
-printf 'line one\nline two\nline three\nchat one added this\n' >"$BA/notes/topics/shared.md"
+printf 'line one\nline two\nline three, changed by chat one\n' >"$BA/notes/topics/shared.md"
 ss 'stale'
 t_case '7: the stale copy is refused once (7)'
 assert_eq "$T_RC" 7
@@ -259,7 +259,7 @@ assert_contains "$T_OUT" $'Nothing was saved: these notes were updated from GitH
 assert_contains "$T_OUT" 'Read them again, put your change back in, then run soa save again.'
 t_case '7: the chat'"'"'s copy is kept, and said so'
 assert_contains "$T_OUT" 'Nothing is lost: your version of each is kept in'
-assert_contains "$(cat "$(find "$(kept_root)" -name shared.md | tail -n 1)")" 'chat one added this'
+assert_contains "$(cat "$(find "$(kept_root)" -name shared.md | tail -n 1)")" 'changed by chat one'
 t_case '7: the newer version is back in the file, for the chat to read'
 assert_contains "$(cat "$BA/notes/topics/shared.md")" 'B added this'
 printf 'line one\nline two\nline three\nB added this\nchat one added this\n' >"$BA/notes/topics/shared.md"
@@ -290,6 +290,7 @@ assert_eq "$sent" "$(( $(git -C "$ORIGIN" rev-list --count main) - 1 ))"
 new_world
 printf 'half\n' >"$BA/.brain.conf.Ab12Cd"
 mkdir -p "$BA/.git/soa-conf.Zz98Yy"; : >"$BA/.git/soa-conf.Zz98Yy/index"
+touch -d '5 minutes ago' "$BA/.brain.conf.Ab12Cd" "$BA/.git/soa-conf.Zz98Yy"
 printf 'mine\n' >"$BA/.brain.conf.notes-of-mine"
 printf 'x\n' >"$BA/notes/daily/x.md"
 ss 'x'
@@ -305,7 +306,7 @@ printf 'n\n' >"$BA/notes/daily/n.md"
 T_OUT="$(SOA_NET_TIMEOUT="a[\$(touch $T_TMP/pwned1)]" SOA_SAVE_LOCK_WAIT="a[\$(touch $T_TMP/pwned2)]" \
     SOA_BRAIN_LOCK_WAIT="a[\$(touch $T_TMP/pwned3)]" on a soa_save_main 'n' 2>&1)"; T_RC=$?
 t_case 'numbers: hostile SOA_NET_TIMEOUT / SOA_SAVE_LOCK_WAIT / SOA_BRAIN_LOCK_WAIT run nothing'
-assert_eq "$(ls "$T_TMP" | grep -c pwned)" 0
+assert_eq "$(find "$T_TMP" -maxdepth 1 -name '*pwned*' | wc -l)" 0
 t_case 'numbers: and the defaults are used (the save is sent)'
 assert_eq "$T_RC|$(online_file notes/daily/n.md)" '0|n'
 t_case 'numbers: soa_net_secs falls back to 20 for anything but a plain number'

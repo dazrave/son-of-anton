@@ -513,10 +513,11 @@ _brain_refuse_staged() {
 # An AI may be working in the brain: saving only reads its files, and a
 # join never overwrites a file with unsaved changes (see brain-join.sh).
 _brain_save_ready() {
-    local dir="$1" key
+    local dir="$1" key line
     BRAIN_JOIN_RECOVERED=''
     brain_join_recover "$dir"
-    [ -z "$BRAIN_JOIN_RECOVERED" ] || ui_note 'An earlier try at bringing your notes together was cut short. I put everything back as it was.'
+    line="$(brain_join_recovered_line)"
+    [ -z "$line" ] || ui_note "$line"
     if brain_join_chat_open "$dir"; then
         ui_warn 'Your notes are part way through being brought together in a chat, so I cannot save here yet.'
         ui_note 'Start a chat and say: finish bringing my notes together. Or say: stop bringing my notes together.'
@@ -681,7 +682,10 @@ _brain_commit_files() {
         p="${BRAIN_SAVE_FILES[i]}"
         _brain_is_real_dir "$dir" "$p" || paths+=("$p")
     done
-    out="$(brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${paths[@]}" 2>&1 >/dev/null)" && return 0
+    if out="$(brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m "$msg" -- "${paths[@]}" 2>&1 >/dev/null)"; then
+        declare -F brain_saved_here_add >/dev/null && brain_saved_here_add "$dir"
+        return 0
+    fi
     while IFS= read -r line; do
         line="${line#fatal: }"
         line="${line#error: }"

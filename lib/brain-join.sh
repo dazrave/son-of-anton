@@ -24,6 +24,22 @@
 BRAIN_JOIN_MSG='Bring together notes from two places'
 BRAIN_JOIN_RECOVERED_LINE='An earlier try at bringing your notes together was cut short. I put everything back as it was.'
 BRAIN_JOIN_OPEN_LINE='An earlier try at bringing your notes together was cut short, and notes were changed since, so I left them as they are.'
+BRAIN_JOIN_UNSURE_LINE='An earlier try at bringing your notes together was cut short. I could not tell whether notes were changed since, so I left them as they are.'
+
+# brain_join_recovered_line: the ONE place that words what brain_join_recover
+# just did (BRAIN_JOIN_RECOVERED): 1 = undone after the fingerprint matched,
+# open = left open because notes changed, unsure = left open because no
+# fingerprint was written. Prints nothing when there was nothing to recover.
+brain_join_recovered_line() {
+    case "${BRAIN_JOIN_RECOVERED:-}" in
+        1) printf '%s\n' "$BRAIN_JOIN_RECOVERED_LINE" ;;
+        open) printf '%s\n' "$BRAIN_JOIN_OPEN_LINE" ;;
+        unsure) printf '%s\n' "$BRAIN_JOIN_UNSURE_LINE" ;;
+    esac
+}
+
+# brain_join_recovered_open: did the recovery leave a join open (for a chat)?
+brain_join_recovered_open() { case "${BRAIN_JOIN_RECOVERED:-}" in open | unsure) return 0 ;; esac; return 1; }
 
 # A file in the brain's git folder (works for linked worktrees too).
 _bjoin_gitpath() {
@@ -180,10 +196,9 @@ brain_join_recover() {
                 _bjoin_shielded -C "$dir" merge --abort
                 BRAIN_JOIN_RECOVERED=1
             else
-                cmark="$(_bjoin_chat_mark "$dir")" || return 0
-                bjoin_settle "$dir" "$head" "$tip" || return 0
-                { printf '%s\n%s\n' "$head" "$tip"; printf '%s\n' "${BJOIN_LIST[@]}"; } >"$cmark" || return 0
+                bjoin_finish_open "$dir" "$head" "$tip" || return 0
                 BRAIN_JOIN_RECOVERED=open
+                [ -n "$print" ] || BRAIN_JOIN_RECOVERED=unsure
             fi
         fi
     fi
@@ -252,6 +267,7 @@ _bjoin_is_join() {
 brain_join_locked() {
     local dir="$1" tip="${BRAIN_JOIN_TIP:-}" head base
     BRAIN_JOIN_DID=none BRAIN_JOIN_THEIRS=0 BRAIN_JOIN_OURS=0 BRAIN_JOIN_FILES=() BRAIN_JOIN_WHY='' BRAIN_JOIN_BOTH=()
+    BJOIN_ATTRS_KEPT=''
     brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
     if brain_join_chat_open "$dir"; then return 6; fi
@@ -298,10 +314,11 @@ brain_join_list() {
 # Save my notes). Never shows git words.
 brain_join_say() {
     local rc="$1"
-    case "${BRAIN_JOIN_RECOVERED:-}" in
-        1) ui_note "$BRAIN_JOIN_RECOVERED_LINE" ;;
-        open) ui_note "$BRAIN_JOIN_OPEN_LINE" ;;
-    esac
+    local line
+    line="$(brain_join_recovered_line)"
+    [ -z "$line" ] || ui_note "$line"
+    line="$(bjoin_attrs_line)"
+    [ -z "$line" ] || ui_note "$line"
     case "$rc" in
         0) case "$BRAIN_JOIN_DID" in
                ff) ui_tick "Brain brought up to date ($BRAIN_JOIN_THEIRS new update(s) from GitHub)." ;;

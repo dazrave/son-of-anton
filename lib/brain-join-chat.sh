@@ -15,10 +15,11 @@ _BJCHAT_MARKS='^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)( |$)'
 
 # What soa save says after brain_join_recover, on every route.
 _bsave_say_recovered() {
-    case "${BRAIN_JOIN_RECOVERED:-}" in
-        1) _bsave_err "$BRAIN_JOIN_RECOVERED_LINE" ;;
-        open) _bsave_err "$BRAIN_JOIN_OPEN_LINE"; _bjchat_say_both ;;
-    esac
+    local line
+    line="$(brain_join_recovered_line)"
+    [ -z "$line" ] || _bsave_err "$line"
+    if brain_join_recovered_open; then _bjchat_say_both; fi
+    return 0
 }
 
 # The notes kept both ways (bjoin_settle), and where edited copies went.
@@ -73,6 +74,16 @@ _bsave_finish_join() {
         _bsave_err 'A bringing-together was started by another tool, so it was left alone and nothing was saved. Tell the person.'
         return 1
     fi
+    # A join cut short before it was settled (a kill during soa save --join):
+    # settle it now, the same way, before anything is saved.
+    if ! bjoin_open_settled "$dir"; then
+        if ! bjoin_finish_open "$dir" "$BJCHAT_HEAD" "$BJCHAT_TIP"; then
+            _bsave_err 'The notes could not be brought together just now, so nothing was saved. Tell the person.'
+            return 1
+        fi
+        _bjchat_say_both
+    fi
+    _bjchat_restore_beside "$dir"
     _bjchat_files "$dir"
     for p in "${BJCHAT_FILES[@]}"; do
         [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && grep -qaE -e "$_BJCHAT_MARKS" -- "$dir/$p" 2>/dev/null && marked+=("$p")
@@ -98,14 +109,30 @@ _bsave_finish_join() {
         _bsave_err 'The notes could not be saved just now (check the name and email in Settings, GitHub sign-in).'
         return 1
     fi
-    rm -f -- "$(_bjoin_chat_mark "$dir")"
+    rm -f -- "$(_bjoin_chat_mark "$dir")" "$(_bjoin_gitpath "$dir" soa-join-before)"
     return 0
+}
+
+# A file the join wrote beside a note ("NAME (from GitHub, DATE).EXT") that is
+# listed in the chat's marker, still in the index, and gone from disk is
+# written back from the index: no later step may save its removal.
+_bjchat_restore_beside() {
+    local dir="$1" mark n=0 p
+    mark="$(_bjoin_chat_mark "$dir")" && [ -f "$mark" ] || return 0
+    while IFS= read -r p; do
+        n=$((n + 1)); [ "$n" -gt 2 ] || continue
+        case "$p" in *' (from GitHub, '*) ;; *) continue ;; esac
+        _normal_rel_ok "$p" || continue
+        [ -e "$dir/$p" ] || [ -L "$dir/$p" ] && continue
+        [ -n "$(brain_git -C "$dir" --literal-pathspecs ls-files -- "$p" 2>/dev/null)" ] || continue
+        brain_git -C "$dir" --literal-pathspecs checkout-index -f -- "$p" >/dev/null 2>&1
+    done <"$mark"
 }
 
 # ---- soa save --join -------------------------------------------------------------
 
 _bjchat_start_locked() {
-    local dir="$1" tip="$BRAIN_JOIN_TIP" head base mark sig='' rc
+    local dir="$1" tip="$BRAIN_JOIN_TIP" head base mark before sig='' rc
     brain_join_recover "$dir"
     _bsave_say_recovered
     if brain_join_chat_open "$dir"; then _bjchat_open_said "$dir"; return $?; fi
@@ -140,27 +167,49 @@ _bjchat_start_locked() {
     trap 'sig=TERM' TERM
     trap 'sig=HUP' HUP
     mark="$(_bjoin_chat_mark "$dir")" || { trap - INT TERM HUP; return 1; }
+    before="$(_bjoin_gitpath "$dir" soa-join-before)" || { trap - INT TERM HUP; return 1; }
+    _bjoin_print "$dir" >"$before" 2>/dev/null || { trap - INT TERM HUP; return 1; }
     printf '%s\n%s\n' "$head" "$tip" >"$mark" || { trap - INT TERM HUP; return 1; }
     _bjoin_same_clear "$dir" "$tip"
     _bjoin_shielded -C "$dir" merge --no-ff --no-edit --no-verify --no-overwrite-ignore --no-gpg-sign \
         --no-rerere-autoupdate --quiet -m "$BRAIN_JOIN_MSG" "$tip"
     BJCHAT_FILES=() BJOIN_BOTH_LINES=() BJOIN_TEXT=()
     if _bjoin_has_merge "$dir"; then
-        if ! bjoin_settle "$dir" "$head" "$tip" || ! _bjchat_list_ok "${BJOIN_LIST[@]}" \
-            || ! printf '%s\n' "${BJOIN_LIST[@]}" >>"$mark"; then
+        if ! bjoin_finish_open "$dir" "$head" "$tip"; then
             sig=odd
             _bjoin_shielded -C "$dir" merge --abort
-            rm -f -- "$mark"
+            rm -f -- "$mark" "$(_bjoin_plan_file "$dir")"
         fi
         BJCHAT_FILES=("${BJOIN_TEXT[@]}")
     else
-        rm -f -- "$mark"
+        rm -f -- "$mark" "$before"
     fi
     _bjoin_same_back "$dir" "$tip"
     trap - INT TERM HUP
     BRAIN_JOIN_SIGNAL=''
     case "$sig" in INT|TERM|HUP) BRAIN_JOIN_SIGNAL="$sig" ;; esac
     _bjchat_start_said "$dir" "$head" "$sig"
+}
+
+# Is the brain exactly as it was just before soa save --join (the same
+# fingerprint the automatic join uses, taken before git ran)? The record is
+# used once.
+_bjchat_back_as_before() {
+    local f want=''
+    f="$(_bjoin_gitpath "$1" soa-join-before)" || return 1
+    [ -f "$f" ] && IFS= read -r want <"$f"
+    rm -f -- "$f"
+    [ -n "$want" ] && [ "$(_bjoin_print "$1")" = "$want" ]
+}
+
+# Are these paths exactly as in the last save (in the index and on disk,
+# nothing extra)? Checked after a stop puts them back.
+_bjchat_paths_as_saved() {
+    local dir="$1" out
+    shift
+    [ "$#" -gt 0 ] || return 0
+    out="$(brain_git -C "$dir" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "$@" 2>/dev/null)" || return 1
+    [ -z "$out" ]
 }
 
 # Every name can go in the marker (one per line).
@@ -181,7 +230,9 @@ _bjchat_open_said() {
 
 # What soa save --join says once git is done.
 _bjchat_start_said() {
-    local dir="$1" head="$2" sig="$3"
+    local dir="$1" head="$2" sig="$3" line
+    line="$(bjoin_attrs_line)"
+    [ -z "$line" ] || _bsave_err "$line"
     if _bjoin_has_merge "$dir"; then
         _bjchat_say_both
         if [ "${#BJCHAT_FILES[@]}" -gt 0 ]; then _bjchat_say_marked "${BJCHAT_FILES[@]}"; return 6; fi
@@ -189,7 +240,12 @@ _bjchat_start_said() {
         return 0
     fi
     if [ -n "$sig" ] && [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" = "$head" ]; then
-        _bsave_err 'Stopped. Everything is back as it was.'
+        if _bjchat_back_as_before "$dir"; then
+            _bsave_err 'Stopped. Everything is back as it was.'
+        else
+            [ -z "${BRAIN_KEPT_DIR:-}" ] || _bsave_err "Copies of notes that were edited are kept in $BRAIN_KEPT_DIR"
+            _bsave_err 'Stopped part way, and I could not prove that everything is back as it was. Tell the person.'
+        fi
         return 1
     fi
     if [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" != "$head" ]; then
@@ -252,18 +308,24 @@ _bjchat_stop_locked() {
                 brain_git -C "$dir" --literal-pathspecs checkout -q "$BJCHAT_HEAD" -- "$p" >/dev/null 2>&1
             else
                 brain_git -C "$dir" --literal-pathspecs rm -r --cached -q --ignore-unmatch -- "$p" >/dev/null 2>&1
-                if [ -f "$dir/$p" ] || [ -L "$dir/$p" ]; then rm -f -- "$dir/$p"; fi
+                if [ -f "$dir/$p" ] || [ -L "$dir/$p" ]; then rm -f -- "$dir/$p" 2>/dev/null; fi
             fi
         done
         _bjoin_shielded -C "$dir" merge --abort
-        if _bjoin_has_merge "$dir" || [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" != "$BJCHAT_HEAD" ]; then
+        rm -f -- "$(_bjoin_plan_file "$dir")"
+        if _bjoin_has_merge "$dir" || [ "$(brain_git -C "$dir" rev-parse -q --verify HEAD)" != "$BJCHAT_HEAD" ] \
+            || ! _bjchat_paths_as_saved "$dir" "${BJCHAT_STOP[@]}"; then
             [ -z "$BRAIN_KEPT_DIR" ] || _bsave_err "Copies of the notes edited since soa save --join are kept in $BRAIN_KEPT_DIR"
             _bsave_err 'It could not be put back as it was. Tell the person.'
             return 1
         fi
         rm -f -- "$(_bjoin_chat_mark "$dir")"
         [ -z "$BRAIN_KEPT_DIR" ] || _bsave_out "Copies of the notes edited since soa save --join are kept in $BRAIN_KEPT_DIR"
-        _bsave_out 'Stopped. Everything is back as it was before soa save --join.'
+        if _bjchat_back_as_before "$dir"; then
+            _bsave_out 'Stopped. Everything is back as it was before soa save --join.'
+        else
+            _bsave_out 'Stopped. The notes in question are back as they were in the last save.'
+        fi
         return 0
     fi
     if _bjoin_has_merge "$dir"; then

@@ -83,7 +83,7 @@ _bsave_refuse_private() {
 
 _bsave_save_locked() {
     local dir="$1" desc="$2" rc
-    BSAVE_SAVED=0 BSAVE_FINISHED=0
+    BSAVE_SAVED=0 BSAVE_FINISHED=0 BSAVE_STALE_JOINED=()
     brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
     _bsave_say_recovered
@@ -120,6 +120,9 @@ _bsave_save_locked() {
     [ "$rc" -eq 0 ] || { _bsave_err 'The notes could not be saved just now.'; return 1; }
     _brain_commit_files "$dir" "$desc" || { _bsave_err "$(_brain_commit_fail_text)"; return 1; }
     BSAVE_SAVED="${#BRAIN_SAVE_FILES[@]}"
+    # This chat has seen its own save, and nothing the join after it brings
+    # in: those changes count as unseen until it saves those notes again.
+    brain_seen_set "$dir"
     return 0
 }
 
@@ -164,13 +167,14 @@ _bsave_record_locked() { _brain_push_record "$@"; }
 # BSAVE_KEPT, BSAVE_JOINED. Status as soa save's own.
 _bsave_send() {
     local dir="$1" try rc sha
-    BSAVE_SENT=0 BSAVE_KEPT='' BSAVE_JOINED=0 BSAVE_BOTH=()
+    BSAVE_SENT=0 BSAVE_KEPT='' BSAVE_JOINED=0 BSAVE_BOTH=() BSAVE_ATTRS=''
     _bsave_place "$dir" || return 0
     for try in 1 2 3; do
         BRAIN_JOIN_TIP=''
         brain_join_fetch "$dir" || { BSAVE_KEPT='GitHub could not be reached just now. It will go with the next save.'; return 0; }
         soa_with_lock brain "$(_bsave_wait)" brain_join_locked "$dir"
         rc=$?
+        [ -z "${BJOIN_ATTRS_KEPT:-}" ] || BSAVE_ATTRS="$BJOIN_ATTRS_KEPT"
         brain_join_after_signal
         case "$rc" in
             0) [ "${BRAIN_JOIN_DID:-none}" = none ] || BSAVE_JOINED=$((BSAVE_JOINED + BRAIN_JOIN_THEIRS))
@@ -271,14 +275,15 @@ _bsave_run() {
     esac
     _bsave_send "$dir"
     rc=$?
-    brain_seen_set "$dir"
     _bsave_report "$rc"
     rc=$?
-    if [ "$rc" -eq 0 ] && [ "${#BSAVE_BOTH[@]}" -gt 0 ]; then
+    local -a both=("${BSAVE_STALE_JOINED[@]}" "${BSAVE_BOTH[@]}")
+    if [ "$rc" -eq 0 ] && [ "${#both[@]}" -gt 0 ]; then
         _bsave_out 'These notes were changed in both places and joined automatically:'
-        brain_join_list _bsave_out '  ' "${BSAVE_BOTH[@]}"
+        brain_join_list _bsave_out '  ' "${both[@]}"
         _bsave_out 'Read them again.'
     fi
+    [ -z "${BSAVE_ATTRS:-}" ] || _bsave_out "$(BJOIN_ATTRS_KEPT="$BSAVE_ATTRS" bjoin_attrs_line)"
     return "$rc"
 }
 

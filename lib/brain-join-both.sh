@@ -23,11 +23,45 @@ _BJOIN_ATTRS='# Written by the launcher before notes are brought together, and w
 * merge=text conflict-marker-size=7 -working-tree-encoding
 '
 
+# bjoin_write_attrs DIR: write the launcher's rules. A file there that is
+# the person's own (a plain file with other text in it) is first copied, once
+# per brain, to <brain_state_home>/kept/<time>/attributes; BJOIN_ATTRS_KEPT
+# then names that folder for the join to say (empty when nothing was kept).
 bjoin_write_attrs() {
-    local f
+    local f flag
+    BJOIN_ATTRS_KEPT=''
     f="$(_bjoin_gitpath "$1" info/attributes)" || return 1
-    mkdir -p -- "${f%/*}" || return 1
-    printf '%s' "$_BJOIN_ATTRS" >"$f.soa.$$" && mv -f -- "$f.soa.$$" "$f"
+    mkdir -p -- "${f%/*}" 2>/dev/null || return 1
+    if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ "$(cat -- "$f" 2>/dev/null; printf x)" != "${_BJOIN_ATTRS}x" ]; then
+        flag="$(brain_state_home "$1")/attributes-kept" || return 1
+        if [ ! -e "$flag" ]; then
+            _bjoin_keep_attrs "$1" "$f" "$flag" || return 1
+        fi
+    fi
+    printf '%s' "$_BJOIN_ATTRS" >"$f.soa.$BASHPID" && mv -f -- "$f.soa.$BASHPID" "$f"
+}
+
+# Copy the person's own attributes file F into a new kept folder, then mark
+# FLAG so it is kept only once. 1 = it could not be kept (nothing written).
+_bjoin_keep_attrs() {
+    local dir="$1" f="$2" flag="$3" root stamp n=0 d
+    root="$(brain_state_home "$dir")/kept" || return 1
+    ( umask 077; mkdir -p -- "$root" ) 2>/dev/null || return 1
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    d="$root/$stamp-attributes"
+    until ( umask 077; mkdir -- "$d" ) 2>/dev/null; do
+        n=$((n + 1)); [ "$n" -lt 100 ] || return 1
+        d="$root/$stamp-attributes-$n"
+    done
+    ( umask 077; cat -- "$f" >"$d/attributes" ) 2>/dev/null && cmp -s -- "$f" "$d/attributes" || return 1
+    printf '%s\n' "$d" >"$flag" 2>/dev/null || return 1
+    BJOIN_ATTRS_KEPT="$d"
+}
+
+# The line a join says when the person's own attributes file was kept.
+bjoin_attrs_line() {
+    [ -n "${BJOIN_ATTRS_KEPT:-}" ] || return 0
+    printf "Your own .git/info/attributes file was replaced by the launcher's. A copy of yours is kept in %s\n" "$BJOIN_ATTRS_KEPT"
 }
 
 # The entry at PATH in COMMIT: "MODE TYPE SHA", empty when there is none.
@@ -137,13 +171,13 @@ _bjoin_write_side() {
     done < <(brain_git -C "$dir" --literal-pathspecs ls-tree -r -z "$commit" -- "$root" 2>/dev/null)
 }
 
-# Keep both sides of ROOT (any kind but text). BJOIN_BESIDE = where GitHub's
-# version went ('' when it was removed online). The files git left are first
-# checked: anything not equal to a saved version was kept by the caller.
+# Keep both sides of ROOT (any kind but text): this computer's version under
+# its name, GitHub's under BESIDE ('' when it was removed online). The files
+# git left are first checked: anything not equal to a saved version was kept
+# by the caller. Running it again gives the same result.
 _bjoin_keep_both() {
-    local dir="$1" head="$2" tip="$3" root="$4" day="$5" p
+    local dir="$1" head="$2" tip="$3" root="$4" beside="$5" p
     local -a left=()
-    BJOIN_BESIDE=''
     mapfile -d '' -t left < <(_bjoin_left_for "$dir" "$root")
     if [ "${#left[@]}" -gt 0 ]; then
         brain_git -C "$dir" --literal-pathspecs rm -r --cached -q --ignore-unmatch -- "${left[@]}" >/dev/null 2>&1 || return 1
@@ -158,42 +192,120 @@ _bjoin_keep_both() {
     if [ -n "$(_bjoin_entry "$dir" "$head" "$root")" ]; then
         brain_git -C "$dir" --literal-pathspecs checkout -q "$head" -- "$root" >/dev/null 2>&1 || return 1
     fi
-    if [ -n "$(_bjoin_entry "$dir" "$tip" "$root")" ] && [ "$(_bjoin_entry "$dir" "$head" "$root")" != "$(_bjoin_entry "$dir" "$tip" "$root")" ]; then
-        BJOIN_BESIDE="$(_bjoin_beside "$dir" "$head" "$tip" "$root" "$day")"
-        _bjoin_write_side "$dir" "$tip" "$root" "$BJOIN_BESIDE" || return 1
+    if [ -n "$beside" ]; then
+        _bjoin_write_side "$dir" "$tip" "$root" "$beside" || return 1
     fi
     return 0
 }
 
-# bjoin_settle DIR HEAD TIP: after git stopped with notes in question, keep
-# both sides of every root that cannot carry marker lines. Edited files that
-# would be replaced are copied to a kept folder first (BRAIN_KEPT_DIR).
-# Sets BJOIN_TEXT (roots left with marker lines), BJOIN_BOTH_LINES (what was
-# done, one plain line each) and BJOIN_LIST (roots and beside names, for the
-# chat marker). 0 = done, 1 = could not (nothing was replaced).
+# Does ROOT need GitHub's version written beside it (GitHub has it, and it
+# differs from this computer's)?
+_bjoin_needs_beside() {
+    local te
+    te="$(_bjoin_entry "$1" "$3" "$4")"
+    [ -n "$te" ] && [ "$(_bjoin_entry "$1" "$2" "$4")" != "$te" ]
+}
+
+_bjoin_plan_file() { _bjoin_gitpath "$1" soa-join-plan; }
+
+# bjoin_settle DIR HEAD TIP: settle every note in question that is not text
+# (keep both, see above). Safe to run again after a kill at ANY point: before
+# it changes anything it writes a plan in the git folder (the commit before,
+# the online save, then "KIND<TAB>ROOT<TAB>BESIDE" per note in question), and
+# a later run for the same two saves works from that plan and from what is in
+# the index and on disk, never from memory. Every step is a "make it so" (the
+# file beside is GitHub's version under the planned name; the name itself is
+# this computer's version), so running it twice changes nothing more. Copies
+# of edited files are kept first. Sets BJOIN_TEXT (text notes, for the
+# marker lines), BJOIN_BOTH_LINES, BJOIN_LIST (every name to save, the files
+# beside included) and BRAIN_KEPT_DIR. The caller removes the plan
+# (bjoin_finish_open does) once the chat's marker holds the list.
 bjoin_settle() {
-    local dir="$1" head="$2" tip="$3" day root kind p n
-    local -a other=() edited=() kinds=()
+    local dir="$1" head="$2" tip="$3" plan day root kind beside h='' t='' line n p bh
+    local -a roots=() kinds=() besides=() edited=()
     BJOIN_TEXT=() BJOIN_BOTH_LINES=() BJOIN_LIST=() BRAIN_KEPT_DIR=''
-    day="$(date +%Y-%m-%d)"
-    _bjoin_roots "$dir" "$head" "$tip"
-    for root in "${BJOIN_ROOTS[@]}"; do
-        kind="$(_bjoin_kind "$dir" "$head" "$tip" "$root")"
-        if [ "$kind" = text ]; then BJOIN_TEXT+=("$root"); BJOIN_LIST+=("$root"); continue; fi
-        other+=("$root"); kinds+=("$kind")
+    plan="$(_bjoin_plan_file "$dir")" || return 1
+    [ -f "$plan" ] && { IFS= read -r h; IFS= read -r t; } <"$plan"
+    if [ -n "$h" ] && [ "$h" = "$head" ] && [ "$t" = "$tip" ]; then
+        n=0
+        while IFS= read -r line; do
+            n=$((n + 1)); [ "$n" -gt 2 ] || continue
+            IFS=$'\t' read -r kind root beside <<<"$line"
+            roots+=("$root") kinds+=("$kind") besides+=("$beside")
+        done <"$plan"
+    else
+        day="$(date +%Y-%m-%d)"
+        _bjoin_roots "$dir" "$head" "$tip"
+        for root in "${BJOIN_ROOTS[@]}"; do
+            case "$root" in *$'\t'* | *$'\n'*) return 1 ;; esac
+            kind="$(_bjoin_kind "$dir" "$head" "$tip" "$root")"
+            beside=''
+            if [ "$kind" != text ] && _bjoin_needs_beside "$dir" "$head" "$tip" "$root"; then
+                beside="$(_bjoin_beside "$dir" "$head" "$tip" "$root" "$day")"
+            fi
+            roots+=("$root") kinds+=("$kind") besides+=("$beside")
+        done
+        { printf '%s\n%s\n' "$head" "$tip"
+          for ((n = 0; n < ${#roots[@]}; n++)); do printf '%s\t%s\t%s\n' "${kinds[n]}" "${roots[n]}" "${besides[n]}"; done
+        } >"$plan.tmp" 2>/dev/null && mv -f -- "$plan.tmp" "$plan" || return 1
+    fi
+    # Copies first: anything under a note in question (or a file beside it)
+    # that is not one of the saved versions.
+    for ((n = 0; n < ${#roots[@]}; n++)); do
+        [ "${kinds[n]}" != text ] || continue
+        root="${roots[n]}" beside="${besides[n]}"
         while IFS= read -r -d '' p; do
             [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && ! _bjoin_known_content "$dir" "$head" "$tip" "$root" "$p" && edited+=("$p")
         done < <(_bjoin_left_for "$dir" "$root")
+        if [ -n "$beside" ] && [ -f "$dir/$beside" ] && [ ! -L "$dir/$beside" ]; then
+            bh="$(brain_git -C "$dir" hash-object --no-filters -- "$beside" 2>/dev/null)"
+            [ "$bh" = "$(brain_git -C "$dir" rev-parse -q --verify "$tip:$root" 2>/dev/null)" ] || edited+=("$beside")
+        fi
     done
-    [ "${#other[@]}" -gt 0 ] || return 0
     brain_keep_copy "$dir" "${edited[@]}" || return 1
-    for ((n = 0; n < ${#other[@]}; n++)); do
-        root="${other[$n]}"
-        _bjoin_keep_both "$dir" "$head" "$tip" "$root" "$day" || return 1
+    for ((n = 0; n < ${#roots[@]}; n++)); do
+        root="${roots[n]}" kind="${kinds[n]}" beside="${besides[n]}"
         BJOIN_LIST+=("$root")
-        [ -z "$BJOIN_BESIDE" ] || BJOIN_LIST+=("$BJOIN_BESIDE")
-        BJOIN_BOTH_LINES+=("$(_bjoin_both_line "${kinds[$n]}" "$(_brain_show "$root")" "$(_brain_show "$BJOIN_BESIDE")")")
+        if [ "$kind" = text ]; then BJOIN_TEXT+=("$root"); continue; fi
+        _bjoin_keep_both "$dir" "$head" "$tip" "$root" "$beside" || return 1
+        [ -z "$beside" ] || BJOIN_LIST+=("$beside")
+        BJOIN_BOTH_LINES+=("$(_bjoin_both_line "$kind" "$(_brain_show "$root")" "$(_brain_show "$beside")")")
     done
+    return 0
+}
+
+# Is the chat's join already settled (its marker holds the list, and no plan
+# is left from a run that was cut short)?
+bjoin_open_settled() {
+    local mark plan n=0 line
+    mark="$(_bjoin_chat_mark "$1")" && [ -f "$mark" ] || return 1
+    plan="$(_bjoin_plan_file "$1")" || return 1
+    [ ! -e "$plan" ] || return 1
+    while IFS= read -r line; do n=$((n + 1)); done <"$mark"
+    [ "$n" -gt 2 ]
+}
+
+# bjoin_finish_open DIR HEAD TIP: the ONE way an open join is made ready for
+# a chat, used by soa save --join, by the recovery of a join cut short, and
+# by soa save when it finds a chat's join that was never settled. It settles
+# (keeps both where marker lines cannot work), then writes the chat's marker
+# (commit before, online save, every name) in one step, then removes the
+# plan. Safe to run again after a kill at any point. An already settled join
+# only has its names read back (BJOIN_LIST, BJOIN_TEXT stays as listed).
+bjoin_finish_open() {
+    local dir="$1" head="$2" tip="$3" mark plan n=0 line
+    mark="$(_bjoin_chat_mark "$dir")" || return 1
+    plan="$(_bjoin_plan_file "$dir")" || return 1
+    if bjoin_open_settled "$dir"; then
+        BJOIN_LIST=() BJOIN_TEXT=() BJOIN_BOTH_LINES=() BRAIN_KEPT_DIR=''
+        while IFS= read -r line; do n=$((n + 1)); [ "$n" -le 2 ] || BJOIN_LIST+=("$line"); done <"$mark"
+        return 0
+    fi
+    bjoin_settle "$dir" "$head" "$tip" || return 1
+    for line in "${BJOIN_LIST[@]}"; do case "$line" in *$'\n'*) return 1 ;; esac; done
+    { printf '%s\n%s\n' "$head" "$tip"; printf '%s\n' "${BJOIN_LIST[@]}"; } >"$mark.tmp" 2>/dev/null \
+        && mv -f -- "$mark.tmp" "$mark" || return 1
+    rm -f -- "$plan"
     return 0
 }
 

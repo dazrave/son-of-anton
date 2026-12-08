@@ -37,6 +37,12 @@ assert_eq "$T_OUT" "Saved 1 note file(s). Sent 1 save(s) to $ORIGIN."
 ss 'nothing'
 t_case 'nothing: nothing new to save, status 0'
 assert_eq "$T_RC|$T_OUT" '0|Nothing new to save. Everything is already on GitHub.'
+mv "$ORIGIN" "$ORIGIN.away"
+ss 'nothing, offline'
+mv "$ORIGIN.away" "$ORIGIN"
+t_case 'nothing, GitHub not reached: never claims it is already on GitHub'
+assert_not_contains "$T_OUT" 'already on GitHub'
+assert_contains "$T_OUT" 'Nothing new to save.'
 
 t_case 'place: a changed address is not the approved place'
 git -C "$BA" remote set-url origin "$T_TMP/other.git"

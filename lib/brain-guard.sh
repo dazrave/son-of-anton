@@ -31,7 +31,7 @@ brain_keep_copy() {
     for p in "$@"; do [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && BRAIN_KEPT_FILES+=("$p"); done
     [ "${#BRAIN_KEPT_FILES[@]}" -gt 0 ] || return 0
     root="$(brain_state_home "$dir")/kept" || return 1
-    ( umask 077; mkdir -p -- "$root" ) || return 1
+    ( umask 077; mkdir -p -- "$root" ) 2>/dev/null || return 1
     stamp="$(date +%Y%m%d-%H%M%S)"
     BRAIN_KEPT_DIR="$root/$stamp"
     until ( umask 077; mkdir -- "$BRAIN_KEPT_DIR" ) 2>/dev/null; do
@@ -41,8 +41,8 @@ brain_keep_copy() {
     done
     for p in "${BRAIN_KEPT_FILES[@]}"; do
         dest="$BRAIN_KEPT_DIR/$p"
-        ( umask 077; mkdir -p -- "${dest%/*}" ) || return 1
-        ( umask 077; cat -- "$dir/$p" >"$dest" ) || return 1
+        ( umask 077; mkdir -p -- "${dest%/*}" ) 2>/dev/null || return 1
+        ( umask 077; cat -- "$dir/$p" >"$dest" ) 2>/dev/null || return 1
         cmp -s -- "$dir/$p" "$dest" || return 1
     done
     return 0
@@ -80,8 +80,8 @@ brain_seen_set() {
     local dir="$1" sha="${2:-}" f
     f="$(_bguard_seen_file)" || return 0
     [ -n "$sha" ] || sha="$(brain_git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" || return 0
-    mkdir -p -- "${f%/*}" || return 0
-    printf '%s\t%s\n' "$sha" "$dir" >"$f.tmp.$$" && mv -f -- "$f.tmp.$$" "$f"
+    mkdir -p -- "${f%/*}" 2>/dev/null || return 0
+    printf '%s\t%s\n' "$sha" "$dir" >"$f.tmp.$BASHPID" && mv -f -- "$f.tmp.$BASHPID" "$f"
 }
 
 # Called by _session_child when a chat starts (the chat's own process number
@@ -94,12 +94,124 @@ brain_seen_start() {
     brain_seen_set "$dir"
 }
 
-# Called by soa save under the lock, with BRAIN_SAVE_FILES planned. Status 7
-# (with the lines said) when another save changed a note this save changes.
+# brain_saved_here_add DIR: the launcher just made a save on this computer
+# (HEAD). Kept in <brain_state_home>/saved-here (the newest 500), so a later
+# stale check can tell another chat's save from an update from GitHub.
+brain_saved_here_add() {
+    local dir="$1" sha f
+    local -a keep=()
+    sha="$(brain_git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" || return 0
+    f="$(brain_state_home "$dir")/saved-here" || return 0
+    ( umask 077; mkdir -p -- "${f%/*}" ) 2>/dev/null || return 0
+    [ ! -f "$f" ] || mapfile -t keep <"$f"
+    keep+=("$sha")
+    [ "${#keep[@]}" -le 500 ] || keep=("${keep[@]: -500}")
+    printf '%s\n' "${keep[@]}" >"$f.tmp.$BASHPID" 2>/dev/null && mv -f -- "$f.tmp.$BASHPID" "$f"
+    return 0
+}
+
+# _bguard_cause DIR SEEN HEAD PATH: where the changes to PATH since SEEN came
+# from: here (saves the launcher made on this computer: another chat or Save
+# my notes), github (saves that came from the online copy) or other.
+_bguard_cause() {
+    local dir="$1" seen="$2" head="$3" p="$4" f sha here=0 gh=0 other=0
+    local -A mine=()
+    f="$(brain_state_home "$dir")/saved-here" || f=''
+    if [ -n "$f" ] && [ -f "$f" ]; then while IFS= read -r sha; do mine["$sha"]=1; done <"$f"; fi
+    while IFS= read -r sha; do
+        [ -n "$sha" ] || continue
+        if [ -n "${mine[$sha]+x}" ]; then here=1
+        elif [ -n "$(brain_git -C "$dir" for-each-ref --count=1 --contains "$sha" --format=x refs/remotes 2>/dev/null)" ]; then gh=1
+        else other=1; fi
+    done < <(brain_git -C "$dir" --literal-pathspecs rev-list --no-merges "$seen..$head" -- "$p" 2>/dev/null)
+    if [ "$here" = 1 ] && [ "$gh$other" = 00 ]; then printf 'here'
+    elif [ "$gh" = 1 ] && [ "$here$other" = 00 ]; then printf 'github'
+    elif [ "$here$gh$other" = 000 ]; then printf 'github'
+    else printf 'other'; fi
+}
+
+# _bguard_three_way DIR SEEN P: the chat's file P against what it last saw
+# (SEEN) and what the brain holds now (HEAD). 0 = the file already holds
+# every newer change (BGUARD_JOINED=0) or the two sets of changes do not
+# overlap and were joined into the file (BGUARD_JOINED=1); 1 = a real overlap,
+# a removal, or not text: stale.
+_bguard_three_way() {
+    local dir="$1" seen="$2" p="$3" g base theirs out rc
+    BGUARD_JOINED=0
+    [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] || return 1
+    brain_git -C "$dir" cat-file -e "HEAD:$p" 2>/dev/null || return 1
+    g="$(brain_git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+    base="$(mktemp "$g/soa-base.XXXXXX")" || return 1
+    theirs="$(mktemp "$g/soa-theirs.XXXXXX")" || { rm -f -- "$base"; return 1; }
+    if brain_git -C "$dir" cat-file -e "$seen:$p" 2>/dev/null; then
+        brain_git -C "$dir" --literal-pathspecs show "$seen:$p" >"$base" 2>/dev/null
+    fi
+    brain_git -C "$dir" --literal-pathspecs show "HEAD:$p" >"$theirs" 2>/dev/null
+    rc=1
+    if ! _bguard_has_nul "$base" && ! _bguard_has_nul "$theirs" && ! _bguard_has_nul "$dir/$p"; then
+        out="$(mktemp "$g/soa-mine.XXXXXX")" || out=''
+        if [ -n "$out" ] && _bguard_join_text "$dir/$p" "$base" "$theirs" "$out"; then
+            if cmp -s -- "$out" "$dir/$p"; then rc=0
+            elif cat -- "$out" >"$dir/$p" 2>/dev/null; then rc=0; BGUARD_JOINED=1
+            fi
+        fi
+        [ -z "$out" ] || rm -f -- "$out"
+    fi
+    rm -f -- "$base" "$theirs"
+    return "$rc"
+}
+
+# _bguard_join_text MINE BASE THEIRS OUT: join two sets of changes to one
+# note, line by line, into OUT. Where both sides only ADDED lines at the same
+# place: if one side's added lines already contain the other's, that side is
+# used (a chat's file that already holds the newer lines); otherwise both are
+# kept, the other side's lines first. Where both changed or removed the same
+# existing lines: a real overlap, status 1 (OUT is not to be used).
+_BGUARD_M=40
+_bguard_join_text() {
+    local mine="$1" base="$2" theirs="$3" out="$4" raw="$4.raw" line state=n lt gt bar eq a b rc bad=0
+    local -a o=() bs=() t=()
+    printf -v lt '%*s' "$_BGUARD_M" ''; gt="${lt// />}" bar="${lt// /|}" eq="${lt// /=}" lt="${lt// /<}"
+    # A note that already has lines like the markers cannot be read back safely.
+    if grep -qaF -e "$lt" -e "$gt" -e "$bar" -e "$eq" -- "$mine" "$base" "$theirs" 2>/dev/null; then return 1; fi
+    brain_git merge-file -p --diff3 --marker-size="$_BGUARD_M" -- "$mine" "$base" "$theirs" >"$out" 2>/dev/null
+    rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    [ "$rc" -lt 128 ] || return 1
+    if ! mv -f -- "$out" "$raw" || ! : >"$out"; then rm -f -- "$raw"; return 1; fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$state" in
+            n) if [ "${line:0:$_BGUARD_M}" = "$lt" ]; then state=o o=() bs=() t=(); else printf '%s\n' "$line" >>"$out"; fi ;;
+            o) if [ "${line:0:$_BGUARD_M}" = "$bar" ]; then state=b; else o+=("$line"); fi ;;
+            b) if [ "$line" = "$eq" ]; then state=t; else bs+=("$line"); fi ;;
+            t) if [ "${line:0:$_BGUARD_M}" = "$gt" ]; then
+                   state=n
+                   [ "${#bs[@]}" -eq 0 ] || { bad=1; break; }
+                   a=$'\n'"$(printf '%s\n' "${o[@]}")"$'\n' b=$'\n'"$(printf '%s\n' "${t[@]}")"$'\n'
+                   if [[ "$a" == *"$b"* ]]; then printf '%s\n' "${o[@]}" >>"$out"
+                   elif [[ "$b" == *"$a"* ]]; then printf '%s\n' "${t[@]}" >>"$out"
+                   else printf '%s\n' "${t[@]}" "${o[@]}" >>"$out"; fi
+               else t+=("$line"); fi ;;
+        esac
+    done <"$raw"
+    rm -f -- "$raw"
+    [ "$bad" = 0 ] && [ "$state" = n ]
+}
+
+_bguard_has_nul() { [ -f "$1" ] && [ "$(head -c 8000 -- "$1" | tr -cd '\000' | wc -c)" -gt 0 ]; }
+
+# Called by soa save under the lock, with BRAIN_SAVE_FILES planned. For each
+# note this save changes that changed since the chat last saw the brain: a
+# three-way check (what it saw, what is there now, what it wrote). A note
+# that already holds the newer changes is saved as it is; changes that do not
+# overlap are joined into the file (BSAVE_STALE_JOINED names them, "read them
+# again"); only a real overlap is stale: status 7, the chat's version is kept
+# in the kept folder (named), and the note holds the other side's version.
 _bsave_stale_check() {
-    local dir="$1" f seen sdir head p
-    local -a stale=()
+    local dir="$1" f seen sdir head p cause
+    local -a stale=() s_here=() s_gh=() s_other=()
     local -A changed=()
+    BSAVE_STALE_JOINED=()
     f="$(_bguard_seen_file)" || return 0
     [ -f "$f" ] || return 0
     IFS=$'\t' read -r seen sdir <"$f" || return 0
@@ -109,7 +221,16 @@ _bsave_stale_check() {
     brain_git -C "$dir" merge-base --is-ancestor "$seen" "$head" 2>/dev/null || { brain_seen_set "$dir" "$head"; return 0; }
     while IFS= read -r -d '' p; do changed["$p"]=1; done \
         < <(brain_git -C "$dir" diff --name-only -z --no-renames "$seen" "$head" -- 2>/dev/null)
-    for p in "${BRAIN_SAVE_FILES[@]}"; do [ -n "${changed[$p]+x}" ] && stale+=("$p"); done
+    for p in "${BRAIN_SAVE_FILES[@]}"; do
+        [ -n "${changed[$p]+x}" ] || continue
+        if _bguard_three_way "$dir" "$seen" "$p"; then
+            [ "$BGUARD_JOINED" = 0 ] || BSAVE_STALE_JOINED+=("$p")
+            continue
+        fi
+        stale+=("$p")
+        cause="$(_bguard_cause "$dir" "$seen" "$head" "$p")"
+        case "$cause" in here) s_here+=("$p") ;; github) s_gh+=("$p") ;; *) s_other+=("$p") ;; esac
+    done
     [ "${#stale[@]}" -gt 0 ] || return 0
     if ! brain_keep_copy "$dir" "${stale[@]}"; then
         _bsave_err 'Nothing was saved: some notes changed since you last read them, and a copy of your version could not be kept. Tell the person.'
@@ -118,11 +239,23 @@ _bsave_stale_check() {
     for p in "${stale[@]}"; do
         if brain_git -C "$dir" cat-file -e "HEAD:$p" 2>/dev/null; then
             brain_git -C "$dir" --literal-pathspecs checkout -q HEAD -- "$p" >/dev/null 2>&1
+        elif [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ]; then
+            rm -f -- "$dir/$p"
         fi
     done
     brain_seen_set "$dir" "$head"
-    _bsave_err 'Nothing was saved: these notes were updated from GitHub since you last read them:'
-    brain_join_list _bsave_note '' "${stale[@]}"
+    if [ "${#s_here[@]}" -gt 0 ]; then
+        _bsave_err 'Nothing was saved: another chat (or Save my notes) on this computer changed these notes since you last read them:'
+        brain_join_list _bsave_note '' "${s_here[@]}"
+    fi
+    if [ "${#s_gh[@]}" -gt 0 ]; then
+        _bsave_err 'Nothing was saved: these notes were updated from GitHub since you last read them:'
+        brain_join_list _bsave_note '' "${s_gh[@]}"
+    fi
+    if [ "${#s_other[@]}" -gt 0 ]; then
+        _bsave_err 'Nothing was saved: these notes were changed by another save since you last read them:'
+        brain_join_list _bsave_note '' "${s_other[@]}"
+    fi
     [ -z "$BRAIN_KEPT_DIR" ] || _bsave_err "Nothing is lost: your version of each is kept in $BRAIN_KEPT_DIR"
     _bsave_err 'Read them again, put your change back in, then run soa save again.'
     return 7
@@ -134,21 +267,26 @@ _bsave_stale_check() {
 # the launcher's own working files that a kill left behind: brain.conf
 # working copies (.brain.conf.XXXXXX), private indexes (soa-conf.XXXXXX in the
 # git folder) and half-written info/attributes and seen records. Only names
-# of exactly those shapes are touched.
+# of exactly those shapes, and only ones older than a minute, are touched.
 brain_tidy_leftovers() {
     local dir="$1" g f
     for f in "$dir"/.brain.conf.??????; do
-        [[ "${f##*/}" =~ ^\.brain\.conf\.[A-Za-z0-9]{6}$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && rm -f -- "$f"
+        [[ "${f##*/}" =~ ^\.brain\.conf\.[A-Za-z0-9]{6}$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"
     done
     g="$(brain_git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
     for f in "$g"/soa-conf.??????; do
-        [[ "${f##*/}" =~ ^soa-conf\.[A-Za-z0-9]{6}$ ]] && [ -d "$f" ] && [ ! -L "$f" ] && rm -rf -- "$f"
+        [[ "${f##*/}" =~ ^soa-conf\.[A-Za-z0-9]{6}$ ]] && [ -d "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -rf -- "$f"
     done
     for f in "$g"/info/attributes.soa.*; do
-        [[ "${f##*/}" =~ ^attributes\.soa\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && rm -f -- "$f"
+        [[ "${f##*/}" =~ ^attributes\.soa\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"
     done
     for f in "$(state_dir)"/seen/*.tmp.*; do
-        [[ "${f##*/}" =~ ^[0-9]+\.tmp\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && rm -f -- "$f"
+        [[ "${f##*/}" =~ ^[0-9]+\.tmp\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"
     done
     return 0
 }
+
+# Is F older than a minute? Every one of these files is written and moved
+# into place within a moment, so a younger one may be in use right now (by a
+# writer that does not hold the brain lock, such as a chat starting).
+_bguard_old() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }

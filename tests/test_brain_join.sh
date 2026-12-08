@@ -220,7 +220,7 @@ out="$(on a brain_update_at_launch 2>&1)"
 # Killed while git was still running: what git left was never fingerprinted,
 # so nothing is undone (it might hold edits): it waits as a chat's join.
 t_case 'kill (git still running): the next start undoes nothing and says why'
-assert_contains "$out" 'was cut short, and notes were changed since, so I left them as they are.'
+assert_contains "$out" 'was cut short. I could not tell whether notes were changed since, so I left them as they are.'
 t_case 'kill (git still running): it waits as a join for a chat, never "nothing was lost"'
 assert_contains "$out" 'Start a chat and say: finish bringing my notes together.'
 assert_not_contains "$out" 'Nothing was lost'
