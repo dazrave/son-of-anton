@@ -79,9 +79,13 @@ prov_codex_signed_in_plain() { codex login status >/dev/null 2>&1; }
 # Runs a Codex command with the environment of the chosen route (the same as a
 # chat gets): on account and key the sign-in variables are removed, so a stray
 # one cannot satisfy or redirect a sign-in or a status check. No route chosen or
-# "existing": untouched, exactly as before.
+# "existing": the command is run directly, exactly as before routes existed (so
+# a wrapper function named like the tool still works; `exec` would bypass it).
 _codex_run() {
-    if declare -F keys_run_with >/dev/null 2>&1; then keys_run_with codex "$@"; else "$@"; fi
+    case "$(_codex_route)" in
+        account|key) declare -F keys_run_with >/dev/null 2>&1 && { keys_run_with codex "$@"; return; } ;;
+    esac
+    "$@"
 }
 
 # The launcher does not read, parse or judge Codex's own settings file

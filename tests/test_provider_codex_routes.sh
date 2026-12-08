@@ -326,6 +326,41 @@ done
 rm -f "$T_TMP/bin/codex"; hash -r
 reset
 
+# ---- a shell function named codex (a wrapper) is honoured when no route or "existing" is recorded
+# (exactly as before routes existed: no `exec`, which would bypass the function)
+# shellcheck disable=SC2329
+codex() { echo "FUNC codex $*" >>"$STUB_LOG"; return "${FUNC_RC:-0}"; }
+export -f codex
+for r in none existing; do
+    reset; [ "$r" = none ] || routes_set codex "$r"
+    for rc in 0 1; do
+        : >"$STUB_LOG"
+        FUNC_RC=$rc provider_call codex signed_in_plain; got=$?
+        t_case "$r route, wrapper function: the plain status check uses the function (result $rc)"
+        assert_eq "$got:$(grep -c 'FUNC codex login status' "$STUB_LOG")" "$rc:1"
+    done
+done
+reset
+for rc in 0 1; do
+    : >"$STUB_LOG"
+    FUNC_RC=$rc provider_call codex signed_in; got=$?
+    t_case "no route, wrapper function: signed_in makes the same call and gives the same result as before (result $rc)"
+    assert_eq "$got:$(grep -c 'FUNC codex login status' "$STUB_LOG")" "$rc:1"
+done
+routes_set codex existing; : >"$STUB_LOG"
+provider_call codex sign_in account >/dev/null 2>&1 </dev/null
+t_case "existing route, wrapper function: the sign-in command is the function too"
+assert_contains "$(cat "$STUB_LOG")" 'FUNC codex login'
+for r in none existing; do
+    reset; [ "$r" = none ] || routes_set codex "$r"; : >"$STUB_LOG"
+    provider_call codex sign_in >/dev/null 2>&1 </dev/null
+    t_case "$r route, wrapper function: the plain sign-in is the function"
+    assert_contains "$(cat "$STUB_LOG")" 'FUNC codex login'
+done
+unset -f codex
+hash -r
+reset
+
 # ---- tracing never shows a key
 reset; mkcodex
 TSEC='sk-TRACESECRETaaaaaaaaaaaaaaaaaaaa'

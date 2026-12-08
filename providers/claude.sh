@@ -76,9 +76,13 @@ _claude_quiet() {
 # Runs a Claude command with the environment of the chosen route (the same as a
 # chat gets): on account and key the sign-in variables are removed, so a stray
 # one cannot satisfy or redirect a sign-in or a status check. No route chosen or
-# "existing": untouched, exactly as before.
+# "existing": the command is run directly, exactly as before routes existed (so
+# a wrapper function named like the tool still works; `exec` would bypass it).
 _claude_run() {
-    if declare -F keys_run_with >/dev/null 2>&1; then keys_run_with claude "$@"; else "$@"; fi
+    case "$(_claude_route)" in
+        account|key) declare -F keys_run_with >/dev/null 2>&1 && { keys_run_with claude "$@"; return; } ;;
+    esac
+    "$@"
 }
 
 # `claude auth status` exits 0 only when signed in (checked both ways). The
