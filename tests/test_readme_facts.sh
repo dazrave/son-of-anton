@@ -509,6 +509,22 @@ t_case 'README drift: a changed Enter-on-the-tone-step sentence is caught'
 mut="${first_time/Enter saves what is shown and carries on/Enter goes back}"
 [ "$mut" != "$first_time" ] && ! controls_ok "$mut" && t_ok || t_bad 'not caught'
 
+# ---- Careful mode: where "Just go" can be chosen ------------------------------------
+careful_sec="$(section "$text" 'Careful mode, honestly')"
+careful_where_ok() {
+    has_all "$1" 'choosing it and saying yes to the warning, either in the setup step or later in **Settings, Careful mode**' &&
+        [[ "$1" != *'only get this by choosing it in **Settings, Careful mode**'* ]]
+}
+t_case 'README: Just go is said to be chosen in setup or in Settings, after a yes'
+careful_where_ok "$careful_sec" && t_ok || t_bad 'README wording differs'
+t_case 'README drift: "only in Settings" is caught'
+mut="${careful_sec/choosing it and saying yes to the warning, either in the setup step or later in \*\*Settings, Careful mode\*\*/choosing it in **Settings, Careful mode**}"
+[ "$mut" != "$careful_sec" ] && ! careful_where_ok "$mut" && t_ok || t_bad 'not caught'
+t_case 'README: the setup step really offers Just go (the claim is true)'
+drive_here careful_setup_step '2y'
+assert_eq "$(config_get CAREFUL)" go
+config_set CAREFUL ask
+
 # ---- what each menu item asks: observed by running the real menu functions ----------
 # The choose_* questions, pick lists and confirmations are replaced by recorders
 # (in a subshell), so the real chat_new, chat_carry_on, chat_older, projects_menu

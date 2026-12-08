@@ -398,7 +398,7 @@ A few things can change that. If the helper is busy with an earlier message, it 
 Careful mode decides whether the AI asks before it changes files or runs commands.
 
 - **Ask first** (the default): the AI asks before acting.
-- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it in **Settings, Careful mode**, after it explains and you say yes. You are asked once during setup, and you can change it any time in **Settings, Careful mode**.
+- **Just go**: no questions. The AI can change or delete files and run commands on its own. You only get this by choosing it and saying yes to the warning, either in the setup step or later in **Settings, Careful mode**. You are asked once during setup, and you can change it any time in Settings.
 
 Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all (Antigravity, in the table above), the menu tells you and asks before it starts it. A second opinion is always read-only, in both modes.
 

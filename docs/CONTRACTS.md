@@ -509,7 +509,7 @@ ticks off a ready AI, else calls `setup_ai_first_run` from 2a),
 warning are the same text. In setup Enter keeps `Ask first`; `Just go` needs
 the same explicit yes, and anything else leaves `Ask first`; Esc or `0`
 returns `SOA_BACK`; end of input returns 1 (skipped, CAREFUL untouched). It
-returns 0 when a choice was saved or kept. For each set up AI without the
+returns 0 when a choice was saved or kept. If the setting cannot be written it says so in one plain line and returns 1 (Settings, Careful mode returns 1 too); it never claims a choice that was not saved. End of input anywhere, including at the "Turn off the questions?" warning, writes nothing and returns 1 with `UI_EOF` still 1. For each set up AI without the
 `careful` capability it first prints the same line `careful_ok` uses.
 Each step returns 0 done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
 this later in Settings").

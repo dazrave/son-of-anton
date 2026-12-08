@@ -143,33 +143,39 @@ _careful_screen() {
     fi
     case "$UI_CHOICE" in
         1)
-            if config_set CAREFUL ask; then
+            if _careful_write ask; then
                 ui_tick 'The AI will ask before acting.'
                 _careful_notes ask
-                CAREFUL_RESULT=saved
-            else CAREFUL_RESULT=failed; fi ;;
+            fi ;;
         2)
             ui_warn 'In this mode the AI can change or delete files and run commands without checking with you.'
             _careful_notes go
-            if ! ui_confirm 'Turn off the questions?' n; then
-                CAREFUL_RESULT=kept
+            if ui_confirm 'Turn off the questions?' n; then
+                _careful_write go && ui_tick 'The AI will act without asking.'
+            elif [ "$UI_EOF" = 1 ]; then
+                # Input that has ended is not an answer: nothing is written.
+                CAREFUL_RESULT=eof
+            elif [ "$where" = setup ]; then
                 # In setup, saying no is a choice: it stays on Ask first.
-                if [ "$where" = setup ]; then
-                    config_set CAREFUL ask && ui_tick 'It stays on Ask first.' && CAREFUL_RESULT=saved
-                fi
-                return 0
-            fi
-            if config_set CAREFUL go; then
-                ui_tick 'The AI will act without asking.'
-                CAREFUL_RESULT=saved
-            else CAREFUL_RESULT=failed; fi ;;
+                _careful_write ask && ui_tick 'It stays on Ask first.'
+            else
+                CAREFUL_RESULT=kept
+            fi ;;
     esac
     return 0
 }
 
+# Save CAREFUL. Sets CAREFUL_RESULT to saved or failed; on failure says so once.
+_careful_write() {
+    if config_set CAREFUL "$1"; then CAREFUL_RESULT=saved; return 0; fi
+    CAREFUL_RESULT=failed
+    ui_warn 'Could not save that. Please check that your settings folder can be written to.'
+    return 1
+}
+
 settings_careful() {
     _careful_screen settings
-    return 0
+    [ "$CAREFUL_RESULT" != failed ]
 }
 
 # Say, in plain words, which set up AIs cannot ask before they act.

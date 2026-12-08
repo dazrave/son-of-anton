@@ -34,9 +34,13 @@ assert_eq "$RC-$(config_get CAREFUL)" '0-ask'
 t_case 'step: Just go then Esc (not a yes) keeps Ask first'
 step_rc '2\033'
 assert_eq "$RC-$(config_get CAREFUL)" '0-ask'
-t_case 'step: Just go then the input ending keeps Ask first'
-step_rc '2'
-assert_eq "$RC-$(config_get CAREFUL)" '0-ask'
+t_case 'step: Just go then the input ending writes nothing, claims nothing, returns 1 with UI_EOF 1'
+config_set CAREFUL go
+OUT="$(printf '2' | careful_setup_step 2>&1)"
+assert_eq "$(config_get CAREFUL)-$(grep -c 'stays on Ask first\|will act without\|will ask before' <<<"$OUT")" 'go-0'
+printf '2' | { careful_setup_step >/dev/null 2>&1; echo "$? $UI_EOF" >"$T_TMP/eof"; }
+assert_eq "$(cat "$T_TMP/eof")" '1 1'
+config_set CAREFUL ask
 
 t_case 'step: Just go then no puts a setting that said go back on Ask first'
 config_set CAREFUL go
@@ -98,6 +102,28 @@ out="$(typed '\033' careful_setup_step)"
 assert_not_contains "$out" 'cannot ask before it acts'
 unset -f providers_ready
 
+# ---- a settings folder that cannot be written ----------------------------------------
+cfgdir="$(dirname "$(config_file)")"
+config_set CAREFUL go
+chmod a-w "$cfgdir"
+if [ -w "$cfgdir" ]; then ro=0; else ro=1; fi
+t_case 'read-only settings folder: the test can make one'
+assert_eq "$ro" 1
+out="$(printf '2n' | careful_setup_step 2>&1)"; rc=$?
+t_case 'read-only settings folder: setup Just go then no says so, returns 1, never claims Ask first'
+assert_eq "$rc-$(grep -c 'Could not save that' <<<"$out")-$(grep -c 'stays on Ask first' <<<"$out")-$(config_get CAREFUL)" '1-1-0-go'
+out="$(printf '\n' | careful_setup_step 2>&1)"; rc=$?
+t_case 'read-only settings folder: setup Enter says so and returns 1'
+assert_eq "$rc-$(grep -c 'Could not save that' <<<"$out")-$(grep -c 'will ask before acting' <<<"$out")" '1-1-0'
+out="$(printf '2y' | careful_setup_step 2>&1)"; rc=$?
+t_case 'read-only settings folder: yes to Just go says so and returns 1'
+assert_eq "$rc-$(grep -c 'Could not save that' <<<"$out")-$(grep -c 'will act without' <<<"$out")" '1-1-0'
+out="$(printf '1' | settings_careful 2>&1)"; rc=$?
+t_case 'read-only settings folder: Settings, Careful mode says so and returns 1'
+assert_eq "$rc-$(grep -c 'Could not save that' <<<"$out")-$(grep -c 'will ask before acting' <<<"$out")" '1-1-0'
+chmod u+w "$cfgdir"
+config_set CAREFUL ask
+
 # ---- the wizard as a whole ------------------------------------------------------------
 setup_git_name_step() { return 0; }
 setup_github_step() { return 0; }
@@ -107,7 +133,7 @@ talk_setup_step() { return 0; }
 setup_wizard_ai_step() { return 0; }
 setup_shortcut_step() { return 0; }
 t_case 'wizard: a run to the end with Enter leaves CAREFUL=ask, and says Step 7 of 8'
-config_set CAREFUL ask
+config_set CAREFUL go
 out="$(printf '\n\n\n\n\n\n\n\n' | setup_wizard 2>&1)"
 assert_eq "$(config_get CAREFUL)-$(grep -c 'Step 7 of 8' <<<"$out")-$(config_get SETUP_DONE)" 'ask-1-yes'
 t_case 'wizard: Esc on this step returns to the AI step, then it is asked again'
