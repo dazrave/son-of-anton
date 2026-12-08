@@ -4,6 +4,8 @@ Son of Anton is a friendly menu for AI helpers such as Claude and Codex. You pic
 
 You do not need to know how to use a terminal. This page walks you through it, one step at a time.
 
+**An early version.** This is an early first version of Son of Anton. Everything described here passes its automated tests, but it has not yet been tried on many real computers or with every kind of account, and some of the limits listed under "Known limits" still apply. If something breaks, please tell us on the [Issues page](https://github.com/dazrave/son-of-anton/issues).
+
 ```
   ╔════════════════════════════════════════════════════════════════╗
   ║                            My Notes                            ║

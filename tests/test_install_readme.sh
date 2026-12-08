@@ -13,6 +13,11 @@ before_helper="${text%%## Setting this up with an AI helper*}"
 t_case 'README has the two-sentence introduction at the top'
 assert_contains "$(head -5 "$README")" 'friendly menu for AI helpers'
 
+t_case 'README has the early-version notice above the first heading after the title'
+top="${text%%$'\n## '*}"
+assert_contains "$top" 'An early version.'
+assert_contains "$top" 'https://github.com/dazrave/son-of-anton/issues'
+
 for heading in 'Install in 3 steps' 'On Windows' 'On Linux' 'What each menu item does' 'Adding an AI' \
     'Your brain' 'Adding a project' 'Pair up: a second opinion' 'Careful mode, honestly' \
     'If something goes wrong' 'Setting this up with an AI helper'; do
