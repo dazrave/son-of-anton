@@ -172,6 +172,9 @@ assert_not_contains "$text" 'On Windows the setup made it already'
 t_case 'the GitHub helper claim is only: follows the official instructions, never changes an existing set-up'
 assert_contains "$text" "follows GitHub's own instructions"
 assert_contains "$text" 'never changes a set-up that is already there'
+t_case 'any trace at all is left alone, with no promise to resume it'
+assert_contains "$text" 'any trace of one at all'
+assert_not_contains "$text" 'resum'
 t_case 'no stronger promise about where the GitHub package comes from'
 assert_not_contains "$text" 'checks that the package really comes'
 assert_not_contains "$text" "comes from GitHub's own package source"

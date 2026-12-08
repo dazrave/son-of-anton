@@ -491,17 +491,26 @@ answers y
 run_install --no-start
 t_case 'dnf: adds GitHub repository through config-manager'
 assert_contains "$(cat "$PM_LOG")" 'config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'dnf: gh installed after'
-assert_contains "$(cat "$PM_LOG")" 'install -y --repo gh-cli gh'
+t_case 'dnf: gh installed after, with no extra restriction on where it comes from'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_not_contains "$(cat "$PM_LOG")" '--repo'
 t_cleanup
 
 mk_world; mk_pm zypper; mk_sudo
 answers y
 run_install --no-start
-t_case 'zypper: adds the GitHub repository'
-assert_contains "$(cat "$PM_LOG")" 'addrepo https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'zypper: installs gh'
-assert_contains "$(cat "$PM_LOG")" 'install --repo gh-cli gh'
+t_case 'zypper: adds the GitHub repository, as the guide does'
+assert_contains "$(cat "$PM_LOG")" 'zypper addrepo https://cli.github.com/packages/rpm/gh-cli.repo'
+t_case 'zypper: refreshes, then installs gh, exactly as the guide does'
+assert_contains "$(cat "$PM_LOG")" 'zypper ref'
+assert_contains "$(cat "$PM_LOG")" 'zypper install gh'
+t_case 'zypper: no automatic key import and no silent mode (the person sees the key prompt)'
+assert_not_contains "$(cat "$PM_LOG")" 'gpg-auto-import-keys'
+assert_not_contains "$(cat "$PM_LOG")" 'non-interactive addrepo'
+assert_not_contains "$(cat "$PM_LOG")" 'non-interactive ref'
+assert_not_contains "$(cat "$PM_LOG")" 'non-interactive install gh'
+t_case 'zypper: says beforehand that the system may ask to accept GitHub'"'"'s key'
+assert_contains "$IO" "may ask you to accept GitHub's key"
 t_cleanup
 
 mk_world; mk_pm pacman; mk_sudo
@@ -606,11 +615,10 @@ t_cleanup
 # Checksums of every file under the fake /etc, to prove nothing was touched.
 etc_sums() { (cd "$T_TMP/etc" 2>/dev/null && find . -type f -exec cksum {} + 2>/dev/null | sort); }
 
-# foreign_case LABEL: run the installer over a set-up it did not make.
+# foreign_case LABEL: run the installer over a trace it will not touch.
 foreign_case() {
-    local label="$1" before mk="$HOME/.local/state/son-of-anton/github-helper-setup" mk_before
+    local label="$1" before
     before="$(etc_sums)"
-    mk_before="$(cksum 2>/dev/null <"$mk")"
     answers y
     run_install --no-start
     t_case "$label: every file is left untouched"
@@ -624,65 +632,65 @@ foreign_case() {
     t_case "$label: nothing is added, enabled or installed through it"
     assert_not_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
     assert_not_contains "$(cat "$PM_LOG")" 'github-cli.list'
-    assert_not_contains "$(cat "$PM_LOG")" '--repo gh-cli'
     assert_not_contains "$(cat "$PM_LOG")" 'config-manager'
     assert_not_contains "$(cat "$PM_LOG")" 'addrepo'
     assert_not_contains "$(cat "$PM_LOG")" 'modifyrepo'
     assert_not_contains "$(cat "$PM_LOG")" 'install -y gh'
-    t_case "$label: no marker is written or changed"
-    [ "$(cksum 2>/dev/null <"$mk")" = "$mk_before" ] && t_ok || t_bad 'marker written'
+    assert_not_contains "$(cat "$PM_LOG")" 'zypper install gh'
+    t_case "$label: the scan asked no package manager anything"
+    assert_not_contains "$(cat "$PM_LOG")" 'repolist'
+    assert_not_contains "$(cat "$PM_LOG")" ' lr '
+    assert_not_contains "$(cat "$PM_LOG")" 'policy'
+    assert_not_contains "$(cat "$PM_LOG")" 'apt-cache'
     t_case "$label: the rest of the install still happens"
     assert_file "$HOME/.local/share/son-of-anton/bin/soa"
     t_case "$label: ends with a clear note that linking GitHub will not work yet"
     assert_contains "$IO" 'Linking GitHub will not work until its helper (gh) is installed'
+    chmod -R u+rwx "$T_TMP/etc" 2>/dev/null
     t_cleanup
 }
 
-# apt, nothing there: GitHub's official steps, plus a marker naming the files.
+# apt, no trace anywhere: GitHub's documented steps, no marker, nothing else.
 mk_world; mk_apt
 answers y
 run_install --no-start
 t_case 'gh no trace: the key is fetched and the official source written'
 assert_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
 assert_contains "$(cat "$PM_LOG")" 'github-cli.list'
-t_case 'gh no trace: the marker names exactly the two files added'
-MK="$HOME/.local/state/son-of-anton/github-helper-setup"
-[ "$(wc -l <"$MK")" -eq 2 ] && grep -q 'githubcli-archive-keyring.gpg$' "$MK" && grep -q 'github-cli.list$' "$MK" && t_ok || t_bad "$(cat "$MK" 2>&1)"
+t_case 'gh no trace: key and source are created readable (install -m 0644), as the guide leaves them'
+assert_contains "$(cat "$PM_LOG")" 'install -m 0644'
+assert_contains "$(cat "$PM_LOG")" 'githubcli-archive-keyring.gpg'
+t_case 'gh no trace: the folders are made 755, as the guide does'
+assert_contains "$(cat "$PM_LOG")" 'mkdir -p -m 755'
 t_case 'gh no trace: gh is installed after the source is added'
 assert_contains "$(tail -3 "$PM_LOG")" 'install -y gh'
+t_case 'gh no trace: no marker or other state file is written for it'
+[ -z "$(find "$HOME/.local/state" -name 'github*' 2>/dev/null)" ] && t_ok || t_bad "$(find "$HOME/.local/state")"
+t_case 'gh no trace: the scan asked no package manager anything'
+assert_not_contains "$(cat "$PM_LOG")" 'apt-cache'
+assert_not_contains "$(cat "$PM_LOG")" 'policy'
 t_cleanup
 
-# Our own interrupted set-up: the files exist, unchanged, and the marker lists them.
-mk_resume() {
-    local key="$T_TMP/etc/etc/apt/keyrings/githubcli-archive-keyring.gpg" list="$T_TMP/etc/etc/apt/sources.list.d/github-cli.list"
-    mkdir -p "$T_TMP/etc/etc/apt/keyrings" "$T_TMP/etc/etc/apt/sources.list.d" "$HOME/.local/state/son-of-anton"
-    printf 'KEY' >"$key"
-    printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' >"$list"
-    { printf '%s %s\n' "$(cksum <"$key")" "$key"; printf '%s %s\n' "$(cksum <"$list")" "$list"; } >"$HOME/.local/state/son-of-anton/github-helper-setup"
-}
+# An interrupted earlier run of this installer left its own files: still a trace.
 mk_world; mk_apt
-mk_resume
+mkdir -p "$T_TMP/etc/etc/apt/keyrings" "$T_TMP/etc/etc/apt/sources.list.d"
+printf 'KEY' >"$T_TMP/etc/etc/apt/keyrings/githubcli-archive-keyring.gpg"
+printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' >"$T_TMP/etc/etc/apt/sources.list.d/github-cli.list"
+foreign_case 'gh interrupted earlier run: our own key and source left behind'
+
+# An old marker file in the state folder is ignored (no trace: normal install).
+mk_world; mk_apt
+mkdir -p "$HOME/.local/state/son-of-anton"; printf '1 1 /nowhere\n' >"$HOME/.local/state/son-of-anton/github-helper-setup"
 answers y
 run_install --no-start
-t_case 'gh resume: our own unchanged, interrupted set-up carries on'
-assert_rc "$IRC" 0
-t_case 'gh resume: nothing is added a second time'
-assert_not_contains "$(cat "$PM_LOG")" 'curl -fsSL -o'
-t_case 'gh resume: gh is installed through it'
+t_case 'gh old marker file: ignored, and the official steps run when there is no trace'
 assert_contains "$(cat "$PM_LOG")" 'install -y gh'
-t_case 'gh resume: no "left it alone" message'
-assert_not_contains "$IO" 'left it alone'
 t_cleanup
-
 mk_world; mk_apt
-mk_resume
-printf '# edited\n' >>"$T_TMP/etc/etc/apt/sources.list.d/github-cli.list"
-foreign_case 'gh resume: a file changed since we wrote it'
-
-mk_world; mk_apt
-mk_resume
-printf 'deb https://cli.github.com/packages stable main\n' >"$T_TMP/etc/etc/apt/sources.list.d/another.list"
-foreign_case 'gh resume: our files plus an extra mention elsewhere'
+mkdir -p "$HOME/.local/state/son-of-anton" "$T_TMP/etc/etc/apt/sources.list.d"
+printf '1 1 /nowhere\n' >"$HOME/.local/state/son-of-anton/github-helper-setup"
+printf 'deb https://cli.github.com/packages stable main\n' >"$T_TMP/etc/etc/apt/sources.list.d/github-cli.list"
+foreign_case 'gh old marker file: ignored, a trace is still a trace'
 
 mk_world; mk_apt
 mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
@@ -722,48 +730,91 @@ foreign_case 'apt: a gh-cli source at a different address'
 # dnf (4 and 5) and zypper: a disabled or foreign-address gh-cli repo.
 mk_world; mk_pm dnf; mk_sudo
 mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf '[gh-cli]\nenabled=0\nbaseurl=https://example.invalid/rpm\n' >"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo"
-EXTRA_ENV=(PM_VERSION='4.14.0' PM_REPOLIST='gh-cli  GitHub CLI')
+EXTRA_ENV=(PM_VERSION='4.14.0')
 foreign_case 'dnf4: a disabled or foreign gh-cli repo'
 
 mk_world; mk_pm dnf; mk_sudo
 mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf '[gh-cli]\nenabled=0\nbaseurl=https://example.invalid/rpm\n' >"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo"
-EXTRA_ENV=(PM_VERSION='dnf5 version 5.2.1' PM_REPOLIST='gh-cli  GitHub CLI')
+EXTRA_ENV=(PM_VERSION='dnf5 version 5.2.1')
 foreign_case 'dnf5: a disabled or foreign gh-cli repo'
-
-mk_world; mk_pm dnf; mk_sudo
-EXTRA_ENV=(PM_VERSION='4.14.0' PM_REPOLIST='gh-cli  GitHub CLI')
-foreign_case 'dnf4: a gh-cli repo known only from the package manager list'
 
 mk_world; mk_pm zypper; mk_sudo
 mkdir -p "$T_TMP/etc/etc/zypp/repos.d"; printf '[gh-cli]\nenabled=0\nbaseurl=https://example.invalid/rpm\n' >"$T_TMP/etc/etc/zypp/repos.d/gh-cli.repo"
-EXTRA_ENV=(PM_REPOLIST='gh-cli  | GitHub CLI | No')
 foreign_case 'zypper: a disabled or foreign gh-cli repo'
 EXTRA_ENV=(X_UNUSED=1)
 
-# dnf and zypper with nothing there: official steps, then a marker.
+
+# The scan must fail closed (round 4, item B).
+if [ "$(id -u)" -ne 0 ]; then
+    mk_world; mk_apt
+    mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"; chmod 000 "$T_TMP/etc/etc/apt"
+    foreign_case 'scan: an inaccessible parent folder counts as a trace'
+
+    mk_world; mk_apt
+    mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
+    printf 'nothing to see\n' >"$T_TMP/etc/etc/apt/sources.list.d/other.list"; chmod 000 "$T_TMP/etc/etc/apt/sources.list.d/other.list"
+    foreign_case 'scan: an unreadable file counts as a trace'
+
+    mk_world; mk_pm dnf; mk_sudo
+    mkdir -p "$T_TMP/etc/etc/yum.repos.d"; chmod 000 "$T_TMP/etc/etc/yum.repos.d"
+    foreign_case 'scan: an unreadable repo folder counts as a trace'
+fi
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
+{ printf 'deb https://cli.github.com/packages stable main\n'; head -c 6000000 /dev/zero | tr '\0' 'x'; } >"$T_TMP/etc/etc/apt/sources.list.d/big.list"
+foreign_case 'scan: a very large repo file mentioning gh-cli near the top'
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"
+printf '#!/bin/sh\nexit 2\n' >"$T_TMP/bin/find"; chmod +x "$T_TMP/bin/find"
+foreign_case 'scan: a listing command that errors counts as a trace'
+
+mk_world; mk_apt
+mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"; printf 'harmless\n' >"$T_TMP/etc/etc/apt/sources.list.d/x.list"
+printf '#!/bin/sh\ncase "$*" in *-aqiE*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n' >"$T_TMP/bin/grep"; chmod +x "$T_TMP/bin/grep"
+foreign_case 'scan: a reading command that errors counts as a trace'
+
+# A parent that is simply missing is proof of absence: a normal install.
+mk_world; mk_apt
+answers y
+run_install --no-start
+t_case 'scan: folders that provably do not exist are not a trace'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+t_cleanup
+
+# The scan runs no package manager and writes nothing, in a normal and a dry run.
+mk_world; mk_pm dnf; mk_sudo
+mkdir -p "$T_TMP/etc/etc/yum.repos.d"; printf '[gh-cli]\nenabled=0\n' >"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo"
+before="$(snapshot)"; sums="$(etc_sums)"
+answers y
+run_install --dry-run --no-start
+t_case 'scan in a dry run: no package-manager command at all, nothing written under HOME or the fake root'
+[ ! -s "$PM_LOG" ] && [ "$(snapshot)" = "$before" ] && [ "$(etc_sums)" = "$sums" ] && t_ok || t_bad "log=[$(cat "$PM_LOG")]"
+t_case 'scan in a dry run: still says the set-up is left alone'
+assert_contains "$IO" 'so I have left it alone'
+t_cleanup
+
+mk_world; mk_pm dnf; mk_sudo
+EXTRA_ENV=(PM_REPOLIST='gh-cli  GitHub CLI')
+answers y
+run_install --no-start
+t_case 'scan: the package manager list is never consulted (files only), so no files means no trace'
+assert_not_contains "$(cat "$PM_LOG")" 'repolist'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+EXTRA_ENV=(X_UNUSED=1)
+t_cleanup
+
+# dnf and zypper with nothing there: GitHub's documented commands.
 mk_world; mk_pm dnf; mk_sudo
 EXTRA_ENV=(PM_VERSION='dnf5 version 5.2.1')
 answers y
 run_install --no-start
 t_case 'dnf5 no trace: uses dnf5-plugins and addrepo --from-repofile'
 assert_contains "$(cat "$PM_LOG")" 'config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo'
-t_case 'dnf5 no trace: installs only from the gh-cli repository'
-assert_contains "$(cat "$PM_LOG")" 'install -y --repo gh-cli gh'
-t_case 'dnf5 no trace: the marker names the repo file'
-grep -q 'yum.repos.d/gh-cli.repo$' "$HOME/.local/state/son-of-anton/github-helper-setup" && t_ok || t_bad 'no marker'
-EXTRA_ENV=(X_UNUSED=1)
-t_cleanup
-
-mk_world; mk_pm dnf; mk_sudo
-mkdir -p "$T_TMP/etc/etc/yum.repos.d" "$HOME/.local/state/son-of-anton"
-printf '[gh-cli]\nenabled=1\n' >"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo"
-printf '%s %s\n' "$(cksum <"$T_TMP/etc/etc/yum.repos.d/gh-cli.repo")" "$T_TMP/etc/etc/yum.repos.d/gh-cli.repo" >"$HOME/.local/state/son-of-anton/github-helper-setup"
-EXTRA_ENV=(PM_VERSION='4.14.0' PM_REPOLIST='gh-cli  GitHub CLI')
-answers y
-run_install --no-start
-t_case 'dnf resume: our own repo file carries on without adding it again'
-assert_not_contains "$(cat "$PM_LOG")" 'config-manager'
-assert_contains "$(cat "$PM_LOG")" 'install -y --repo gh-cli gh'
+t_case 'dnf5 no trace: installs gh with no extra restriction'
+assert_contains "$(cat "$PM_LOG")" 'install -y gh'
+assert_not_contains "$(cat "$PM_LOG")" '--repo'
 EXTRA_ENV=(X_UNUSED=1)
 t_cleanup
 
@@ -772,10 +823,8 @@ mk_world; mk_apt
 before="$(snapshot)"
 answers y
 run_install --dry-run --no-start
-t_case 'gh dry run: writes no marker and nothing in /etc or HOME'
-[ ! -e "$HOME/.local/state/son-of-anton/github-helper-setup" ] && [ ! -e "$T_TMP/etc" ] && [ "$(snapshot)" = "$before" ] && t_ok || t_bad 'something was written'
-t_case 'gh dry run: says it would note the files'
-assert_contains "$IO" 'which files were added'
+t_case 'gh dry run: writes nothing in /etc or HOME'
+[ ! -e "$T_TMP/etc" ] && [ "$(snapshot)" = "$before" ] && t_ok || t_bad 'something was written'
 t_cleanup
 
 mk_world; mk_apt
@@ -896,18 +945,32 @@ if [ "$(id -u)" -ne 0 ]; then
     t_cleanup
 fi
 
-# ---------------------------------------------------------------- dry run runs no self-check (minor)
+# ---------------------------------------------------------------- dry runs never call the self-check (round 4, D)
 mk_world; mk_apt
 answers y
 run_install --no-start
-rm -f "$HOME/.local/share/son-of-anton/lib/state.sh.keep"
-printf '#!/bin/sh\ntouch "%s/selftest-ran"\n' "$T_TMP" >"$T_TMP/marker"
+# A stand-in launcher that records every way it is asked something.
+printf '#!/bin/sh\necho "$*" >>"%s/soa-calls"\ncase "$1" in --version) echo "son of anton test" ;; esac\nexit 0\n' "$T_TMP" >"$HOME/.local/share/son-of-anton/bin/soa"
+: >"$T_TMP/soa-calls"
 before="$(snapshot)"
 run_install --dry-run --no-start
 t_case 'dry run on an installed copy changes nothing'
 assert_eq "$(snapshot)" "$before"
-t_case 'dry run on an installed copy says it is healthy without running the self-check'
-assert_contains "$IO" 'healthy'
+t_case 'dry run: the launcher was asked for its version (the stand-in is really connected)'
+assert_contains "$(cat "$T_TMP/soa-calls")" '--version'
+t_case 'dry run: the launcher was never asked to run --selftest'
+assert_not_contains "$(cat "$T_TMP/soa-calls")" '--selftest'
+: >"$T_TMP/soa-calls"
+run_install --check --dry-run
+t_case '--check --dry-run: reports healthy'
+assert_contains "$IO" 'Everything is healthy'
+t_case '--check --dry-run: asked for the version, never --selftest'
+assert_contains "$(cat "$T_TMP/soa-calls")" '--version'
+assert_not_contains "$(cat "$T_TMP/soa-calls")" '--selftest'
+: >"$T_TMP/soa-calls"
+run_install --check
+t_case 'control: the normal --check does call --selftest (so the recorder would have seen it)'
+assert_contains "$(cat "$T_TMP/soa-calls")" '--selftest'
 t_cleanup
 
 t_case 'install.sh passes bash -n'

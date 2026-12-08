@@ -225,12 +225,16 @@ pkg_install() {
 }
 
 # ---- GitHub's tool ----------------------------------------------------------
-# On a system with no trace of it, this follows GitHub's own steps from
-# https://github.com/cli/cli/blob/trunk/docs/install_linux.md (apt, dnf,
-# zypper) and writes down which files it added. If there is ANY other trace
-# of a set-up (enabled or not, commented or not) nothing is changed: the
-# person is pointed to GitHub's own instructions instead. Arch (github-cli,
-# a community-maintained package) and Homebrew (gh) are used as they are.
+# Three cases only:
+#   1. gh already runs: nothing to do.
+#   2. No trace at all of a set-up for it: GitHub's own documented commands
+#      (https://github.com/cli/cli/blob/trunk/docs/install_linux.md), then gh.
+#   3. ANY trace, even one an interrupted earlier run left behind: change
+#      nothing, say so plainly, point to GitHub's own instructions, carry on.
+# Looking for a trace only reads files (never a package manager, which writes
+# logs and caches) and fails closed: whatever cannot be read counts as a trace.
+# Arch (github-cli, a community-maintained package) and Homebrew (gh) are used
+# as they are.
 
 GH_TRACE_RE='cli\.github\.com|githubcli|gh-cli|github-cli'
 GH_HELP_URL='https://github.com/cli/cli/blob/trunk/docs/install_linux.md'
@@ -238,89 +242,55 @@ GH_SKIPPED=0
 
 etc_path() { printf '%s%s\n' "${SOA_ETC:-}" "$1"; }
 
-gh_marker() { printf '%s\n' "$(state_dir)/github-helper-setup"; }
-
-# Does this file mention the helper, by its name or inside? A file that
-# cannot be read counts as a mention (never read as "nothing there").
-gh_file_mentions() {
-    local f="$1" rel="$2" rc
-    printf '%s\n' "$rel" | grep -qiE "$GH_TRACE_RE" && return 0
-    grep -IqiE "$GH_TRACE_RE" "$f" 2>/dev/null; rc=$?
-    [ "$rc" -ne 1 ]
+# Status 0 only when PATH provably does not exist: it is not there, and the
+# folder above it was listed without it (or that folder is itself provably
+# absent). A folder that cannot be listed proves nothing.
+gh_absent() {
+    local p="$1" parent base list
+    if [ -e "$p" ] || [ -L "$p" ]; then return 1; fi
+    parent="$(dirname "$p")"
+    [ "$parent" != "$p" ] || return 1
+    base="${p##*/}"
+    if list="$(ls -A "$parent" 2>/dev/null)"; then
+        case $'\n'"$list"$'\n' in *$'\n'"$base"$'\n'*) return 1 ;; esac
+        return 0
+    fi
+    gh_absent "$parent"
 }
 
-# Print every file (or folder that cannot be listed) that mentions it.
-gh_trace_files() {
-    local d f list
-    f="$(etc_path /etc/apt/sources.list)"
-    if [ -e "$f" ] || [ -L "$f" ]; then gh_file_mentions "$f" sources.list && printf '%s\n' "$f"; fi
-    for d in /etc/apt/sources.list.d /etc/apt/keyrings /usr/share/keyrings /etc/yum.repos.d /etc/zypp/repos.d; do
-        d="$(etc_path "$d")"
-        { [ -e "$d" ] || [ -L "$d" ]; } || continue
-        if ! list="$(find "$d" ! -type d 2>/dev/null)"; then printf '%s\n' "$d"; continue; fi
-        while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            gh_file_mentions "$f" "${f#"$d"/}" && printf '%s\n' "$f"
-        done <<<"$list"
-    done
+# Status 0 only when this file was read and neither its name nor its
+# contents mention the helper. (grep reads the file itself: no pipe, so a big
+# file cannot turn into a false "nothing found". Only 1 = "not found" counts.)
+gh_clean_file() {
+    local f="$1" lc rc
+    lc="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" || return 1
+    if [[ $lc =~ $GH_TRACE_RE ]]; then return 1; fi
+    grep -aqiE "$GH_TRACE_RE" "$f" 2>/dev/null; rc=$?
+    [ "$rc" -eq 1 ]
+}
+
+# Status 0 only when every file under the folder was listed and read clean.
+gh_clean_dir() {
+    local d="$1" list f
+    [ -d "$d" ] || return 1
+    list="$(find "$d" ! -type d 2>/dev/null)" || return 1
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        gh_clean_file "$f" "${f#"$d"/}" || return 1
+    done <<<"$list"
     return 0
 }
 
-# The package manager's own list of sources (status 0 = it mentions the
-# helper, or the list could not be read).
-gh_trace_command() {
-    local out
-    case "$PKG" in
-        dnf) out="$(dnf repolist --all 2>/dev/null)" || return 0 ;;
-        zypper) out="$(zypper --non-interactive lr -u 2>/dev/null)" || return 0 ;;
-        *) return 1 ;;
-    esac
-    printf '%s\n' "$out" | grep -qiE "$GH_TRACE_RE"
-}
-
-# Did this installer make exactly these files, and are they unchanged?
-gh_marker_ours() {
-    local files="$1" m crc size path now listed=''
-    m="$(gh_marker)"
-    [ -f "$m" ] || return 1
-    while read -r crc size path; do
-        [ -n "$path" ] || continue
-        [ -f "$path" ] || return 1
-        now="$(cksum 2>/dev/null <"$path")" || return 1
-        [ "$now" = "$crc $size" ] || return 1
-        listed="$listed$path"$'\n'
-    done <"$m"
-    [ -n "$listed" ] || return 1
-    [ "$(printf '%s' "$listed" | sort)" = "$(printf '%s\n' "$files" | sort)" ]
-}
-
-# none (a clean slate), ours (an interrupted set-up of this installer) or
-# foreign (anything else: leave it alone).
-gh_setup_state() {
-    local files
-    files="$(gh_trace_files)"
-    if [ -z "$files" ]; then
-        if gh_trace_command; then echo foreign; else echo none; fi
-        return 0
-    fi
-    if gh_marker_ours "$files"; then echo ours; else echo foreign; fi
-}
-
-# gh_write_marker DEST SOURCE ...: note which files were added (DEST), taking
-# the checksum from SOURCE (the same content, readable now).
-gh_write_marker() {
-    local m tmp dest src crc
-    m="$(gh_marker)"
-    if [ "$DRY" = 1 ]; then dry "note in $m which files were added"; return 0; fi
-    mkdir -p "$(dirname "$m")" || return 1
-    tmp="$m.new.$$"
-    : >"$tmp" || return 1
-    while [ "$#" -ge 2 ]; do
-        dest="$1" src="$2"; shift 2
-        if crc="$(cksum 2>/dev/null <"$src")"; then printf '%s %s\n' "$crc" "$dest" >>"$tmp"
-        else printf 'missing 0 %s\n' "$dest" >>"$tmp"; fi
+# Status 0 = there is a trace or we cannot tell; 1 = proven clean.
+gh_has_trace() {
+    local p d
+    p="$(etc_path /etc/apt/sources.list)"
+    gh_absent "$p" || gh_clean_file "$p" sources.list || return 0
+    for d in /etc/apt/sources.list.d /etc/apt/keyrings /usr/share/keyrings /etc/yum.repos.d /etc/zypp/repos.d; do
+        d="$(etc_path "$d")"
+        gh_absent "$d" || gh_clean_dir "$d" || return 0
     done
-    mv -f "$tmp" "$m"
+    return 1
 }
 
 gh_left_alone() {
@@ -329,7 +299,8 @@ gh_left_alone() {
     say "$GH_HELP_URL"
 }
 
-gh_apt_repo() {
+# apt: the guide's own steps (key into /etc/apt/keyrings, source file, update).
+gh_apt() {
     local dir key list tmp tmp2 arch url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
     dir="$(etc_path /etc/apt/keyrings)"
     key="$dir/githubcli-archive-keyring.gpg"
@@ -337,7 +308,6 @@ gh_apt_repo() {
     if [ "$DRY" = 1 ]; then
         dry "download GitHub's package key ($url) to $key"
         dry "add GitHub's apt source in $list"
-        gh_write_marker
         return 0
     fi
     tmp="$(mktemp)" || return 1
@@ -345,59 +315,48 @@ gh_apt_repo() {
     arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
     curl -fsSL -o "$tmp" "$url" || { rm -f "$tmp" "$tmp2"; return 1; }
     printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" >"$tmp2"
-    gh_write_marker "$key" "$tmp" "$list" "$tmp2" || { rm -f "$tmp" "$tmp2"; return 1; }
-    as_root mkdir -p -m 755 "$dir" "$(dirname "$list")" || { rm -f "$tmp" "$tmp2"; return 1; }
-    if ! as_root cp "$tmp" "$key" || ! as_root chmod go+r "$key" || ! as_root cp "$tmp2" "$list"; then rm -f "$tmp" "$tmp2"; return 1; fi
+    as_root mkdir -p -m 755 "$dir" || { rm -f "$tmp" "$tmp2"; return 1; }
+    as_root install -m 0644 "$tmp" "$key" || { rm -f "$tmp" "$tmp2"; return 1; }
+    as_root mkdir -p -m 755 "$(dirname "$list")" || { rm -f "$tmp" "$tmp2"; return 1; }
+    as_root install -m 0644 "$tmp2" "$list" || { rm -f "$tmp" "$tmp2"; return 1; }
     rm -f "$tmp" "$tmp2"
-}
-
-gh_apt() {
-    [ "$1" = ours ] || gh_apt_repo || return 1
     as_root apt-get update || return 1
     pkg_install gh
 }
 
+# dnf, as in the guide (DNF5 and DNF4 differ in how the repo is added).
 gh_dnf() {
-    local dnf5=0 repo
-    repo="$(etc_path /etc/yum.repos.d/gh-cli.repo)"
+    local dnf5=0
     dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
-    if [ "$1" != ours ]; then
-        if [ "$dnf5" = 1 ]; then
-            as_root dnf install -y dnf5-plugins || return 1
-            as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
-        else
-            as_root dnf install -y 'dnf-command(config-manager)' || return 1
-            as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
-        fi
-        gh_write_marker "$repo" "$repo" || return 1
+    if [ "$dnf5" = 1 ]; then
+        as_root dnf install -y dnf5-plugins || return 1
+        as_root dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
+    else
+        as_root dnf install -y 'dnf-command(config-manager)' || return 1
+        as_root dnf config-manager --add-repo "$GH_RPM_REPO" || return 1
     fi
-    # "--repo" makes sure the package comes from GitHub's source and no other.
-    as_root dnf install -y --repo gh-cli gh
+    as_root dnf install -y gh
 }
 
+# zypper, as in the guide. No silent mode and no automatic key import: the
+# person sees and answers the key question themselves.
 gh_zypper() {
-    local repo
-    repo="$(etc_path /etc/zypp/repos.d/gh-cli.repo)"
-    if [ "$1" != ours ]; then
-        as_root zypper --non-interactive addrepo "$GH_RPM_REPO" || return 1
-        gh_write_marker "$repo" "$repo" || return 1
-    fi
-    as_root zypper --non-interactive --gpg-auto-import-keys ref || return 1
-    as_root zypper --non-interactive install --repo gh-cli gh
+    say "Your system may ask you to accept GitHub's key. That is expected: answer it yourself."
+    as_root zypper addrepo "$GH_RPM_REPO" || return 1
+    as_root zypper ref || return 1
+    as_root zypper install gh
 }
 
-# Status 0 = installed, 3 = left alone (someone else's set-up), else failed.
+# Status 0 = installed, 3 = left alone (a trace was found), else failed.
 install_gh() {
-    local state=none
     case "$PKG" in
         apt-get|dnf|zypper)
-            state="$(gh_setup_state)"
-            if [ "$state" = foreign ]; then gh_left_alone; return 3; fi ;;
+            if gh_has_trace; then gh_left_alone; return 3; fi ;;
     esac
     case "$PKG" in
-        apt-get) gh_apt "$state" ;;
-        dnf) gh_dnf "$state" ;;
-        zypper) gh_zypper "$state" ;;
+        apt-get) gh_apt ;;
+        dnf) gh_dnf ;;
+        zypper) gh_zypper ;;
         pacman) say 'On Arch the GitHub tool comes from the Arch community-maintained package "github-cli".'; pkg_install github-cli ;;
         *) pkg_install "$(pkg_names gh)" ;;
     esac
