@@ -61,4 +61,19 @@ talk_save '' plain >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && [ "$tmp_after" = "$T_TMP/tmp" ] && [ -z "${SOA_SCRATCH:-}" ]; then t_ok; else t_bad "rc=$rc tmp=$tmp_after"; fi
 
+L1='- Put throwaway test folders, trial clones and downloads in $SOA_SCRATCH (set for this chat), not in /tmp or the project. It is cleared later.'
+L2='- Never keep work you need in $SOA_SCRATCH. Anything you want to keep goes in the project or the brain.'
+has_both() { [[ "$1" == *"$L1"* ]] && [[ "$1" == *"$L2"* ]]; }
+
+t_case 'test folder lines: a new chat brief carries both'
+has_both "$(_solo_brief claude)" && t_ok || t_bad 'missing in the new chat brief'
+t_case 'test folder lines: a project chat brief carries both'
+has_both "$(project_brief site)" && t_ok || t_bad 'missing in the project brief'
+t_case 'test folder lines: a pair-up main chat brief carries both'
+has_both "$(pair_brief claude codex)" && t_ok || t_bad 'missing in the pair-up brief'
+t_case 'test folder lines: solo.md and common.md hold the same two lines, byte for byte'
+a="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/solo.md")"
+b="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/common.md")"
+if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$(printf '%s\n' "$a" | wc -l)" -eq 2 ]; then t_ok; else t_bad 'the lines differ'; fi
+
 t_finish
