@@ -17,7 +17,11 @@ setup_wizard_ai_step() {
     local ready
     ready="$(first_ready_ai)"
     if [ -n "$ready" ]; then
-        ui_tick "$(provider_call "$ready" label) is set up."
+        if [ "$(provider_state "$ready")" = not_checked ]; then
+            ui_tick "$(provider_call "$ready" label) is installed. Its sign-in is not checked yet."
+        else
+            ui_tick "$(provider_call "$ready" label) is set up."
+        fi
         return 0
     fi
     setup_ai_first_run

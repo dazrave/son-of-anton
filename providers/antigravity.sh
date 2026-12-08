@@ -170,6 +170,18 @@ _agy_signed_in() {
     esac
 }
 
+# Core asks this (only after signed_in said yes) so a screen can say "not
+# checked yet" instead of "set up": 0 when the only reason signed_in said yes is
+# that the account check is unknown. A key or "existing" route is never unknown.
+prov_antigravity_signin_unchecked() { _agy_quiet _agy_signin_unchecked; }
+_agy_signin_unchecked() {
+    case "$(_agy_route)" in
+        key|existing) return 1 ;;
+        *) _agy_key_ok "${GEMINI_API_KEY:-}" && _agy_settings_say_gemini && return 1 ;;
+    esac
+    [ "$(_agy_cache_read)" = unknown ]
+}
+
 # Routes (install page, "Sign-in"): a personal Google account (free, Pro or
 # Ultra) with "Google OAuth"; Gemini Enterprise or Google Cloud billing with
 # "Use a Google Cloud project" on the same first screen; a Gemini API key from

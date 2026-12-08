@@ -10,17 +10,23 @@ if ! declare -F keys_set >/dev/null 2>&1; then
     source "${BASH_SOURCE[0]%/*}/keys.sh"
 fi
 
-# ready | signed_out | missing | later  (later = not available yet)
+# ready | unchecked | signed_out | missing | later  (later = not available yet;
+# unchecked = usable, but its sign-in could not be looked at). The words come
+# from core's provider_state.
 _setup_ai_state() {
-    provider_available "$1" || { printf 'later\n'; return 0; }
-    provider_call "$1" installed || { printf 'missing\n'; return 0; }
-    provider_call "$1" signed_in >/dev/null 2>&1 || { printf 'signed_out\n'; return 0; }
-    printf 'ready\n'
+    case "$(provider_state "$1")" in
+        set_up) printf 'ready\n' ;;
+        not_checked) printf 'unchecked\n' ;;
+        needs_signin) printf 'signed_out\n' ;;
+        not_installed) printf 'missing\n' ;;
+        *) printf 'later\n' ;;
+    esac
 }
 
 _setup_ai_state_text() {
     case "$1" in
         ready) printf 'set up\n' ;;
+        unchecked) printf 'installed - not checked yet\n' ;;
         signed_out) printf 'installed - needs sign-in\n' ;;
         missing) printf 'not installed yet\n' ;;
         later) printf 'not available yet\n' ;;
@@ -188,7 +194,7 @@ setup_ai_add() {
             state="$(_setup_ai_state "$id")"
             ids+=("$id")
             items+=("$(provider_call "$id" label)|$(_setup_ai_state_text "$state")")
-            [ "$def" = 1 ] && [ "$state" != ready ] && [ "$state" != later ] && def="${#ids[@]}"
+            [ "$def" = 1 ] && [ "$state" != ready ] && [ "$state" != unchecked ] && [ "$state" != later ] && def="${#ids[@]}"
         done
         [ "${#ids[@]}" -gt 0 ] || { ui_warn 'There are no AIs to add.'; return 1; }
         printf '\n'
@@ -209,6 +215,11 @@ _setup_ai_pick() {
     case "$(_setup_ai_state "$id")" in
         later) ui_note "$label is not available yet."; return 1 ;;
         ready) ui_tick "$label is already set up."; _setup_ai_offer_change "$id" "$label"; return ;;
+        unchecked)
+            ui_tick "$label is installed."
+            ui_note "I could not check its sign-in just now. It will ask you to sign in itself if it needs to."
+            _setup_ai_offer_change "$id" "$label"
+            return 0 ;;
     esac
     _setup_ai_connect "$id"
 }

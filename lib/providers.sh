@@ -79,6 +79,22 @@ provider_can() {
     [[ "$caps" == *" $2 "* ]]
 }
 
+# provider_state ID: one answer for how far an AI is, so every screen uses the
+# same words. set_up | needs_signin | not_checked | not_installed | not_available.
+# not_checked = installed and counted as usable, but its sign-in could not be
+# looked at (an AI may offer `signin_unchecked`, status 0 for that case). It is
+# never treated as signed out.
+provider_state() {
+    provider_available "$1" || { printf 'not_available\n'; return 0; }
+    provider_call "$1" installed || { printf 'not_installed\n'; return 0; }
+    provider_call "$1" signed_in >/dev/null 2>&1 || { printf 'needs_signin\n'; return 0; }
+    if provider_has "$1" signin_unchecked && provider_call "$1" signin_unchecked; then
+        printf 'not_checked\n'
+        return 0
+    fi
+    printf 'set_up\n'
+}
+
 provider_ready() { provider_call "$1" installed && provider_call "$1" signed_in >/dev/null 2>&1; }
 
 providers_installed() {
