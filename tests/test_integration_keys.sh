@@ -130,6 +130,33 @@ t_case 'Antigravity: the key is not leaked'
 no_leak "$KEY"
 config_set CAREFUL ask
 
+# Project chat and Pair up build their command in lib/projects.sh and
+# lib/pair.sh; the id must still be antigravity when keys_run_with is called.
+mkdir -p "$HOME/Work/brain/projects/site" "$HOME/Work/siteproj"
+printf 'name: Site\nrepo: x\nsummary: The site\nstatus: active\n\n# Site\n' >"$HOME/Work/brain/projects/site/README.md"
+git -C "$HOME/Work/siteproj" init -q -b main
+_project_record site "$HOME/Work/siteproj"
+only agy
+reset
+config_set CAREFUL go
+routes_set antigravity key
+save_key GEMINI_API_KEY "$KEY"
+t_run_keys '41\n\n\n0'
+t_case 'Antigravity project chat: its saved key is delivered to agy'
+assert_contains "$(t_stub_log)" 'BIN=agy'
+assert_contains "$(t_stub_log)" 'ENVSET=GEMINI_API_KEY'
+t_case 'Antigravity project chat: the key is not leaked'
+no_leak "$KEY"
+only agy codex
+: >"$STUB_LOG"
+t_run_keys '5111y\n0'
+t_case 'Antigravity pair up: its saved key is delivered to agy'
+assert_contains "$(t_stub_log)" 'BIN=agy'
+assert_contains "$(t_stub_log)" 'ENVSET=GEMINI_API_KEY'
+t_case 'Antigravity pair up: the key is not leaked'
+no_leak "$KEY"
+config_set CAREFUL ask
+
 # ---- second opinion ------------------------------------------------------
 only codex gemini
 reset
