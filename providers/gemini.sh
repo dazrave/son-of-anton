@@ -20,7 +20,7 @@
 # can never be read as a flag (checked with the tool's own parser).
 
 prov_gemini_label() { printf 'Gemini\n'; }
-prov_gemini_about() { printf 'Gemini CLI by Google (needs a paid Gemini key or business plan)\n'; }
+prov_gemini_about() { printf 'Gemini by Google (needs a paid Google plan or key)\n'; }
 prov_gemini_caps() { printf 'new carry_on careful\n'; }
 # The tool runs inside node, so its process shows as "node".
 prov_gemini_process_names() { printf 'gemini node\n'; }
@@ -44,17 +44,27 @@ prov_gemini_update() { _gemini_npm; }
 _gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
 
 # Gemini has no sign-in status command (the authentication page lists none),
-# so this looks for what its own start-up check looks for: an API key in the
-# environment, a saved Google sign-in, or a sign-in method chosen in settings.
-# Signed-out was checked with a throwaway home (it stops and asks for one).
+# so "signed in" is only claimed when real credentials are there:
+#  - a saved Google sign-in: oauth_creds.json holding a refresh_token (the
+#    layout was read from a real signed-in file: access_token, expiry_date,
+#    id_token, refresh_token, scope, token_type; only the key names were
+#    looked at), or
+#  - an API key in GEMINI_API_KEY (or GOOGLE_API_KEY for Vertex express mode)
+#    that has the plain shape of a key. Its validity cannot be checked
+#    without a real request, so a made-up key would pass.
+# A chosen sign-in method in settings.json is NOT enough (it can be set
+# without ever signing in). Signed-out was checked with a throwaway home.
+_gemini_key_ok() { [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
+
 prov_gemini_signed_in() {
-    local dir
-    dir="$(_gemini_home)"
-    [ -n "${GEMINI_API_KEY:-}" ] && return 0
-    [ -n "${GOOGLE_API_KEY:-}" ] && [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && return 0
-    [ -s "$dir/oauth_creds.json" ] && return 0
+    local file
+    file="$(_gemini_home)/oauth_creds.json"
+    _gemini_key_ok "${GEMINI_API_KEY:-}" && return 0
+    [ "${GOOGLE_GENAI_USE_VERTEXAI:-}" = true ] && _gemini_key_ok "${GOOGLE_API_KEY:-}" && return 0
+    [ -s "$file" ] || return 1
     command -v jq >/dev/null 2>&1 || return 1
-    [ -n "$(jq -r '.security.auth.selectedType // empty' "$dir/settings.json" 2>/dev/null)" ]
+    jq -e 'type == "object" and ((.refresh_token // "") | type == "string" and length > 0)' "$file" >/dev/null 2>&1 && return 0
+    return 1
 }
 
 # Sign-in happens inside Gemini's own first screen (docs: run `gemini`, then
@@ -62,8 +72,11 @@ prov_gemini_signed_in() {
 prov_gemini_sign_in() {
     printf 'Gemini will open and ask how you want to sign in.\n'
     printf 'Choose a way, finish it, then type /quit to come back here.\n'
-    printf 'Note: Gemini now works with a paid Gemini key or a business plan, not a free personal account.\n'
+    printf 'Note: a free personal Google account no longer works with Gemini. You need a paid Google plan or a Gemini key.\n'
+    # Its exit status is not used: leaving with /quit may end any way, and
+    # the caller checks signed_in afterwards.
     gemini
+    return 0
 }
 
 # id|Label|note. Aliases from the CLI reference page (--model).

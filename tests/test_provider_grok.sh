@@ -27,10 +27,14 @@ t_case 'no second opinion: no verified way to switch off add-on tools'
 provider_can grok second_opinion; assert_rc $? 1
 t_case 'no older chats: listing could not be verified'
 provider_can grok older_chats; assert_rc $? 1
-t_case 'models: usual first, then the ones the tool lists'
-assert_eq "$(provider_call grok models | cut -d'|' -f1 | tr '\n' ' ')" ' grok-4.6 grok-4.5 '
+t_case 'models: only the usual one (no id could be verified for the supported release)'
+assert_eq "$(provider_call grok models)" '|Usual|your Grok default'
+t_case 'no relative labels such as newest'
+assert_not_contains "$(provider_call grok models)" 'newest'
+t_case 'about is plain English (no CLI, no beta jargon)'
+assert_not_contains "$(provider_call grok about)" 'CLI'
 t_case 'process names'
-assert_eq "$(provider_call grok process_names)" 'grok grok-native'
+assert_eq "$(provider_call grok process_names)" 'grok grok-native agent-host'
 
 # ---- careful mode
 check_args() { provider_call grok careful_args "$1" "$2"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$3"; }
@@ -60,8 +64,8 @@ assert_contains "$(provider_call grok careful_note go new)" 'without asking'
 
 # ---- commands
 t_case 'new chat with a chosen chat id, extra folder and opening brief'
-provider_call grok command new ask grok-4.5 "$weird" "$U1" 'hello there' "$T_TMP/extra"
-assert_eq "$(joined "${SOA_CMD[@]}")" "grok|--model|grok-4.5|--session-id|$U1|--permission-mode|default|--add-dir|$T_TMP/extra|--|hello there"
+provider_call grok command new ask '' "$weird" "$U1" 'hello there' "$T_TMP/extra"
+assert_eq "$(joined "${SOA_CMD[@]}")" "grok|--session-id|$U1|--permission-mode|default|--add-dir|$T_TMP/extra|--|hello there"
 t_case 'command records the folder to run in'
 assert_eq "$SOA_CMD_CWD" "$weird"
 t_case 'new chat, usual model, no prompt, no id'
@@ -70,9 +74,13 @@ assert_eq "$(joined "${SOA_CMD[@]}")" 'grok|--always-approve'
 t_case 'carry on continues the latest chat in this folder'
 provider_call grok command carry_on ask '' "$T_TMP" '' 'again'
 assert_eq "$(joined "${SOA_CMD[@]}")" 'grok|--continue|--permission-mode|default|--|again'
-t_case 'carry on leaves extra folders to the saved chat (Grok forbids both)'
-provider_call grok command carry_on ask '' "$T_TMP" '' '' "$T_TMP/extra"
-assert_eq "$(joined "${SOA_CMD[@]}")" 'grok|--continue|--permission-mode|default'
+t_case 'carry on with an extra folder is refused, not silently dropped'
+out="$(provider_call grok command carry_on ask '' "$T_TMP" '' '' "$T_TMP/extra" 2>&1)"; rc=$?
+assert_rc "$rc" 1
+t_case 'and the refusal says why in plain words'
+assert_contains "$out" 'Grok cannot add a folder when it picks up an earlier chat.'
+t_case 'carry on with only empty extra folders is fine'
+provider_call grok command carry_on ask '' "$T_TMP" '' '' ''; assert_rc $? 0
 t_case 'prompt keeps spaces, quotes, dollar, ampersand, semicolon and star'
 p='say "hi" $(x) & y; * '"'"'z'"'"
 provider_call grok command new ask '' "$T_TMP" '' "$p"
@@ -109,8 +117,8 @@ t_case 'resume is refused in plain words (not declared)'
 assert_contains "$(provider_call grok command resume ask '' "$T_TMP" "$U1" '' 2>&1)" 'This AI cannot do that.'
 t_case 'second opinion is refused in plain words (not declared)'
 assert_contains "$(provider_call grok command second_opinion ask '' "$T_TMP" '' 'q' 2>&1)" 'This AI cannot do that.'
-t_case 'new chat id looks like a uuid (Grok accepts a chosen one)'
-chat_id_ok "$(provider_call grok new_chat_id)"; assert_rc $? 0
+t_case 'no chat id is handed out: core must use the tool own carry-on'
+assert_eq "$(provider_call grok new_chat_id)" ''
 t_case 'list_chats and chat_since say nothing'
 assert_eq "$(provider_call grok list_chats "$T_TMP")$(provider_call grok chat_since "$T_TMP" 0)" ''
 
@@ -119,19 +127,41 @@ t_case 'installed with the stub on PATH'
 provider_call grok installed; assert_rc $? 0
 t_case 'signed out in a fresh home'
 provider_call grok signed_in; assert_rc $? 1
-t_case 'signed in with a saved sign-in'
-mkdir -p "$HOME/.grok"; printf '{"k":1}\n' >"$HOME/.grok/auth.json"
+XKEY=xai-dummydummydummydummydummy
+mkdir -p "$HOME/.grok"
+auth="$HOME/.grok/auth.json"
+t_case 'signed in with a saved sign-in that holds a key'
+printf '{"https://accounts.x.ai/sign-in":{"key":"abc","other":1}}\n' >"$auth"
 provider_call grok signed_in; assert_rc $? 0
-: >"$HOME/.grok/auth.json"
-t_case 'an empty sign-in file is signed out'
+t_case 'the old test file {"k":1} is NOT a sign-in'
+printf '{"k":1}\n' >"$auth"
 provider_call grok signed_in; assert_rc $? 1
-rm -f "$HOME/.grok/auth.json"
-t_case 'signed in with an API key'
-XAI_API_KEY=x provider_call grok signed_in; assert_rc $? 0
+t_case 'an entry with an empty key is not a sign-in'
+printf '{"x":{"key":""}}\n' >"$auth"
+provider_call grok signed_in; assert_rc $? 1
+t_case 'an entry with a key of the wrong type is not a sign-in'
+printf '{"x":{"key":5}}\n' >"$auth"
+provider_call grok signed_in; assert_rc $? 1
+t_case 'malformed JSON is not a sign-in'
+printf '{"x":{"key":"abc"' >"$auth"
+provider_call grok signed_in; assert_rc $? 1
+t_case 'a JSON list is not a sign-in'
+printf '[{"key":"abc"}]\n' >"$auth"
+provider_call grok signed_in; assert_rc $? 1
+t_case 'an empty sign-in file is signed out'
+: >"$auth"
+provider_call grok signed_in; assert_rc $? 1
+rm -f "$auth"
+t_case 'signed in with an API key that starts xai-'
+XAI_API_KEY="$XKEY" provider_call grok signed_in; assert_rc $? 0
+t_case 'an API key that does not start xai- is not a sign-in'
+XAI_API_KEY=x provider_call grok signed_in; assert_rc $? 1
+t_case 'a too-short xai- key is not a sign-in'
+XAI_API_KEY=xai-abc provider_call grok signed_in; assert_rc $? 1
 t_case 'an empty API key is signed out'
 XAI_API_KEY='' provider_call grok signed_in; assert_rc $? 1
 t_case 'GROK_HOME moves the folder that is checked'
-mkdir -p "$T_TMP/gh"; printf '{"k":1}\n' >"$T_TMP/gh/auth.json"
+mkdir -p "$T_TMP/gh"; printf '{"a":{"key":"abc"}}\n' >"$T_TMP/gh/auth.json"
 GROK_HOME="$T_TMP/gh" provider_call grok signed_in; assert_rc $? 0
 
 t_case 'sign in uses the code flow and explains it'
@@ -152,14 +182,40 @@ while [ $# -gt 0 ]; do
 done
 printf 'CURL %s\n' "$url" >>"$STUB_LOG"
 [ -n "${STUB_CURL_FAIL:-}" ] && exit 22
-printf '#!/bin/bash\necho INSTALLER RAN\n' >"$out"
+{
+    printf '#!/bin/bash\necho INSTALLER RAN\n'
+    [ -n "${STUB_INSTALLER_KILL:-}" ] && printf 'kill -%s "$PPID"\nsleep 1\n' "${STUB_INSTALLER_KILL/#1/TERM}"
+    [ -n "${STUB_INSTALLER_RC:-}" ] && printf 'exit %s\n' "$STUB_INSTALLER_RC"
+} >"$out"
+exit 0
 CURL
 chmod +x "$T_TMP/bin/curl"
 t_case 'install downloads the official installer then runs it'
 out="$(provider_call grok install)"
 assert_eq "$out" 'INSTALLER RAN'
 t_case 'install used the official address'
-assert_contains "$(t_stub_log)" 'CURL https://x.ai/cli/install.sh'
+assert_contains "$(t_stub_log)" 'CURL https://x.ai/cli/unified/install.sh'
+t_case 'install leaves no temporary file behind'
+mkdir -p "$T_TMP/tmpd"
+TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null
+assert_eq "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" '0'
+t_case 'a failed download leaves no temporary file'
+STUB_CURL_FAIL=1 TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1
+assert_eq "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" '0'
+t_case 'an installer that fails keeps its status and leaves no file'
+STUB_INSTALLER_RC=42 TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 42 ] && [ "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" -eq 0 ] && t_ok || t_bad "rc $rc"
+t_case 'an installer that is cancelled (terminated) leaves no file'
+( STUB_INSTALLER_KILL=1 TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1 ); rc=$?
+[ "$rc" -eq 143 ] && [ "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" -eq 0 ] && t_ok || t_bad "rc $rc"
+t_case 'an installer that is interrupted (Ctrl-C) leaves no file'
+( STUB_INSTALLER_KILL=INT TMPDIR="$T_TMP/tmpd" provider_call grok install >/dev/null 2>&1 ); rc=$?
+[ "$rc" -eq 130 ] && [ "$(find "$T_TMP/tmpd" -mindepth 1 | wc -l | tr -d ' ')" -eq 0 ] && t_ok || t_bad "rc $rc"
+t_case 'the caller own traps are not changed by an install'
+trap 'echo mine' USR1
+provider_call grok install >/dev/null 2>&1
+assert_eq "$(trap -p USR1)" "trap -- 'echo mine' SIGUSR1"
+trap - USR1
 t_case 'a failed download is a failure, not a run'
 STUB_CURL_FAIL=1 provider_call grok install >/dev/null 2>&1; assert_rc $? 1
 

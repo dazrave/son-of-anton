@@ -28,26 +28,40 @@ _setup_ai_install() {
     ui_say "I will install $label for you, using its maker's own official installer."
     ui_confirm 'Go ahead?' y || { ui_note 'No problem. Nothing was installed.'; return 1; }
     ui_say "Installing $label. This can take a minute..."
-    provider_call "$id" install
+    # Both must hold: the installer ended well AND the AI is really there.
+    if ! provider_call "$id" install; then
+        hash -r 2>/dev/null
+        _setup_ai_install_failed "$label"
+        return 1
+    fi
     hash -r 2>/dev/null
     if ! provider_call "$id" installed; then
-        ui_warn "$label could not be installed this time."
-        ui_note 'Nothing else was changed. You can try again from this list, or pick another AI.'
+        _setup_ai_install_failed "$label"
         return 1
     fi
     ui_tick "$label is installed."
 }
 
-# Sign-in step. Success is decided by asking the AI, not by how it ended.
+_setup_ai_install_failed() {
+    ui_warn "$1 could not be installed this time."
+    ui_note 'It may have left a few files behind. You can try again from this list, or pick another AI.'
+}
+
+# Sign-in step. Needs a good ending AND the AI confirming it is signed in.
 _setup_ai_sign_in() {
     local id="$1" label="$2"
     ui_say "Next, sign in to $label."
     ui_note 'A web page may open. Come back here when you are done.'
-    provider_call "$id" sign_in
-    hash -r 2>/dev/null
-    if ! provider_call "$id" signed_in >/dev/null 2>&1; then
+    if ! provider_call "$id" sign_in; then
+        hash -r 2>/dev/null
         ui_warn "Sign-in to $label did not finish."
         ui_note 'You can try again from this list whenever you like.'
+        return 1
+    fi
+    hash -r 2>/dev/null
+    if ! provider_call "$id" signed_in >/dev/null 2>&1; then
+        ui_warn "I could not confirm you are signed in to $label."
+        ui_note 'If you did finish signing in, try again from this list, or pick another AI.'
         return 1
     fi
     ui_tick "You are signed in to $label."

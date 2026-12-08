@@ -19,8 +19,12 @@ for fn in "${SOA_PROVIDER_FUNCS[@]}"; do
 done
 t_case 'gemini is available'
 provider_available gemini; assert_rc $? 0
-t_case 'label and about'
+t_case 'label'
 assert_eq "$(provider_call gemini label)" 'Gemini'
+t_case 'about is plain English (no CLI)'
+assert_not_contains "$(provider_call gemini about)" 'CLI'
+t_case 'about says what is needed'
+assert_contains "$(provider_call gemini about)" 'paid'
 t_case 'only verified capabilities are declared'
 assert_eq "$(provider_call gemini caps)" 'new carry_on careful'
 t_case 'no second opinion: it cannot be the second AI'
@@ -125,22 +129,55 @@ t_case 'installed with the stub on PATH'
 provider_call gemini installed; assert_rc $? 0
 t_case 'signed out in a fresh home'
 provider_call gemini signed_in; assert_rc $? 1
-t_case 'signed in with an API key'
-GEMINI_API_KEY=abc provider_call gemini signed_in; assert_rc $? 0
+KEY=AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMY12345
+t_case 'signed in with an API key of the right shape'
+GEMINI_API_KEY="$KEY" provider_call gemini signed_in; assert_rc $? 0
 t_case 'an empty API key is not signed in'
 GEMINI_API_KEY='' provider_call gemini signed_in; assert_rc $? 1
-t_case 'signed in with a saved Google sign-in'
-mkdir -p "$HOME/.gemini"; printf '{"a":1}\n' >"$HOME/.gemini/oauth_creds.json"
+t_case 'a too-short API key is not signed in'
+GEMINI_API_KEY=abc provider_call gemini signed_in; assert_rc $? 1
+t_case 'an API key with a space in it is not signed in'
+GEMINI_API_KEY="AIza dummy dummy dummy dummy dummy" provider_call gemini signed_in; assert_rc $? 1
+t_case 'Vertex key needs the Vertex switch'
+GOOGLE_API_KEY="$KEY" provider_call gemini signed_in; assert_rc $? 1
+t_case 'Vertex key with the Vertex switch counts'
+GOOGLE_API_KEY="$KEY" GOOGLE_GENAI_USE_VERTEXAI=true provider_call gemini signed_in; assert_rc $? 0
+
+mkdir -p "$HOME/.gemini"
+creds="$HOME/.gemini/oauth_creds.json"
+t_case 'a saved Google sign-in with a refresh token counts'
+printf '{"access_token":"a","refresh_token":"r","expiry_date":1}\n' >"$creds"
 provider_call gemini signed_in; assert_rc $? 0
-rm -f "$HOME/.gemini/oauth_creds.json"
-t_case 'signed in when a sign-in method is chosen in settings'
-printf '{"security":{"auth":{"selectedType":"gemini-api-key"}}}\n' >"$HOME/.gemini/settings.json"
-provider_call gemini signed_in; assert_rc $? 0
-printf '{}\n' >"$HOME/.gemini/settings.json"
-t_case 'settings with no method chosen is signed out'
+t_case 'the old test file {"a":1} is NOT a sign-in'
+printf '{"a":1}\n' >"$creds"
 provider_call gemini signed_in; assert_rc $? 1
+t_case 'malformed JSON is not a sign-in'
+printf '{"refresh_token":"r"' >"$creds"
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'an empty refresh token is not a sign-in'
+printf '{"refresh_token":""}\n' >"$creds"
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'a refresh token of the wrong type is not a sign-in'
+printf '{"refresh_token":5}\n' >"$creds"
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'a JSON list is not a sign-in'
+printf '["refresh_token"]\n' >"$creds"
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'an empty file is not a sign-in'
+: >"$creds"
+provider_call gemini signed_in; assert_rc $? 1
+rm -f "$creds"
+t_case 'a chosen sign-in method in settings alone is NOT a sign-in'
+printf '{"security":{"auth":{"selectedType":"oauth-personal"}}}\n' >"$HOME/.gemini/settings.json"
+provider_call gemini signed_in; assert_rc $? 1
+t_case 'without jq a saved sign-in cannot be confirmed'
+printf '{"refresh_token":"r"}\n' >"$creds"
+OLD_PATH="$PATH"; _t_hide_jq
+provider_call gemini signed_in; assert_rc $? 1
+export PATH="$OLD_PATH"; ln -sf "$T_JQ" "$T_TMP/bin/jq"
+rm -f "$creds"
 t_case 'GEMINI_CLI_HOME moves the folder that is checked'
-mkdir -p "$T_TMP/other/.gemini"; printf '{"a":1}\n' >"$T_TMP/other/.gemini/oauth_creds.json"
+mkdir -p "$T_TMP/other/.gemini"; printf '{"refresh_token":"r"}\n' >"$T_TMP/other/.gemini/oauth_creds.json"
 GEMINI_CLI_HOME="$T_TMP/other" provider_call gemini signed_in; assert_rc $? 0
 
 cat >"$T_TMP/bin/npm" <<'NPM'

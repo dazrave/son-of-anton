@@ -19,9 +19,9 @@ prov_${id}_about() { printf '%s\n' '$cap made up for tests'; }
 prov_${id}_caps() { printf 'new\n'; }
 prov_${id}_process_names() { printf '%s\n' '$id'; }
 prov_${id}_installed() { [ -e "\$S/$id.inst" ]; }
-prov_${id}_install() { echo "RAN install $id" >>"\$S/calls"; [ -e "\$S/$id.failinstall" ] && return 1; touch "\$S/$id.inst"; }
+prov_${id}_install() { echo "RAN install $id" >>"\$S/calls"; [ -e "\$S/$id.failinstall" ] && return 1; touch "\$S/$id.inst"; [ -e "\$S/$id.partinstall" ] && return 42; return 0; }
 prov_${id}_signed_in() { [ -e "\$S/$id.in" ]; }
-prov_${id}_sign_in() { echo "RAN sign_in $id" >>"\$S/calls"; [ -e "\$S/$id.failsignin" ] && return 1; touch "\$S/$id.in"; }
+prov_${id}_sign_in() { echo "RAN sign_in $id" >>"\$S/calls"; [ -e "\$S/$id.failsignin" ] && return 1; [ -e "\$S/$id.leftsignin" ] && { touch "\$S/$id.in"; return 1; }; [ -e "\$S/$id.unconfirmed" ] && return 0; touch "\$S/$id.in"; }
 prov_${id}_update() { :; }
 prov_${id}_models() { printf '|Usual|\n'; }
 prov_${id}_opinion_model() { printf '\n'; }
@@ -115,6 +115,8 @@ run_add '3y0'
 assert_contains "$out" 'Charlie could not be installed this time.'
 t_case 'the failure tells the person what to do'
 assert_contains "$out" 'try again'
+t_case 'the failure does not claim nothing changed'
+assert_not_contains "$out" 'Nothing else was changed'
 t_case 'it came back to the list (status 1 from Back, not a crash)'
 assert_rc "$rc" 1
 t_case 'sign-in was not attempted after a failed install'
@@ -134,6 +136,38 @@ t_case 'no usual AI is set after a failure'
 assert_eq "$(config_get DEFAULT_AI)" ''
 t_case 'no flourish after a failure'
 assert_not_contains "$out" 'link established'
+
+setup_state
+touch "$S/charlie.partinstall"
+t_case 'an installer that leaves a tool but ends badly is a failure'
+run_add '3y0'
+assert_contains "$out" 'Charlie could not be installed this time.'
+t_case 'the failure mentions leftovers honestly'
+assert_contains "$out" 'left a few files behind'
+t_case 'no sign-in after an installer that failed'
+assert_not_contains "$(calls)" 'sign_in charlie'
+t_case 'no success tick and no flourish for it'
+case "$out" in *'Charlie is installed.'*|*'link established'*) t_bad 'success shown' ;; *) t_ok ;; esac
+t_case 'no usual AI was set for it'
+assert_eq "$(config_get DEFAULT_AI)" ''
+
+setup_state
+touch "$S/bravo.leftsignin"
+t_case 'a sign-in that ends badly but leaves a sign-in behind is a failure'
+run_add '20'
+assert_contains "$out" 'Sign-in to Bravo did not finish.'
+t_case 'no flourish and no usual AI for it'
+assert_eq "$(config_get DEFAULT_AI)$(printf '%s' "$out" | grep -c 'link established')" '0'
+
+setup_state
+touch "$S/bravo.unconfirmed"
+t_case 'a sign-in that ends well but cannot be confirmed says so plainly'
+run_add '20'
+assert_contains "$out" 'I could not confirm you are signed in to Bravo.'
+t_case 'and shows no ready tick, flourish or usual AI'
+assert_eq "$(config_get DEFAULT_AI)$(printf '%s' "$out" | grep -c -e 'link established' -e 'Bravo is ready')" '0'
+t_case 'and goes back to the list'
+assert_rc "$rc" 1
 
 setup_state
 t_case 'installed but signed out: no install, straight to sign in'
