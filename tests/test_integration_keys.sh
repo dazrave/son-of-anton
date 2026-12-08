@@ -197,4 +197,19 @@ t_run_keys 's900'
 t_case 'settings: with no saved key it says so plainly'
 assert_contains "$T_OUT" 'no saved key'
 
+t_case 'settings: an empty store prints exactly one line about it'
+assert_eq "$(printf '%s\n' "$T_OUT" | grep -ci 'no saved key')" '1'
+only gemini
+reset
+routes_set gemini key
+save_key GEMINI_API_KEY "$KEY"
+t_run_keys 's9000'
+t_case 'settings: backing out leaves the key saved'
+assert_eq "$(keys_list)" 'GEMINI_API_KEY'
+t_case 'settings: backing out prints no "no saved key" line'
+assert_not_contains "$T_OUT" 'no saved key'
+t_run_keys 's91n000'
+t_case 'settings: saying no to removing leaves the key and prints no "no saved key" line'
+[ "$(keys_list)" = GEMINI_API_KEY ] && assert_not_contains "$T_OUT" 'no saved key' || t_bad 'key gone'
+
 t_finish

@@ -85,7 +85,7 @@ settings_menu() {
             6) settings_phone_remote ;;
             7) brain_save_notes ;;
             8) settings_update_now ;;
-            9) setup_ai_remove_key || ui_note 'There is no saved key to remove.' ;;
+            9) setup_ai_remove_key ;;
             0) return 0 ;;
         esac
     done
