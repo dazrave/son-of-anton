@@ -26,7 +26,7 @@ bump() { # VERSION [bullet]
     git -C "$work" add -A && git -C "$work" commit -q -m "v$1" && git -C "$work" push -q origin main
 }
 rel() { # ARGS: runs the script in the work copy, typed text from TYPED
-    T_OUT="$(cd "$work" && printf '%s\n' "${TYPED:-}" | bash scripts/release.sh "$@" 2>&1)"
+    T_OUT="$(cd "$work" && printf '%s\n' "${TYPED:-}" | SOA_RELEASE_TEST_ALLOW_PIPE="${PIPE_OK-yes}" bash scripts/release.sh "$@" 2>&1)"
     T_RC=$?
 }
 refused() { # NAME TEXT
@@ -108,8 +108,15 @@ assert_contains "$T_OUT" 'Not confirmed. Nothing was changed.'
 assert_eq "$(git -C "$origin" for-each-ref | md5sum)" "$before"
 
 t_case '--go with no typed words (end of input) changes nothing'
-T_OUT="$(cd "$work" && bash scripts/release.sh --go </dev/null 2>&1)"
+T_OUT="$(cd "$work" && SOA_RELEASE_TEST_ALLOW_PIPE=yes bash scripts/release.sh --go </dev/null 2>&1)"
 assert_contains "$T_OUT" 'Nothing was changed'
+assert_eq "$(git -C "$origin" for-each-ref | md5sum)" "$before"
+
+t_case '--go refuses input that is not typed at a terminal, even with the right words'
+before="$(git -C "$origin" for-each-ref | md5sum)"
+PIPE_OK='' TYPED='release 0.2.0' rel --go
+assert_rc "$T_RC" 1
+assert_contains "$T_OUT" 'typed at a terminal'
 assert_eq "$(git -C "$origin" for-each-ref | md5sum)" "$before"
 
 t_case '--go does not even ask when the check fails'

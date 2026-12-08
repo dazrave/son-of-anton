@@ -604,14 +604,32 @@ follow_stable() {
     tick 'Son of Anton now follows the steady releases.'
 }
 
+# The same question for a dry run, which must change nothing in the copy:
+# both histories are fetched into a throwaway folder and compared there. A
+# fetch that fails is never read as "cannot update".
+copy_cannot_update_dry() {
+    local d="$SOA_INSTALL_DIR" url up tmp rc=1
+    url="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 1
+    up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)"
+    up="${up#origin/}"
+    tmp="$(mktemp -d)" || return 1
+    if git init -q --bare "$tmp/r" >/dev/null 2>&1 &&
+        git --git-dir="$tmp/r" fetch -q "$d" 'HEAD:refs/heads/mine' >/dev/null 2>&1 &&
+        net git --git-dir="$tmp/r" fetch -q "$url" "refs/heads/$up:refs/heads/theirs" >/dev/null 2>&1; then
+        git --git-dir="$tmp/r" merge-base --is-ancestor mine theirs >/dev/null 2>&1 || rc=0
+    fi
+    rm -rf "$tmp"
+    return "$rc"
+}
+
 # True when the installed copy cannot be brought up to date in place: the
 # online copy no longer contains this version (its history was rewritten),
 # or this copy has saves of its own that the online one lacks. Offline or
 # unknown counts as "no".
 copy_cannot_update() {
     local d="$SOA_INSTALL_DIR"
-    [ "$DRY" = 1 ] && return 1
     git -C "$d" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || return 1
+    if [ "$DRY" = 1 ]; then copy_cannot_update_dry; return $?; fi
     net git -C "$d" fetch --quiet >/dev/null 2>&1 || return 1
     ! git -C "$d" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null
 }

@@ -49,6 +49,18 @@ _selfupdate_rollback() {
     ui_warn 'The launcher could not go back to the version that worked. Updates are paused. Please run the Son of Anton installer again.'
 }
 
+# The "ahead of the steady version" line is shown at most once a day.
+_selfupdate_ahead_notice() {
+    local stamp age
+    stamp="$(state_dir)/ahead-notice"
+    if [ -f "$stamp" ]; then
+        age=$(( $(date +%s) - $(file_mtime "$stamp") ))
+        [ "$age" -ge 72000 ] || return 0
+    fi
+    mkdir -p "$(state_dir)" && : >"$stamp"
+    ui_warn 'This copy is ahead of the steady version, so it keeps following the newest changes instead.'
+}
+
 # Which line to follow. Only the two known words are accepted; anything
 # else (a typo, text with odd characters) means the normal one, "stable".
 soa_channel() {
@@ -75,7 +87,7 @@ _selfupdate_move_to_stable() {
         return 1
     fi
     if ! _git_root merge-base --is-ancestor HEAD "$stable" 2>/dev/null; then
-        ui_warn 'This copy is ahead of the steady version, so it keeps following the newest changes instead.'
+        _selfupdate_ahead_notice
         return 0
     fi
     old="$(_git_root rev-parse HEAD)"
@@ -229,10 +241,12 @@ _changelog_bullets() {
     local old="$1" new="$2" line v keep=0 text
     local -a out=()
     while IFS= read -r line || [ -n "$line" ]; do
-        if [[ "$line" =~ ^##\ ([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
-            v="$(_version_clean "${BASH_REMATCH[1]}")"
+        if [[ "$line" == '## '* ]]; then
             keep=0
-            if [ "$v" != unknown ] && _version_gt "$v" "$old" && ! _version_gt "$v" "$new"; then keep=1; fi
+            if [[ "$line" =~ ^##\ ([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+                v="$(_version_clean "${BASH_REMATCH[1]}")"
+                if [ "$v" != unknown ] && _version_gt "$v" "$old" && ! _version_gt "$v" "$new"; then keep=1; fi
+            fi
             continue
         fi
         [ "$keep" = 1 ] || continue

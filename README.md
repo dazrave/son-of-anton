@@ -539,7 +539,7 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 
 **Other options.** `soa --help` lists them. `soa --version` shows which version you have, for example `son of anton 0.1.0 (abc1234)`.
 
-**Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main` and only reaches you once it has been released. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so and stays where it is.
+**Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main`, and a normal copy only gets it once it has been released. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so. A copy that is ahead of the steady line keeps following the newest changes, and says so once a day.
 
 **Removing it.** Your brain is a separate folder and is never touched. To remove only the launcher, delete the `soa` command and the downloaded copy:
 

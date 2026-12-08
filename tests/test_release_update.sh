@@ -92,6 +92,14 @@ rw_launch "$installed"
 assert_eq "$(head_of)|$(br)|$(up)" "$before|main|origin/main"
 assert_contains "$T_OUT" 'ahead of the steady version'
 
+t_case 'the ahead line is shown once a day, not at every start'
+rw_launch "$installed"
+assert_not_contains "$T_OUT" 'ahead of the steady version'
+t_case 'and again after a day'
+touch -d '2 days ago' "$HOME/.local/state/son-of-anton/ahead-notice"
+rw_launch "$installed"
+assert_contains "$T_OUT" 'ahead of the steady version'
+
 t_case 'it keeps following main instead, as it did before'
 rw_release "$seed" 0.4.1 '- more on main'
 git -C "$seed" push -q origin main
@@ -109,6 +117,34 @@ assert_eq "$(head_of)|$(br)" "$before|main"
 assert_contains "$T_OUT" 'Not moved to the steady version: the installed copy has been edited by hand.'
 assert_contains "$(tail -n1 "$installed/lib/remote.sh")" '# mine'
 git -C "$installed" checkout -q -- lib/remote.sh
+
+t_case 'a stable that fails its self-check never touches the installed copy, not even for a moment'
+fresh_install main
+git -C "$installed" reset -q --hard "$(git -C "$seed" rev-parse HEAD~1)"
+mkdir -p "$T_TMP/trace-hooks"
+for h in post-checkout post-merge post-rewrite reference-transaction; do
+    t_stub_in "$T_TMP/trace-hooks" "$h" <<EOS
+#!/bin/sh
+echo "$h \$*" >>"$T_TMP/trace"
+exit 0
+EOS
+done
+git -C "$installed" config core.hooksPath "$T_TMP/trace-hooks"
+: >"$T_TMP/trace"
+before_files="$(git -C "$installed" ls-files -s | md5sum)"
+git -C "$seed" checkout -q -b stable-trace
+rw_release "$seed" 0.5.5 '- trace'
+printf 'TRACE\n' >"$seed/lib/trace-marker.txt"
+printf 'if then fi (\n' >>"$seed/lib/menu.sh"
+git -C "$seed" add -A && git -C "$seed" commit -q -m 'broken with a trace file'
+git -C "$seed" push -q origin stable-trace:stable --force
+rw_launch "$installed"
+assert_contains "$T_OUT" 'Update skipped'
+t_case 'no checkout, merge or reset happened in it and the new file never appeared'
+assert_eq "$(grep -vc '^reference-transaction' "$T_TMP/trace")|$([ -e "$installed/lib/trace-marker.txt" ] && echo seen)|$(git -C "$installed" ls-files -s | md5sum)" "0||$before_files"
+git -C "$installed" config --unset core.hooksPath
+git -C "$seed" checkout -q main
+git -C "$seed" push -q origin main:stable --force
 
 t_case 'a stable that fails its self-check is not switched to and is not retried'
 fresh_install main
@@ -156,6 +192,18 @@ assert_eq "$(printf '%s\n' "$lines" | head -n1)" '✓ Updated to 0.7.0.'
 assert_contains "$lines" '- seven a'
 assert_contains "$lines" '- six b'
 assert_not_contains "$lines" 'only on main'
+
+t_case "a heading that is not a version ends a section, so its bullets are not listed under the one above"
+rw_release "$seed" 0.7.5 '- item a'
+{ sed -n '1,/^- item a/p' "$seed/CHANGELOG.md"; printf '\n## Notes\n- NOTES-BULLET\n\n## 0.7.4 (beta)\n- BETA-BULLET\n'; sed -n '/^- item a/,$p' "$seed/CHANGELOG.md" | sed 1d; } >"$seed/CHANGELOG.tmp"
+mv "$seed/CHANGELOG.tmp" "$seed/CHANGELOG.md"
+git -C "$seed" add -A && git -C "$seed" commit -q -m 'odd headings'
+git -C "$seed" push -q origin main:stable --force
+git -C "$seed" push -q origin main --force
+rw_launch "$installed"
+assert_contains "$T_OUT" '- item a'
+assert_not_contains "$T_OUT" 'NOTES-BULLET'
+assert_not_contains "$T_OUT" 'BETA-BULLET'
 
 t_case "what's new is capped at 12 lines with 'and more'"
 many=(); for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do many+=("- item $i"); done
@@ -227,7 +275,7 @@ git -C "$installed" reset -q --hard "$(git -C "$seed" rev-parse HEAD~1)"
 T_OUT="$(SOA_ROOT="$installed" bash -c '
     source "$SOA_ROOT/lib/load.sh"; soa_load_libs; ui_init; settings_update_now; echo STILL-RUNNING' 2>&1 </dev/null)"
 assert_contains "$T_OUT" 'Updated to 0.9.0.'
-assert_contains "$T_OUT" 'Close and open Son of Anton to finish the update.'
+assert_contains "$T_OUT" 'to finish the update.'
 assert_not_contains "$T_OUT" 'STILL-RUNNING'
 
 # ---- no `timeout` command (a Mac)

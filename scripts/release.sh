@@ -102,6 +102,12 @@ run_checks() {
 go() {
     local typed
     run_checks || return 1
+    # The words are typed by a person at a terminal. Piped input is refused.
+    # SOA_RELEASE_TEST_ALLOW_PIPE=yes exists only so the tests can drive it.
+    if [ ! -t 0 ] && [ "${SOA_RELEASE_TEST_ALLOW_PIPE:-}" != yes ]; then
+        refuse 'the confirmation must be typed at a terminal, not piped in. Nothing was changed.'
+        return 1
+    fi
     printf 'This will publish version %s to stable and tag it v%s.\n' "$VERSION_NOW" "$VERSION_NOW"
     printf 'Type "release %s" to go ahead: ' "$VERSION_NOW"
     IFS= read -r typed || typed=''

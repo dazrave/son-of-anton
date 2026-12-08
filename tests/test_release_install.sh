@@ -171,4 +171,30 @@ inst
 assert_contains "$IO" 'already downloaded and healthy'
 assert_not_contains "$IO" 'cannot be updated'
 
+t_case 'a fetch that fails (the address cannot be reached) is never read as "cannot update in place"'
+new_origin; inst
+before="$(head_of)"
+mv "$origin" "$origin.away"
+inst
+mv "$origin.away" "$origin"
+assert_contains "$IO" 'already downloaded and healthy'
+assert_not_contains "$IO" 'cannot be updated in place'
+assert_eq "$(head_of)|$(br)|$(printf '%s\n' "$installed".backup-* | grep -c 'backup-[0-9]')" "$before|main|0"
+
+t_case 'a dry run says a copy that cannot update in place would be replaced, and changes nothing'
+new_origin; inst
+git -C "$seed" commit -q --amend -m rewritten --allow-empty
+git -C "$seed" push -q origin main --force
+old_head="$(head_of)"
+refs_before="$(git -C "$installed" for-each-ref | md5sum)"
+inst --dry-run
+assert_contains "$IO" 'cannot be updated in place'
+assert_not_contains "$IO" 'already downloaded and healthy'
+assert_eq "$(head_of)|$(git -C "$installed" for-each-ref | md5sum)|$(printf '%s\n' "$installed".backup-* | grep -c 'backup-[0-9]')" "$old_head|$refs_before|0"
+
+t_case 'a dry run on a healthy copy still says healthy'
+new_origin; inst
+inst --dry-run
+assert_contains "$IO" 'already downloaded and healthy'
+
 t_finish

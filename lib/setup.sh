@@ -177,6 +177,6 @@ settings_update_now() {
         ui_note 'Restarting into the new version...'
         exec "$SOA_ROOT/bin/soa" "${SOA_ORIGINAL_ARGS[@]}"
     fi
-    ui_warn 'Close and open Son of Anton to finish the update.'
+    ui_warn "Close and open $(soa_name) to finish the update."
     exit 0
 }
