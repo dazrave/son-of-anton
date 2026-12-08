@@ -12,7 +12,7 @@ MSG='The second AI did not answer in time. Carry on without it, or ask again wit
 
 # A Codex stand-in that starts a grandchild, records both pids, then sleeps.
 slow_codex() {
-    cat >"$T_TMP/bin/codex" <<EOS
+    t_stub codex <<EOS
 #!/usr/bin/env bash
 case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
 case "\${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
@@ -25,7 +25,6 @@ cat >/dev/null
 echo 'the answer'
 exit 0
 EOS
-    chmod +x "$T_TMP/bin/codex"
 }
 alive() { [ -s "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 leftovers() {

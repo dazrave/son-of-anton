@@ -11,8 +11,8 @@ SIGNIN_SEEN='CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME GROK_HOME ANTHROPIC_AP
 # as signed in, when STUB_AWARE=1 and it was given a folder, only when that
 # folder holds a sign-in file (no folder = this computer's sign-in), so a check that forgets the set is visible.
 signin_stub() {
-    local name="$1" path="$T_TMP/bin/$1"
-    cat >"$path" <<EOS
+    local name="$1"
+    t_stub "$name" <<EOS
 #!/usr/bin/env bash
 seen() {
     local v
@@ -50,7 +50,6 @@ esac
 [ -z "\${STUB_ANSWER:-}" ] || { cat >/dev/null; printf '%s\n' "\$STUB_ANSWER"; }
 exit 0
 EOS
-    chmod +x "$path"
 }
 
 # signin_world: the sandbox, the stubs, all providers, one brain.
