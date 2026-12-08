@@ -301,4 +301,5 @@ prov_grok_chat_since() { return 0; }
 # signin_clear are the variables removed in a set so no other account comes in.
 prov_grok_signin_vars() { printf '%s\n' GROK_HOME; }
 prov_grok_signin_env() { abs_path_ok "${1:-}" && printf 'GROK_HOME=%s\n' "$1"; }
+prov_grok_signin_status() { printf 'unproven Meant to be separate. Grok has never been run on this computer, so this is not proven.\n'; }
 prov_grok_signin_clear() { prov_grok_ambient_key_env; }

@@ -280,4 +280,50 @@ prov_gemini_chat_since() { return 0; }
 prov_gemini_signin_vars() { printf '%s\n' GEMINI_CLI_HOME; }
 prov_gemini_signin_env() { abs_path_ok "${1:-}" && printf 'GEMINI_CLI_HOME=%s\n' "$1"; }
 # What also picks an account, a project or an endpoint is removed in a set too.
+# Gemini walks up from the working folder and reads the first .gemini/.env or
+# .env it finds. If that file names a Gemini or Google key, the key can come
+# back into a set (only names are read, never values). Prints that file's path.
+_gemini_env_file_with_key() {
+    local d="${1:-}" f
+    abs_path_ok "$d" || return 1
+    while :; do
+        for f in "$d/.gemini/.env" "$d/.env"; do
+            [ -f "$f" ] || continue
+            grep -qE '^[[:space:]]*(export[[:space:]]+)?(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS)[[:space:]]*=' "$f" 2>/dev/null && printf '%s\n' "$f"
+            return 0
+        done
+        [ "$d" = / ] && return 1
+        d="$(dirname -- "$d")"
+    done
+}
+# Version of the installed Gemini, digits and dots only (nothing if unknown).
+_gemini_version() {
+    local v
+    v="$(gemini --version 2>/dev/null | head -n 1)" || return 1
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && printf '%s\n' "$v"
+}
+# Is VERSION 0.29.5 or older (the version the sign-in files were checked on)?
+_gemini_version_checked() {
+    local IFS=. a b c
+    read -r a b c <<<"$1"
+    [ "$((10#$a))" -eq 0 ] && { [ "$((10#$b))" -lt 29 ] || { [ "$((10#$b))" -eq 29 ] && [ "$((10#$c))" -le 5 ]; }; }
+}
+prov_gemini_signin_status() {
+    local f v
+    f="$(_gemini_env_file_with_key "$(brain_dir)")"
+    if [ -n "$f" ]; then
+        printf 'notsep Gemini also reads a key from %s, so this set does not keep it apart.\n' "$f"
+    elif v="$(_gemini_version)" && _gemini_version_checked "$v"; then
+        printf 'separate Checked in the source of Gemini %s: its sign-in is a file inside this set.\n' "$v"
+    else
+        printf 'unproven Meant to be separate. Newer Gemini versions than 0.29.5 may keep the sign-in in the system keychain, which was not checked.\n'
+    fi
+}
+# Said once before Gemini starts in a set: prints a plain line when the folder
+# it will work in has such a file on its way up.
+prov_gemini_signin_start_warn() {
+    local f
+    f="$(_gemini_env_file_with_key "${1:-}")"
+    [ -z "$f" ] || printf 'Gemini would also read a key from %s, so this set may not keep the sign-in apart from your other sign-ins.\n' "$f"
+}
 prov_gemini_signin_clear() { prov_gemini_ambient_key_env; printf '%s\n' GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION CLOUDSDK_CONFIG GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC; }

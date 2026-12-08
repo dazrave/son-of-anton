@@ -344,4 +344,24 @@ prov_codex_chat_since() { prov_codex_list_chats "$1" | only_chat_since "$2"; }
 prov_codex_signin_vars() { printf '%s\n' CODEX_HOME; }
 prov_codex_signin_env() { abs_path_ok "${1:-}" && printf 'CODEX_HOME=%s\n' "$1"; }
 # What also picks an account, a project or an endpoint is removed in a set too.
+# Written once, when the set's Codex folder is made: Codex's documented setting
+# that keeps the sign-in in a file inside the folder (never the system keyring,
+# which other sets would share). A file the person already has is never touched.
+prov_codex_signin_prepare() {
+    local dir="${1:-}" tmp
+    abs_path_ok "$dir" && [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    [ ! -e "$dir/config.toml" ] && [ ! -L "$dir/config.toml" ] || return 0
+    tmp="$(umask 077; mktemp "$dir/.config.toml.XXXXXX")" || return 1
+    if printf 'cli_auth_credentials_store = "file"\n' >"$tmp" && mv -n -- "$tmp" "$dir/config.toml"; then rm -f "$tmp"; return 0; fi
+    rm -f "$tmp"
+    return 1
+}
+prov_codex_signin_status() {
+    local f="${1:-}/config.toml"
+    if [ -f "$f" ] && [ ! -L "$f" ] && grep -qE '^[[:space:]]*cli_auth_credentials_store[[:space:]]*=[[:space:]]*"file"' "$f"; then
+        printf 'separate Its sign-in is kept in a file inside this set (the setting is in that folder, as Codex documents it).\n'
+    else
+        printf "unproven This set's Codex settings do not force file storage, so Codex may keep the sign-in in the system keyring, shared with the other sets.\n"
+    fi
+}
 prov_codex_signin_clear() { prov_codex_ambient_key_env; printf '%s\n' OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL; }

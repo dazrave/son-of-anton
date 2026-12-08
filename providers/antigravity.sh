@@ -173,6 +173,7 @@ _agy_signed_in() {
 # Core asks this (only after signed_in said yes) so a screen can say "not
 # checked yet" instead of "set up": 0 when the only reason signed_in said yes is
 # that the account check is unknown. A key or "existing" route is never unknown.
+prov_antigravity_signin_status() { printf 'shared A Gemini key it uses is the one saved for the set it is started in.\n'; }
 prov_antigravity_signin_unchecked() { _agy_quiet _agy_signin_unchecked; }
 _agy_signin_unchecked() {
     case "$(_agy_route)" in

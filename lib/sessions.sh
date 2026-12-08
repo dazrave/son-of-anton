@@ -179,6 +179,7 @@ _session_child() {
     signin_set_require || exit 2
     if [ -n "$(signin_set_current)" ]; then
         [ -n "$SOA_CMD_AI" ] && signin_apply "$SOA_CMD_AI" || exit 1
+        signin_start_gate "$SOA_CMD_AI" "$SOA_CMD_CWD" || exit 2
     fi
     if ! soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" chat_register "$BASHPID" "$SOA_CMD_CWD" "$ai"; then
         ui_warn 'Your brain is being updated just now. Please try again in a moment.'

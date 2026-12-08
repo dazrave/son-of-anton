@@ -122,14 +122,14 @@ run_chat claude
 t_case 'shared: an AI without the function sees no sign-in variable in a set'
 assert_eq "$(signin_seen_lines)" ''
 t_case 'shared: the screen note says so in plain words'
-assert_eq "$(signin_shared_note claude)" 'Claude uses the same sign-in everywhere'
+assert_eq "$(signin_shared_note claude)" 'Claude: the same sign-in in every set. Nothing in this set changes it.'
 t_case 'shared: an AI that has its own sign-in gets no note'
 assert_eq "$(signin_shared_note codex)" ''
 t_case 'shared: the list says so for it, and for GitHub'
 lines="$(signin_ai_lines)"
-case "$lines" in *'Claude uses the same sign-in everywhere'*'GitHub uses the same sign-in everywhere'*) t_ok ;; *) t_bad "$lines" ;; esac
+case "$lines" in *'Claude: the same sign-in in every set.'*'GitHub: the same sign-in in every set.'*) t_ok ;; *) t_bad "$lines" ;; esac
 t_case 'shared: and the AI with its own says so'
-assert_contains "$lines" 'Codex has its own sign-in in this set'
+assert_contains "$lines" 'Codex: separate sign-in.'
 signin_set_select default
 t_case 'shared: in the default set there is no note'
 assert_eq "$(signin_shared_note claude)$(signin_ai_lines)" ''
