@@ -64,7 +64,7 @@ You should see a window with a blinking cursor. Do not choose "Run as administra
 (In PowerShell, right-click inside the window to paste.)
 
 ```powershell
-$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
+$f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
 ```
 
 It downloads the setup to a fresh file and checks that the file reads properly before it runs it. That check cannot tell if the last few lines are missing. Later, the Linux installer it fetches must end with its end marker, or the setup stops and says "The installer file looks cut off". If the download fails you see `Setup could not start` and nothing runs.
@@ -89,7 +89,7 @@ Press `Ctrl+Alt+T`, or find "Terminal" in your apps.
 (In most terminals, paste with `Ctrl+Shift+V`.)
 
 ```bash
-f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f"; rm -f "$f"
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f" && bash -n "$f" && bash "$f"; rm -f "$f"
 ```
 
 You should see `Son of Anton: installer`, then a list of small helpers it wants to install, then `Go ahead? [Y/n]`.
@@ -115,7 +115,7 @@ You can run it again at any time. If everything is already in place it says `Not
 To see what it would do without changing anything, add `--dry-run`:
 
 ```bash
-f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
+f="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f" && bash -n "$f" && bash "$f" --dry-run; rm -f "$f"
 ```
 
 ## Running the installer again
@@ -455,7 +455,7 @@ Expect `Linux` (or `Darwin`) and a bash version of 4.3 or higher, such as `5.2`.
 **2. Download the installer and rehearse it.**
 
 ```bash
-SOA_INSTALLER="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$SOA_INSTALLER" && bash -n "$SOA_INSTALLER" && echo "downloaded: $SOA_INSTALLER"
+SOA_INSTALLER="$(mktemp)" && curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$SOA_INSTALLER" && bash -n "$SOA_INSTALLER" && echo "downloaded: $SOA_INSTALLER"
 bash "$SOA_INSTALLER" --dry-run
 ```
 Use the same shell for the next steps (or type the printed path instead of `$SOA_INSTALLER`). The file name is new each time and is checked before it runs; never run a half-downloaded file. If the first line fails, stop and fix the download.
@@ -495,7 +495,7 @@ Expect `SETUP_DONE=yes` and a `BRAIN_NAME`. If `SETUP_DONE` is missing, they sto
 
 ```powershell
 $f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1")
-Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1 -OutFile $f
+Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1 -OutFile $f
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); $e.Count
 powershell -NoProfile -ExecutionPolicy Bypass -File $f -DryRun
 ```
@@ -535,9 +535,11 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 
 ## Updating and removing
 
-**Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. To check now, open **Settings, Update now**. To skip the check once, start it with `soa --no-update`.
+**Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. When a new version arrives you see `Updated to 0.2.0.` and a short `What's new:` list. To see which version you have, open **Settings, Update now** (it says `You have version 0.1.0.` and, when there is nothing newer, `That is the newest version.`) or run `soa --version`. To skip the check once, start it with `soa --no-update`.
 
-**Other options.** `soa --help` lists them. `soa --version` shows which version you have.
+**Other options.** `soa --help` lists them. `soa --version` shows which version you have, for example `son of anton 0.1.0 (abc1234)`.
+
+**Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main` and only reaches you once it has been released. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so and stays where it is.
 
 **Removing it.** Your brain is a separate folder and is never touched. To remove only the launcher, delete the `soa` command and the downloaded copy:
 
