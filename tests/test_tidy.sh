@@ -155,6 +155,8 @@ assert_eq "$n" 0
 t_case 'wording: the screens say test folders and space, not scratch or workspace'
 mkws $A 30
 shown="$(tidy_menu 2>&1 <<<0; tidy_clear_old 2>&1 <<<n; tidy_clear_all 2>&1 <<<n; tidy_report 2>&1)"
+# Where the temp folder is must not matter: its name may hold any of these words.
+shown="${shown//"$T_TMP"/}"; shown="${shown//"$T_BASE_TMP"/}"; shown="${shown//"${TMPDIR:-/tmp}"/}"
 shown="${shown,,}"
 case "$shown" in *scratch*|*workspace*|*'disk usage'*) t_bad 'jargon on screen' ;; *) t_ok ;; esac
 

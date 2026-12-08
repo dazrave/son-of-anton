@@ -212,4 +212,12 @@ out2="$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --shard 2/4 no-such-test 2
 t_case 'shards: --no-static skips them everywhere'
 case "$(cd "$fx" && TMPDIR="$given" bash tests/run.sh --no-static no-such-test 2>&1 </dev/null)" in *'== syntax'*) t_bad 'ran' ;; *) t_ok ;; esac
 
+# ---- the temp folder's name must not matter -----------------------------------
+t_case 'a real test file passes when TMPDIR is a folder named with scratch, workspace and a space'
+odd="$T_TMP/my scratch workspace dir"; mkdir -p "$odd"
+out="$(cd "$SOA_ROOT" && TMPDIR="$odd" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" bash tests/run.sh --no-static test_tidy 2>&1 </dev/null)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" == *'0 failed'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case '...and the odd folder is empty again afterwards'
+assert_eq "$(find "$odd" -mindepth 1 | wc -l | tr -d ' ')" 0
+
 t_finish

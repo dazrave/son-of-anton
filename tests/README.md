@@ -33,6 +33,8 @@ every sandbox inside it and removes it when the run ends, however it ends.
    started in the background ignores Ctrl-C from the start.
 8. Never aim `rm` at a path you did not make. A fake that must "fail to write"
    can be a link inside the sandbox that leads to `/dev/full`.
+9. Never stop processes by pattern (`pkill -f`, `killall`): other people run the
+   same tests on the same machine. Keep the pid of what you start and stop only that.
 
 `test_sandbox_rules.sh` scans every test file for the commonest breaks of rules
 2 to 4 (what it does and does not catch is written at the top of its `scan_file`).
