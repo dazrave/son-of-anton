@@ -844,20 +844,31 @@ node_fits_min() {
 # installing: only its own "what is on offer" question). Empty when it cannot
 # be told (an unknown manager, no answer): then nothing is ruled out.
 node_candidate_major() {
-    local out='' line v
+    local raw='' pat='' best='' l v
     case "${PKG:-}" in
         # Every question is answered from what is already on disk (no network),
         # asks for the CANDIDATE (not the installed copy), and is time limited.
-        apt-get) out="$(node_probe apt-cache policy nodejs | sed -n 's/^ *Candidate: *//p' | head -n 1)" ;;
-        dnf) out="$(node_probe dnf -C -q info --available nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
-        zypper) out="$(node_probe zypper --non-interactive --no-refresh info nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
-        pacman) out="$(node_probe pacman -Si nodejs | sed -n 's/^Version *: *//p' | head -n 1)" ;;
+        # The whole answer is read first and then looked at here, so no reader
+        # closes a pipe early (this runs under pipefail).
+        apt-get) raw="$(node_probe apt-cache policy nodejs)" || true; pat='^ *Candidate: *' ;;
+        dnf) raw="$(node_probe dnf -C -q info --available nodejs)" || true; pat='^Version *: *' ;;
+        zypper) raw="$(node_probe zypper --non-interactive --no-refresh info nodejs)" || true; pat='^Version *: *' ;;
+        pacman) raw="$(node_probe pacman -Si nodejs)" || true; pat='^Version *: *' ;;
+        *) return 0 ;;
     esac
-    # A leading epoch ("2:18.19") is not the version.
-    if [[ "$out" =~ ^[0-9]+:(.*)$ ]]; then line="${BASH_REMATCH[1]}"; else line="$out"; fi
-    [[ "$line" =~ ^([0-9]+)\. ]] || return 0
-    v="${BASH_REMATCH[1]}"
-    printf '%s\n' "$v"
+    # dnf may list several versions on offer (not newest first): the HIGHEST
+    # major counts, because the question is whether the package manager can
+    # give a Node new enough. A leading epoch ("2:18.19") is not the version.
+    while IFS= read -r l; do
+        [[ "$l" =~ $pat ]] || continue
+        l="${l#"${BASH_REMATCH[0]}"}"
+        [[ "$l" =~ ^[0-9]+:(.*)$ ]] && l="${BASH_REMATCH[1]}"
+        [[ "$l" =~ ^([0-9]+)\. ]] || continue
+        v="${BASH_REMATCH[1]}"
+        if [ -z "$best" ] || [ "$v" -gt "$best" ]; then best="$v"; fi
+    done <<<"$raw"
+    [ -n "$best" ] || return 0
+    printf '%s\n' "$best"
 }
 
 # node_probe COMMAND...: one package-manager question, 20 seconds at most (when

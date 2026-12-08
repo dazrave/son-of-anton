@@ -712,6 +712,11 @@ for pm in apt-get dnf zypper pacman; do
     t_case "N6 $pm: no installer banner on a can-help question"
     assert_not_contains "$IO" 'Son of Anton: installer'
 done
+t_case 'N6 dnf: several versions on offer, the oldest listed first: the highest counts'
+probe_pm dnf 16.0.0 18.19.1
+printf '#!/bin/sh\nprintf "Available Packages\\nName : nodejs\\nVersion : 18.19.1\\nRelease : 1\\n\\nName : nodejs\\nVersion : 22.1.0\\nRelease : 1\\n"\n' | t_stub dnf
+run_install --only node --min 20 --can-help
+[ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
 t_case 'N6 dnf: asked from the cache only (-C), never the network'
 probe_pm dnf 18.19.1 22.1.0; run_install --only node --min 20 --can-help
 assert_contains "$(cat "$T_TMP/pm.log")" 'dnf -C'

@@ -108,7 +108,8 @@ _proc_start() {
         printf '%s\n' "${f[19]}"
         return 0
     fi
-    stat="$(ps -o lstart= -p "$1" 2>/dev/null | head -n 1)" || return 1
+    stat="$(ps -o lstart= -p "$1" 2>/dev/null)" || return 1
+    stat="${stat%%$'\n'*}"
     [ -n "$stat" ] || return 1
     printf '%s\n' "$stat"
 }
