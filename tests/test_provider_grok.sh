@@ -392,4 +392,49 @@ XAI_API_KEY="$TSEC" traced provider_call grok command new ask '' "$T_TMP" '' 'hi
 assert_eq "$(grep -cF -- "$TSEC" "$tr_out")" '0'
 rm -f "$HOME/.grok/auth.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove XAI_API_KEY
 
+# ---- conservative: ANY uncommented api_key or env_key counts on account and key
+unset XAI_API_KEY; rm -f "$HOME/.grok/auth.json"
+keys_set XAI_API_KEY </dev/null >/dev/null 2>&1
+starts() { provider_call grok command new ask '' "$T_TMP" '' 'hi' >/dev/null 2>&1; }
+conf() { printf '%s\n' "$1" >"$HOME/.grok/config.toml"; }
+for r in account key; do
+    routes_set grok "$r"
+    t_case "$r route: a single-quoted api_key is competing"
+    conf "[model.a]
+api_key = 'xai-aaaaaaaaaaaaaaaaaaaa'"; starts; assert_rc $? 1
+    t_case "$r route: an env_key naming another variable is competing"
+    conf '[model.a]
+env_key = "MY_OWN_KEY"'; starts; assert_rc $? 1
+    t_case "$r route: extra spacing does not hide it"
+    conf '[model.a]
+   api_key     =     "x"'; starts; assert_rc $? 1
+    t_case "$r route: no spaces at all does not hide it"
+    conf '[model.a]
+api_key="x"'; starts; assert_rc $? 1
+    t_case "$r route: an inline table does not hide it"
+    conf 'model = { a = { api_key = "x", other = 1 } }'; starts; assert_rc $? 1
+    t_case "$r route: a quoted key name does not hide it"
+    conf '[model.a]
+"api_key" = "x"'; starts; assert_rc $? 1
+    t_case "$r route: a commented-out line is not competing"
+    conf '[model.a]
+# api_key = "x"
+  # env_key = "Y"'; starts; assert_rc $? 0
+    t_case "$r route: a similar name (my_api_keys) is not competing"
+    conf '[model.a]
+my_api_keys = 1'; starts; assert_rc $? 0
+    t_case "$r route: the refusal never prints the value and points to the existing route"
+    conf '[model.a]
+api_key = "SHOULD-NOT-APPEAR"'
+    out="$(provider_call grok command new ask '' "$T_TMP" '' 'hi' 2>&1)"
+    assert_not_contains "$out" 'SHOULD-NOT-APPEAR'
+    assert_contains "$out" 'Use what is already set up on this computer'
+done
+routes_set grok existing
+t_case 'existing route: still starts with a key in the config'
+conf '[model.a]
+env_key = "MY_OWN_KEY"
+api_key = '"'"'x'"'"; starts; assert_rc $? 0
+rm -f "$HOME/.grok/config.toml" "$XDG_CONFIG_HOME/son-of-anton/routes"
+
 t_finish

@@ -327,6 +327,8 @@ assert_eq "$(keys_get GEMINI_API_KEY)" "$SAVEKEY"
 
 # ---- the chosen route is what is used at start
 hash -r
+export GEMINI_CLI_SYSTEM_SETTINGS_PATH="$T_TMP/sys/settings.json" GEMINI_CLI_SYSTEM_DEFAULTS_PATH="$T_TMP/sys/system-defaults.json"
+mkdir -p "$T_TMP/sys"
 unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI
 envseen() { : >"$STUB_LOG"; provider_call gemini command new ask '' "$T_TMP" '' 'hi' && keys_run_with gemini "${SOA_CMD[@]}"; t_stub_log; }
 routes_set gemini account
@@ -385,5 +387,58 @@ done
 t_case 'tracing is restored for the caller'
 set -x; provider_call gemini signed_in 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'lost' ;; esac
 rm -f "$HOME/.gemini/oauth_creds.json" "$XDG_CONFIG_HOME/son-of-anton/routes"; keys_remove GEMINI_API_KEY
+
+# ---- the effective sign-in type across Gemini's four layers
+setting() { printf '{"security":{"auth":{"selectedType":"%s"}}}\n' "$2" >"$1"; }
+clear_layers() { rm -rf "$T_TMP/sys"/* "$HOME/.gemini/settings.json" "$T_TMP/proj"; mkdir -p "$T_TMP/proj/.gemini" "$HOME/.gemini"; }
+starts() { provider_call gemini command new ask '' "$T_TMP/proj" '' 'hi' >/dev/null 2>&1; }
+routes_set gemini key
+clear_layers; setting "$T_TMP/sys/settings.json" oauth-personal
+t_case 'the system settings file overrides: a disagreeing one is refused'
+starts; assert_rc $? 1
+clear_layers; setting "$T_TMP/sys/system-defaults.json" oauth-personal; setting "$HOME/.gemini/settings.json" gemini-api-key
+t_case 'system defaults disagree but the user file agrees: allowed'
+starts; assert_rc $? 0
+clear_layers; setting "$HOME/.gemini/settings.json" oauth-personal; setting "$T_TMP/proj/.gemini/settings.json" gemini-api-key
+t_case 'user disagrees but the project agrees (project wins): allowed'
+starts; assert_rc $? 0
+clear_layers; setting "$HOME/.gemini/settings.json" gemini-api-key; setting "$T_TMP/proj/.gemini/settings.json" oauth-personal
+t_case 'user agrees but the project disagrees: refused'
+starts; assert_rc $? 1
+clear_layers; setting "$T_TMP/proj/.gemini/settings.json" oauth-personal; setting "$T_TMP/sys/settings.json" gemini-api-key
+t_case 'project disagrees but the system settings agree (system wins): allowed'
+starts; assert_rc $? 0
+clear_layers; setting "$T_TMP/sys/system-defaults.json" oauth-personal
+t_case 'only system defaults set, disagreeing: refused'
+starts; assert_rc $? 1
+clear_layers
+t_case 'no layer sets it: allowed'
+starts; assert_rc $? 0
+t_case 'the path variables are honoured (a file at the default place is not read)'
+GEMINI_CLI_SYSTEM_SETTINGS_PATH="$T_TMP/elsewhere.json"; setting "$T_TMP/elsewhere.json" oauth-personal
+starts; assert_rc $? 1
+export GEMINI_CLI_SYSTEM_SETTINGS_PATH="$T_TMP/sys/settings.json"
+t_case 'defaults path variable alone moves the defaults file'
+unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH; mkdir -p "$T_TMP/sys"; setting "$T_TMP/sys/system-defaults.json" oauth-personal
+starts; assert_rc $? 1
+export GEMINI_CLI_SYSTEM_DEFAULTS_PATH="$T_TMP/sys/system-defaults.json"
+clear_layers
+t_case 'a malformed layer means cannot tell: refused in plain words'
+printf '{"security":' >"$HOME/.gemini/settings.json"
+out="$(provider_call gemini command new ask '' "$T_TMP/proj" '' 'hi' 2>&1)"; rc=$?
+assert_rc "$rc" 1
+assert_contains "$out" 'Gemini is set to sign in a different way.'
+t_case 'an unreadable layer means cannot tell: refused'
+clear_layers; setting "$HOME/.gemini/settings.json" gemini-api-key; chmod 000 "$HOME/.gemini/settings.json"
+starts; rc=$?; chmod 600 "$HOME/.gemini/settings.json"; assert_rc "$rc" 1
+t_case 'a layer with a non-text value means cannot tell: refused'
+clear_layers; printf '{"security":{"auth":{"selectedType":5}}}\n' >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'an empty layer file means cannot tell: refused'
+clear_layers; : >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'the existing route is never refused for any of this'
+routes_set gemini existing; starts; assert_rc $? 0
+clear_layers; rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"
 
 t_finish

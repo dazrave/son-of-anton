@@ -104,17 +104,28 @@ _grok_session_ok() {
 # What Grok would use BEFORE the route chosen here (its order: per-model
 # api_key > active session token > XAI_API_KEY). _grok_competes ROUTE: 0 = a
 # competing login is there. key: a saved login or a per-model key beats
-# XAI_API_KEY. account: a per-model key beats the login. Checked at key setup
+# XAI_API_KEY. account: a per-model key (api_key, or env_key naming another
+# variable) beats the login. Checked at key setup
 # and again at every start, so a login added later is still caught.
 _grok_competes() {
-    local file
-    file="$(_grok_home)/config.toml"
     case "$1" in
         key) _grok_session_ok && return 0 ;;
         account) ;;
         *) return 1 ;;
     esac
-    [ -s "$file" ] && grep -Eq '^[[:space:]]*api_key[[:space:]]*=[[:space:]]*"[^"]+"' "$file"
+    _grok_config_has_key
+}
+
+# Conservative on purpose: ANY uncommented api_key or env_key assignment in
+# Grok's config.toml (env_key names another variable that holds a key), in any
+# quoting or spacing and inside inline tables, counts. The value is never read
+# or shown. A "#" earlier on the line hides it, as a comment would.
+_grok_config_has_key() {
+    local file
+    file="$(_grok_home)/config.toml"
+    [ -e "$file" ] || return 1
+    [ -s "$file" ] || return 1
+    grep -Eq '^[^#]*(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*=' "$file" 2>/dev/null
 }
 
 # A per-model key or an external auth command in Grok's own settings file.
@@ -174,7 +185,7 @@ prov_grok_ambient_key_env() { printf 'XAI_API_KEY\n'; }
 
 _grok_competes_say() {
     printf 'Grok would use a login it already has before this choice (a saved sign-in, or a key in its own settings).\n' >&2
-    printf 'To change that, type grok logout, or remove the key from its settings, then choose how you sign in again in Add an AI.\n' >&2
+    printf 'To change that, type grok logout, or remove the key from its settings, then choose how you sign in again in Add an AI. If you want Grok to use what is already set up, choose "Use what is already set up on this computer".\n' >&2
 }
 
 # prov_grok_sign_in [METHOD]: account (default) | key | existing.

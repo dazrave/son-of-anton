@@ -110,25 +110,61 @@ _gemini_signed_in() {
     esac
 }
 
-# Gemini keeps its chosen sign-in type in its own settings
-# (security.auth.selectedType in ~/.gemini/settings.json or the project's
-# .gemini/settings.json; values seen in the 0.29.5 source: oauth-personal,
+# Gemini keeps its chosen sign-in type in its settings
+# (security.auth.selectedType; values seen in the 0.29.5 source: oauth-personal,
 # gemini-api-key, vertex-ai, compute-default-credentials). No secret is in it.
-# The chosen route decides which one is right: account = oauth-personal,
-# key = gemini-api-key. Where the tool has no per-start way to pick the type
-# (GEMINI_DEFAULT_AUTH_TYPE only pre-selects its menu), a disagreement is
-# refused at start rather than letting Gemini use other credentials.
-# _gemini_saved_type_disagrees ROUTE [CWD]: 0 = it disagrees.
-_gemini_saved_type_disagrees() {
-    local want f type
-    case "$1" in account) want=oauth-personal ;; key) want=gemini-api-key ;; *) return 1 ;; esac
-    command -v jq >/dev/null 2>&1 || return 1
-    for f in "$(_gemini_home)/settings.json" "${2:+$2/.gemini/settings.json}"; do
-        [ -n "$f" ] && [ -s "$f" ] || continue
-        type="$(jq -r '.security.auth.selectedType // empty' "$f" 2>/dev/null)"
-        [ -n "$type" ] && [ "$type" != "$want" ] && return 0
+# Gemini merges settings in layers, lowest priority first
+# (https://geminicli.com/docs/reference/configuration/): system defaults file,
+# user file (~/.gemini/settings.json), project file (<project>/.gemini/
+# settings.json), system settings file. Default paths of the two system files:
+# /etc/gemini-cli/{system-defaults,settings}.json on Linux and
+# /Library/Application Support/GeminiCli/{system-defaults,settings}.json on
+# macOS (Windows is not handled); GEMINI_CLI_SYSTEM_DEFAULTS_PATH and
+# GEMINI_CLI_SYSTEM_SETTINGS_PATH move them. The project folder is taken as the
+# folder the chat starts in. Environment variables and flags rank higher still,
+# but none of them selects the type (GEMINI_DEFAULT_AUTH_TYPE only pre-selects
+# its menu).
+# The EFFECTIVE value is the one from the highest layer that sets it. The chosen
+# route decides which is right: account = oauth-personal, key = gemini-api-key.
+# Where the tool has no per-start way to pick the type, a disagreement is
+# refused at start. A layer that exists but cannot be read, is not valid JSON
+# (Gemini allows comments, which jq does not) or cannot be read for lack of jq
+# means "cannot tell", and that is refused too, never guessed.
+_gemini_system_dir() {
+    case "$(uname -s 2>/dev/null)" in
+        Darwin) printf '/Library/Application Support/GeminiCli\n' ;;
+        *) printf '/etc/gemini-cli\n' ;;
+    esac
+}
+_gemini_system_settings() { printf '%s\n' "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-$(_gemini_system_dir)/settings.json}"; }
+_gemini_system_defaults() {
+    if [ -n "${GEMINI_CLI_SYSTEM_DEFAULTS_PATH:-}" ]; then printf '%s\n' "$GEMINI_CLI_SYSTEM_DEFAULTS_PATH"
+    else printf '%s/system-defaults.json\n' "$(dirname "$(_gemini_system_settings)")"; fi
+}
+
+# _gemini_effective_type [CWD] -> prints the effective type (empty = none set).
+# Status 2 = cannot tell.
+_gemini_effective_type() {
+    local f type='' got
+    for f in "$(_gemini_system_defaults)" "$(_gemini_home)/settings.json" \
+             "${1:+$1/.gemini/settings.json}" "$(_gemini_system_settings)"; do
+        [ -n "$f" ] && [ -e "$f" ] || continue
+        command -v jq >/dev/null 2>&1 || return 2
+        got="$(jq -r 'if type == "object" then (.security.auth.selectedType // "" | if type == "string" then . else "?" end) else "?" end' "$f" 2>/dev/null)" || return 2
+        [ -n "$got" ] || { [ -s "$f" ] || return 2; continue; }
+        [ "$got" = '?' ] && return 2
+        type="$got"
     done
-    return 1
+    printf '%s\n' "$type"
+}
+
+# _gemini_saved_type_disagrees ROUTE [CWD]: 0 = it disagrees or cannot be told.
+_gemini_saved_type_disagrees() {
+    local want type rc
+    case "$1" in account) want=oauth-personal ;; key) want=gemini-api-key ;; *) return 1 ;; esac
+    type="$(_gemini_effective_type "${2:-}")"; rc=$?
+    [ "$rc" -eq 0 ] || return 0
+    [ -n "$type" ] && [ "$type" != "$want" ]
 }
 
 # Routes (authentication page https://geminicli.com/docs/get-started/authentication/):
