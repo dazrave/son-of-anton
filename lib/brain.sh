@@ -478,11 +478,15 @@ _brain_save_ready() {
 
 # Large files kept in a separate store (Git LFS) cannot be saved or sent here:
 # hooks are off, so the store would never be filled and the send would break
-# the brain for everyone else. MODE is save (nothing happened yet) or send
-# (today's notes were already saved here).
+# the brain for everyone else. MODE is save (nothing happened yet) or send,
+# then SAVED, the save made just now (empty when only earlier saves are
+# waiting to be sent).
 _brain_lfs_stop() {
     local tail_msg='Nothing was saved or sent.'
-    [ "${1:-save}" = send ] && tail_msg="Today's notes are saved on this computer, but nothing was sent."
+    if [ "${1:-save}" = send ]; then
+        if [ -n "${2:-}" ]; then tail_msg="Today's notes are saved on this computer, but nothing was sent."
+        else tail_msg='Nothing was sent. Your notes on this computer are unchanged.'; fi
+    fi
     ui_warn "This brain keeps some large files in a separate store, which Save my notes cannot send. $tail_msg Use your usual git tool for this brain."
 }
 

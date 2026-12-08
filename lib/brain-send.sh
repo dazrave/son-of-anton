@@ -284,7 +284,7 @@ _brain_review_all() {
     for ((i = 0; i < ${#BRAIN_OUT_COMMITS[@]}; i++)); do
         _brain_review_commit "$dir" "${BRAIN_OUT_COMMITS[i]}"
     done
-    if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop send; return 1; fi
+    if [ "$BRAIN_OUT_LFS" = 1 ]; then _brain_lfs_stop send "$saved"; return 1; fi
     _brain_show_outgoing "$dir" "$saved"
     if [ "${#BRAIN_OUT_PRIVATE[@]}" -gt 0 ]; then
         ui_warn 'Something waiting to be sent looks private (a password or key), so nothing was sent:'
