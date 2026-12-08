@@ -21,6 +21,9 @@
 .PARAMETER Reset
     Forget saved progress and start from the first stage.
 
+.PARAMETER NoRun
+    Only load the functions (used by the tests). Does nothing else.
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File install-windows.ps1
 #>
@@ -29,9 +32,9 @@ param(
     [switch]$DryRun,
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'SonOfAnton'),
     [string]$ShortcutDir = [Environment]::GetFolderPath('Desktop'),
-    [string]$Distro = 'Ubuntu',
     [string]$RawBase = 'https://raw.githubusercontent.com/dazrave/son-of-anton/main',
-    [switch]$Reset
+    [switch]$Reset,
+    [switch]$NoRun
 )
 
 $ErrorActionPreference = 'Continue'
@@ -39,6 +42,7 @@ $env:WSL_UTF8 = '1'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $Stages = @('checks', 'wsl-feature', 'ubuntu', 'user', 'install', 'shortcut')
+$Distro = 'Ubuntu'
 $StateFile = Join-Path $StateDir 'setup-state.txt'
 $MinBuild = 19041
 
@@ -80,12 +84,15 @@ function Get-Saved {
 
 function Save-Value([string]$Key, [string]$Value) {
     if ($DryRun) { Dry "remember $Key=$Value in $StateFile"; return }
-    New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
     $kept = @()
     if (Test-Path -LiteralPath $StateFile) {
         $kept = @(Get-Content -LiteralPath $StateFile | Where-Object { $_ -notmatch "^$Key=" })
     }
-    Set-Content -LiteralPath $StateFile -Value ($kept + "$Key=$Value") -Encoding ASCII
+    # Write a new file, then move it over the old one (never a half-written state file).
+    $temp = "$StateFile.tmp"
+    Set-Content -LiteralPath $temp -Value ($kept + "$Key=$Value") -Encoding ASCII -ErrorAction Stop
+    Move-Item -LiteralPath $temp -Destination $StateFile -Force -ErrorAction Stop
 }
 
 function Test-Done([hashtable]$Saved, [string]$Stage) { return ($Saved['done'] -split ',') -contains $Stage }
@@ -134,7 +141,7 @@ function Test-Elevated {
     return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# ---- stage 1: checks -----------------------------------------------------------
+# ---- stage 1: checks (run on EVERY start, never skipped) ----------------------
 
 function Invoke-Checks {
     $build = [Environment]::OSVersion.Version.Build
@@ -152,30 +159,40 @@ function Invoke-Checks {
 
 # ---- stage 2: the WSL feature (the only one that elevates) -----------------------
 
+# 0 = fine, 3010 = fine but Windows must restart, anything else = failed.
+function Resolve-FeatureExit([int]$Code) {
+    if ($Code -eq 0) { return 'ok' }
+    if ($Code -eq 3010 -or $Code -eq -2147023278) { return 'restart' }
+    return 'fail'
+}
+
+function Get-BootStamp {
+    try { return (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') } catch { return 'unknown' }
+}
+
+function Stop-ForRestart {
+    Save-Value 'restart-after' (Get-BootStamp)
+    Say ''
+    Warn 'WSL is switched on, but Windows needs to restart first.'
+    Say 'Please restart your PC, then run this setup again. It carries on where it stopped.'
+    exit 0
+}
+
 function Invoke-WslFeature {
-    if (Test-WslReady) { Ok 'WSL is already switched on.'; return }
     $saved = Get-Saved
     if ($saved['restart-after'] -and (Get-BootStamp) -eq $saved['restart-after']) {
         Stop-Setup 'Windows still needs a restart to finish switching on WSL. Please restart, then run this again.'
     }
+    if (Test-WslReady) { Ok 'WSL is already switched on.'; return }
     Say 'WSL (Windows Subsystem for Linux) lets Windows run Linux programs. It is not on yet.'
     Say 'Windows will ask for your permission once, to switch it on.'
     if (-not (Confirm-Step 'Switch on WSL now?' $true)) { Stop-Setup 'OK. Run this again whenever you want to continue.' }
     if ($DryRun) { Dry 'run as administrator (the only elevated step): wsl.exe --install --no-distribution'; return }
     $p = Start-Process -FilePath 'wsl.exe' -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru
-    if ($p.ExitCode -ne 0) { Stop-Setup "Switching on WSL did not work (code $($p.ExitCode)). Try the steps at https://aka.ms/wsl, then run this again." }
-    if (-not (Test-WslReady)) {
-        Save-Value 'restart-after' (Get-BootStamp)
-        Say ''
-        Warn 'WSL is switched on, but Windows needs to restart first.'
-        Say 'Please restart your PC, then run this setup again. It carries on where it stopped.'
-        exit 0
-    }
+    $result = Resolve-FeatureExit $p.ExitCode
+    if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $($p.ExitCode)). Try the steps at https://aka.ms/wsl, then run this again." }
+    if ($result -eq 'restart' -or -not (Test-WslReady)) { Stop-ForRestart }
     Ok 'WSL is switched on.'
-}
-
-function Get-BootStamp {
-    try { return (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') } catch { return 'unknown' }
 }
 
 # ---- stage 3: Ubuntu (installed and first run as YOU) ----------------------------
@@ -211,16 +228,82 @@ function Read-LinuxUserName {
     }
 }
 
+# Text of /etc/wsl.conf with [user] default=NAME, keeping every other line and
+# section. Handles: no file, no [user] section, a [user] section with or
+# without a default line (for example default=root).
+function Set-WslConfDefaultUser([string]$Text, [string]$User) {
+    $lines = @()
+    if ($Text) { $lines = @($Text -replace "`r", '' -split "`n") }
+    while ($lines.Count -gt 0 -and $lines[-1] -eq '') { $lines = @($lines | Select-Object -First ($lines.Count - 1)) }
+    $out = New-Object System.Collections.Generic.List[string]
+    $inUser = $false; $sawUser = $false; $set = $false
+    foreach ($line in $lines) {
+        if ($line -match '^\s*\[(.+)\]\s*$') {
+            if ($inUser -and -not $set) { $out.Add("default=$User"); $set = $true }
+            $inUser = ($Matches[1].Trim().ToLower() -eq 'user')
+            if ($inUser) { $sawUser = $true }
+            $out.Add($line); continue
+        }
+        if ($inUser -and $line -match '^\s*default\s*=') {
+            if (-not $set) { $out.Add("default=$User"); $set = $true }
+            continue
+        }
+        $out.Add($line)
+    }
+    if ($inUser -and -not $set) { $out.Add("default=$User"); $set = $true }
+    if (-not $sawUser) {
+        if ($out.Count -gt 0) { $out.Add('') }
+        $out.Add('[user]'); $out.Add("default=$User")
+    }
+    return (($out -join "`n") + "`n")
+}
+
+# Run a command as root inside Ubuntu; true when it succeeded.
+function Invoke-AsRoot([string[]]$CommandArgs) {
+    & wsl.exe -d $Distro -u root --exec @CommandArgs
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Test-LinuxAccount([string]$Name) {
+    $r = Invoke-WslCapture (@('-d', $Distro, '-u', 'root', '--exec', 'id', '-u', $Name))
+    return ($r.Code -eq 0)
+}
+
+# Has the account a usable password? passwd -S prints "name P ..." when it does.
+function Test-LinuxPassword([string]$Name) {
+    $r = Invoke-WslCapture (@('-d', $Distro, '-u', 'root', '--exec', 'passwd', '-S', $Name))
+    return ($r.Code -eq 0 -and $r.Text -match "^$([regex]::Escape($Name))\s+P\b")
+}
+
+function Write-WslConf([string]$User) {
+    $current = Invoke-WslCapture @('-d', $Distro, '-u', 'root', '--exec', 'cat', '/etc/wsl.conf')
+    $existing = ''
+    if ($current.Code -eq 0) { $existing = $current.Text }
+    $new = Set-WslConfDefaultUser $existing $User
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($new))
+    return (Invoke-AsRoot @('sh', '-c', "echo $b64 | base64 -d > /etc/wsl.conf"))
+}
+
+# Make (or finish making) a normal user, so a closed window half way is fine.
 function New-LinuxUser {
     Say "$Distro has no everyday user yet (it would run as 'root', which is risky)."
-    Say 'Let us make one. You will be asked to choose a password; typing it shows nothing.'
     $name = Read-LinuxUserName
-    & wsl.exe -d $Distro -u root --exec adduser --gecos $name $name
-    if ($LASTEXITCODE -ne 0) { Stop-Setup 'Making the user did not work. Run this again to retry.' }
-    & wsl.exe -d $Distro -u root --exec usermod -aG sudo $name
-    $conf = "grep -q '^\[user\]' /etc/wsl.conf 2>/dev/null || printf '[user]\ndefault=$name\n' >> /etc/wsl.conf"
-    & wsl.exe -d $Distro -u root --exec sh -c $conf
+    if (Test-LinuxAccount $name) { Say "The account '$name' already exists. Carrying on with it." }
+    elseif (-not (Invoke-AsRoot @('adduser', '--disabled-password', '--gecos', $name, $name))) { Stop-Setup 'Making the user did not work. Run this again to retry.' }
+    if (-not (Test-LinuxPassword $name)) {
+        Say 'Choose a password for it. Typing it shows nothing.'
+        if (-not (Invoke-AsRoot @('passwd', $name))) { Stop-Setup 'The password was not set. Run this again to retry.' }
+    }
+    if (-not (Invoke-AsRoot @('usermod', '-aG', 'sudo', $name))) { Stop-Setup 'Could not give the user administrator rights inside Ubuntu.' }
+    if (-not (Write-WslConf $name)) { Stop-Setup 'Could not save the default user in /etc/wsl.conf.' }
     & wsl.exe --terminate $Distro
+    return $name
+}
+
+function Get-LinuxUserId {
+    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'id', '-u')
+    if ($r.Code -ne 0 -or $r.Text -notmatch '^\d+$') { return -1 }
+    return [int]$r.Text
 }
 
 function Invoke-UserCheck {
@@ -228,15 +311,23 @@ function Invoke-UserCheck {
     $user = Get-LinuxUser
     if ($user -eq '') { Stop-Setup "Could not talk to $Distro. Please run this again." }
     if ($user -eq 'root') {
-        if ($DryRun) { Dry "$Distro starts as root: would make a normal user (adduser, sudo group, default in /etc/wsl.conf)"; return }
-        New-LinuxUser
+        if ($DryRun) { Dry "$Distro starts as root: would make a normal user (adduser, password, sudo group, default user in /etc/wsl.conf) and check it after a restart"; return }
+        New-LinuxUser | Out-Null
         $user = Get-LinuxUser
-        if ($user -eq 'root' -or $user -eq '') { Stop-Setup "$Distro still starts as root. Please run this again, or see https://aka.ms/wsl." }
+        if ($user -eq 'root' -or $user -eq '' -or (Get-LinuxUserId) -le 0) { Stop-Setup "$Distro still starts as root. Please run this again, or see https://aka.ms/wsl." }
     }
     Ok "$Distro starts as the normal user '$user'."
 }
 
 # ---- files from the launcher (next to this script, or downloaded) --------------------
+
+# Download URL to TARGET; the file only appears when the whole download worked.
+function Get-Download([string]$Url, [string]$Target) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Target) -ErrorAction Stop | Out-Null
+    $part = "$Target.part"
+    try { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $part -ErrorAction Stop } catch { Stop-Setup "Could not download $Url. Check your internet and run this again." }
+    Move-Item -LiteralPath $part -Destination $Target -Force -ErrorAction Stop
+}
 
 function Get-SupportFile([string]$Relative) {
     if ($PSScriptRoot) {
@@ -246,8 +337,7 @@ function Get-SupportFile([string]$Relative) {
     $target = Join-Path (Join-Path $StateDir 'files') ($Relative -replace '/', '\')
     $url = "$RawBase/$Relative"
     if ($DryRun) { Dry "download $url"; return $target }
-    New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
-    try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $target } catch { Stop-Setup "Could not download $url. Check your internet and run this again." }
+    Get-Download $url $target
     return $target
 }
 
@@ -257,24 +347,32 @@ function Get-InstallScript {
     if ($DryRun) { return $source }
     $copy = Join-Path $StateDir 'install.sh'
     $text = [IO.File]::ReadAllText($source) -replace "`r`n", "`n"
+    if (-not $text.TrimEnd().EndsWith('"$END_MARK"')) { Stop-Setup 'The installer file looks cut off. Run this again to download it afresh.' }
     [IO.File]::WriteAllText($copy, $text, (New-Object Text.UTF8Encoding($false)))
     return $copy
 }
 
 # ---- stage 5: install Son of Anton inside Ubuntu --------------------------------------
 
+# The real thing: the launcher folder, the soa link pointing into it, and it answers.
+function Test-LauncherInstalled {
+    $check = 'test -x ~/.local/share/son-of-anton/bin/soa && test ~/.local/bin/soa -ef ~/.local/share/son-of-anton/bin/soa && ~/.local/bin/soa --version'
+    $r = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', $check)
+    return ($r.Code -eq 0 -and $r.Text -match 'son of anton')
+}
+
 function Invoke-InstallInside {
-    $check = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', 'command -v soa')
-    if ($check.Code -eq 0 -and $check.Text -ne '') { Ok 'Son of Anton is already installed inside Ubuntu.'; return }
+    if (Test-LauncherInstalled) { Ok 'Son of Anton is already installed inside Ubuntu.'; return }
     $script = Get-InstallScript
     Say 'Now Son of Anton installs itself inside Ubuntu. It will explain each step and ask first.'
-    Say 'It opens its menu when finished. Choose 0 (Close) there, and I will make your shortcut.'
-    if ($DryRun) { Dry "wsl.exe -d $Distro --exec bash -l <install.sh from $script>"; return }
+    Say 'Then it opens for its first-time setup. Follow its screens.'
+    if ($DryRun) { Dry "wsl.exe -d $Distro --exec bash -l <install.sh from $script> --setup-only   (uses soa --setup-only when this version has it)"; return }
     $linuxPath = (Invoke-WslCapture @('-d', $Distro, '--exec', 'wslpath', '-u', $script)).Text
     if ($linuxPath -eq '') { Stop-Setup 'Could not hand the installer to Ubuntu. Please run this again.' }
-    & wsl.exe -d $Distro --exec bash -l $linuxPath
-    $after = Invoke-WslCapture @('-d', $Distro, '--exec', 'bash', '-lc', 'command -v soa')
-    if ($after.Code -ne 0) { Stop-Setup 'Son of Anton did not finish installing. Run this again to retry; it carries on.' }
+    & wsl.exe -d $Distro --exec bash -l $linuxPath --setup-only
+    $code = $LASTEXITCODE
+    if (-not (Test-LauncherInstalled)) { Stop-Setup 'Son of Anton did not finish installing. Run this again to retry; it carries on.' }
+    if ($code -ne 0) { Warn "The first-time setup ended early (code $code). You can finish it from the shortcut." }
     Ok 'Son of Anton is installed inside Ubuntu.'
 }
 
@@ -296,25 +394,49 @@ function Install-TerminalIfWanted {
     if (-not (Confirm-Step 'Install Windows Terminal now?' $true)) { return }
     if ($DryRun) { Dry 'winget install --id Microsoft.WindowsTerminal -e'; return }
     & winget.exe install --id Microsoft.WindowsTerminal -e --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { Warn 'Windows Terminal could not be installed. A plain window will be used.' }
 }
 
 function Write-LauncherFiles([string]$Brain) {
     $bat = Get-SupportFile 'windows/launch.bat'
     $ico = Get-SupportFile 'windows/icon.ico'
     if ($DryRun) { Dry "copy launch.bat and icon.ico to $StateDir, write brain-name.txt ($Brain)"; return }
-    New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-    Copy-Item -LiteralPath $bat -Destination (Join-Path $StateDir 'launch.bat') -Force
-    Copy-Item -LiteralPath $ico -Destination (Join-Path $StateDir 'icon.ico') -Force
-    Set-Content -LiteralPath (Join-Path $StateDir 'brain-name.txt') -Value $Brain -Encoding ASCII
+    New-Item -ItemType Directory -Force -Path $StateDir -ErrorAction Stop | Out-Null
+    Copy-Item -LiteralPath $bat -Destination (Join-Path $StateDir 'launch.bat') -Force -ErrorAction Stop
+    Copy-Item -LiteralPath $ico -Destination (Join-Path $StateDir 'icon.ico') -Force -ErrorAction Stop
+    Set-Content -LiteralPath (Join-Path $StateDir 'brain-name.txt') -Value $Brain -Encoding ASCII -ErrorAction Stop
+}
+
+# Is this .lnk one this setup made (same target and description)?
+function Test-OurShortcut([string]$Link) {
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $existing = $shell.CreateShortcut($Link)
+        return ($existing.TargetPath -eq (Join-Path $StateDir 'launch.bat') -and $existing.Description -eq 'Open Son of Anton')
+    } catch { return $false }
+}
+
+function Test-ShortcutMade {
+    $brain = Get-BrainName
+    $link = Join-Path $ShortcutDir "$brain.lnk"
+    return ((Test-Path -LiteralPath $link) -and (Test-OurShortcut $link) -and (Test-Path -LiteralPath (Join-Path $StateDir 'launch.bat')))
 }
 
 function Invoke-Shortcut {
     $brain = Get-BrainName
     Install-TerminalIfWanted
-    Write-LauncherFiles $brain
     $link = Join-Path $ShortcutDir "$brain.lnk"
-    if ($DryRun) { Dry "create shortcut '$link' -> $StateDir\launch.bat (icon.ico)"; return }
-    New-Item -ItemType Directory -Force -Path $ShortcutDir | Out-Null
+    if ($DryRun) {
+        Write-LauncherFiles $brain
+        Dry "create shortcut '$link' -> $StateDir\launch.bat (icon.ico); an existing shortcut that is not ours is only replaced if you say yes"
+        return
+    }
+    if ((Test-Path -LiteralPath $link) -and -not (Test-OurShortcut $link)) {
+        Warn "A shortcut called '$brain' is already on your Desktop, and Son of Anton did not make it."
+        if (-not (Confirm-Step 'Replace it?' $false)) { Stop-Setup 'OK, I left it. Rename your brain or that shortcut and run this again.' }
+    }
+    Write-LauncherFiles $brain
+    New-Item -ItemType Directory -Force -Path $ShortcutDir -ErrorAction Stop | Out-Null
     $shell = New-Object -ComObject WScript.Shell
     $lnk = $shell.CreateShortcut($link)
     $lnk.TargetPath = Join-Path $StateDir 'launch.bat'
@@ -323,6 +445,7 @@ function Invoke-Shortcut {
     $lnk.WindowStyle = 7
     $lnk.Description = 'Open Son of Anton'
     $lnk.Save()
+    if (-not (Test-Path -LiteralPath $link)) { Stop-Setup 'The shortcut could not be saved.' }
     Ok "Shortcut '$brain' is on your Desktop."
 }
 
@@ -336,23 +459,38 @@ $StageActions = @{
     'checks' = { Invoke-Checks }; 'wsl-feature' = { Invoke-WslFeature }; 'ubuntu' = { Invoke-UbuntuInstall }
     'user' = { Invoke-UserCheck }; 'install' = { Invoke-InstallInside }; 'shortcut' = { Invoke-Shortcut }
 }
+# What must be true for a stage saved as done to really be done. 'checks'
+# is never skipped, so it has none.
+$StageProof = @{
+    'wsl-feature' = { Test-WslReady }; 'ubuntu' = { Test-DistroInstalled }
+    'user' = { (Get-LinuxUserId) -gt 0 }; 'install' = { Test-LauncherInstalled }; 'shortcut' = { Test-ShortcutMade }
+}
+
+# Saved as done AND still true now: only then is a stage skipped.
+function Test-CanSkip([hashtable]$Saved, [string]$Stage) {
+    if ($DryRun -or -not $StageProof.ContainsKey($Stage)) { return $false }
+    if (-not (Test-Done $Saved $Stage)) { return $false }
+    return [bool](& $StageProof[$Stage])
+}
 
 function Invoke-Setup {
     Write-Host ''
     Write-Host '  Son of Anton: setup for Windows' -ForegroundColor Green
     if ($DryRun) { Write-Host '  DRY RUN: every action is shown, nothing is changed.' -ForegroundColor Yellow }
-    if ($Reset -and -not $DryRun -and (Test-Path -LiteralPath $StateFile)) { Remove-Item -LiteralPath $StateFile -Force }
+    if ($Reset -and -not $DryRun -and (Test-Path -LiteralPath $StateFile)) { Remove-Item -LiteralPath $StateFile -Force -ErrorAction Stop }
     $saved = Get-Saved
     for ($i = 0; $i -lt $Stages.Count; $i++) {
         $stage = $Stages[$i]
         Show-Step ($i + 1) $StageLabels[$stage]
-        if ((Test-Done $saved $stage) -and -not $DryRun) { Ok 'Done earlier. Skipping.'; continue }
+        if (Test-CanSkip $saved $stage) { Ok 'Done earlier, and still in place. Skipping.'; continue }
         & $StageActions[$stage]
         Save-Done $stage
     }
     Write-Host ''
     if ($DryRun) { Say 'That was a dry run. Nothing was changed.' } else { Ok 'All done. Use the shortcut on your Desktop to open Son of Anton.' }
 }
+
+if ($NoRun) { return }
 
 try {
     Invoke-Setup
