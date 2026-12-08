@@ -83,15 +83,15 @@ scratch_ended_epoch() {
 # scratch_stamp_ended PATH: write the ended stamp (now), but only when nothing
 # at all exists at that name. Anything already there is never written to.
 scratch_stamp_ended() {
-    local f="$1/.soa-ended"
-    [ ! -e "$f" ] && [ ! -L "$f" ] || return 1
-    ( set -C; printf 'ended=%s\n' "$(_scratch_now)" >"$f" ) 2>/dev/null
+    local stamp="$1/.soa-ended"
+    [ ! -e "$stamp" ] && [ ! -L "$stamp" ] || return 1
+    ( set -C; printf 'ended=%s\n' "$(_scratch_now)" >"$stamp" ) 2>/dev/null
 }
 
 # Status 0 when the ended stamp name is free or holds a plain file.
 _scratch_stamp_trustworthy() {
-    local f="$1/.soa-ended"
-    { [ ! -e "$f" ] && [ ! -L "$f" ]; } || { [ -f "$f" ] && [ ! -L "$f" ]; }
+    local stamp="$1/.soa-ended"
+    { [ ! -e "$stamp" ] && [ ! -L "$stamp" ]; } || { [ -f "$stamp" ] && [ ! -L "$stamp" ]; }
 }
 
 # scratch_basis_epoch PATH: for showing an age only: ended, else began, else now.
