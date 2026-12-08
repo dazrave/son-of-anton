@@ -17,7 +17,7 @@ ui_init
 merged='setup_ai_add setup_ai_first_run setup_git_name_step setup_github_step
 setup_github_settings brain_link_step brain_settings brain_update_at_launch
 brain_save_notes brain_conf_get projects_menu projects_add pair_menu project_path
-setup_shortcut_step'
+setup_shortcut_step talk_setup_step'
 t_case 'there is no stubs.sh and nothing loads it'
 [ ! -e "$SOA_ROOT/lib/stubs.sh" ] && ! grep -q 'stubs.sh' "$SOA_ROOT/lib/load.sh"; assert_rc $? 0
 t_case 'every lane function is defined by its own lane file'
