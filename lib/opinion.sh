@@ -192,7 +192,12 @@ _opinion_locked() {
     rc=$?
     SOA_CMD_AI=''
     # 75 belongs to the "second" lock; a busy brain is reported as 74.
-    [ "$rc" -eq 75 ] && rc=74
+    if [ "$rc" -eq 75 ]; then
+        rc=74
+        # Refused, so nothing started: take the history line back.
+        [ -z "$entry" ] || history_drop "$entry"
+        entry=''
+    fi
     if [ "$rc" -eq 0 ] && [ -s "$OP_TMP" ]; then
         cat "$OP_TMP"
         if soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" _opinion_save; then

@@ -110,6 +110,26 @@ assert_eq "$(ls -A "$brain/handoff")" 'OPINION-brain.md'
 t_case 'success: and nothing in the launcher folders'
 assert_eq "$(leftovers)" '0'
 t_case 'success: the grandchild the stub left is not our concern, but the group is cleaned'
+t_wait_for bash -c "! kill -0 \$(cat $T_TMP/grandchild.pid) 2>/dev/null"
 alive "$T_TMP/grandchild.pid" && t_bad 'a leftover process survived' || t_ok
+
+# ---- a refused second opinion leaves no history line ------------------------------
+hist_lines() { [ -f "$(history_file)" ] && awk -F '\t' '$6 == "second"' "$(history_file)" | wc -l || echo 0; }
+rm -f "$(history_file)" "$T_TMP/reg.once"
+# The first record (the brain's own, while it is being prepared) works; the one
+# made as the second AI is about to start is refused, as when the brain is busy.
+out="$(chat_register() { if [ -e "$T_TMP/reg.once" ]; then return 75; fi; : >"$T_TMP/reg.once"; return 0; }; SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'refused: the brain was busy, so the command fails with the busy status'
+assert_rc "$rc" 74
+t_case 'refused: the busy message is shown'
+assert_contains "$out" 'Your brain is being updated just now'
+t_case 'refused: no second-opinion line is left in the history'
+assert_eq "$(hist_lines)" '0'
+t_case 'refused: nothing is left in the launcher folders'
+assert_eq "$(leftovers)" '0'
+rm -f "$(history_file)"
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'control: a normal second opinion records exactly one history line'
+assert_eq "$(hist_lines)" '1'
 
 t_finish

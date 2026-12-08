@@ -88,6 +88,20 @@ history_set_chat_id() {
     soa_with_lock history 10 _history_set_locked "$1" "$2"
 }
 
+_history_drop_locked() {
+    local entry="$1" file tmp
+    file="$(history_file)"
+    [ -f "$file" ] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    SOA_H_ENTRY="$entry" awk -F '\t' '$1 != ENVIRON["SOA_H_ENTRY"] { print }' "$file" >"$tmp" && mv -f "$tmp" "$file"
+}
+
+# history_drop ENTRY_ID: take back an entry for a run that never started.
+history_drop() {
+    [ -n "$1" ] || return 1
+    soa_with_lock history 10 _history_drop_locked "$1"
+}
+
 # brief_render FILE KEY=VALUE... : replace {{KEY}} with VALUE, literally, in
 # one pass: text inserted for one key is never scanned for more keys.
 brief_render() {
