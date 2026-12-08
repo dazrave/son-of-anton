@@ -102,6 +102,11 @@ assert_eq "$root" "$(readlink -f "$DATA")"
 t_case 'the installed folder has the file the launcher offers to run for Node'
 if [ -f "$DATA/install.sh" ]; then t_ok; else t_bad 'missing'; fi
 
+t_case 'soa msg is reachable through the installed ~/.local/bin/soa link (it answers, not "unknown option")'
+out2="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" msg check </dev/null 2>&1)"
+assert_contains "$out2" 'Messages need your brain'
+assert_not_contains "$out2" 'Unknown option'
+
 # ---- config and state folders: installer and launcher use the same ones ---
 t_case 'launcher config folder is ~/.config/son-of-anton when no override is set'
 got="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" SOA_ROOT="$SOA_ROOT" bash -c 'source "$SOA_ROOT/lib/config.sh"; config_dir')"
@@ -217,10 +222,15 @@ assert_rc "$IRC" 2
 # (by setup-github.sh), lib/load.sh is the loader itself, providers/gemini.sh
 # is an AI file the launcher expects.
 WANT='Part of Son of Anton is missing. Please run the Son of Anton installer again.'
-for rel in lib/setup-shortcut.sh lib/brain-send.sh lib/load.sh lib/selftest.sh providers/gemini.sh; do
+for rel in lib/setup-shortcut.sh lib/brain-send.sh lib/msg-store.sh lib/helpers-menu.sh lib/load.sh lib/selftest.sh providers/gemini.sh; do
     rm -f "$DATA/$rel"
     t_case "missing $rel: the launcher refuses to start with exactly one plain line"
     out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" --no-update </dev/null 2>&1)"
+    rc=$?
+    assert_eq "$out" "$WANT"
+    assert_rc "$rc" 1
+    t_case "missing $rel: soa msg check prints only the plain line and fails"
+    out="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH="$T_TMP/bin:$T_TMP/sys" SOA_INPUT=pipe "$LINK" msg check </dev/null 2>&1)"
     rc=$?
     assert_eq "$out" "$WANT"
     assert_rc "$rc" 1

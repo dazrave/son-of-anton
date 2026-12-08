@@ -74,7 +74,7 @@ assert_eq "$(find "$decoy/desktop" "$decoy/data" -mindepth 1 | wc -l | tr -d ' '
 mkdir -p "$T_TMP/copy"
 cp -r "$SOA_ROOT/bin" "$SOA_ROOT/lib" "$SOA_ROOT/providers" "$T_TMP/copy/"
 want='Part of Son of Anton is missing. Please run the Son of Anton installer again.'
-bad=''; badsoa=''
+bad=''; badsoa=''; badmsg=''
 names="$(bash -c 'source "$SOA_ROOT/lib/load.sh"; printf "%s\n" "${SOA_CORE_LIBS[@]}" "${SOA_LANE_LIBS[@]}"')"
 count=0
 while IFS= read -r name; do
@@ -85,6 +85,8 @@ while IFS= read -r name; do
     [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || bad+=" $name"
     got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" --selftest 2>&1 >/dev/null)"; rc=$?
     [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badsoa+=" $name"
+    got="$(env TMPDIR="$T_TMP/tmp" SOA_INPUT=pipe bash "$T_TMP/copy/bin/soa" msg check 2>&1 </dev/null)"; rc=$?
+    [ "$got" = "$want" ] && [ "$rc" -ne 0 ] || badmsg+=" $name"
     mv "$T_TMP/copy/$name.away" "$T_TMP/copy/lib/$name.sh"
 done <<<"$names"
 t_case 'every named library is required: loading stops with the plain line'
@@ -129,6 +131,8 @@ assert_eq "$unlisted" ''
 t_case 'the optional list is empty'
 assert_eq "${#OPTIONAL_LIBS[@]}" 0
 
+t_case 'every named library is required: soa msg check prints only the same line and fails'
+assert_eq "$badmsg" ''
 t_case 'the loop really covered the libraries (not an empty list)'
 [ "$count" -ge 20 ] && t_ok || t_bad "only $count"
 t_case 'with nothing missing the copy loads and passes its self-check'
