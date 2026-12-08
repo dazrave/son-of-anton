@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Saved keys: hidden input, exact round trip, owner-only modes, no leaks,
 # removal, and two writers at once.
-# shellcheck source=tests/helpers.sh disable=SC2015,SC2016
+# shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
 unset SOA_EXTRA_LIB
@@ -93,6 +93,7 @@ ok=1; for n in 1 2 3 4 5 6 7 8; do [ "$(keys_get "WRITER_$n")" = "value-$n" ] ||
 rm -f "$file"
 prov_fake_key_env() { printf 'FAKE_KEY\nOTHER_KEY\n'; }
 PROVIDER_IDS+=(fake); prov_fake_label() { echo Fake; }
+routes_set fake key
 printf '%s\n' "$weird" | keys_set FAKE_KEY >/dev/null 2>&1
 t_case 'keys_env_for gives NAME=value for the names the AI reads and has saved'
 keys_env_for fake
@@ -101,11 +102,158 @@ t_case 'an AI that reads no key gets an empty array'
 keys_env_for nosuch; assert_eq "${#KEYS_ENV[@]}" '0'
 t_case 'an AI with no saved key gets an empty array'
 keys_remove FAKE_KEY; keys_env_for fake; assert_eq "${#KEYS_ENV[@]}" '0'
-t_case 'the array can be exported in a subshell without any key in an argument list'
+t_case 'keys_run_with gives the command the key in its environment'
 printf '%s\n' "$weird" | keys_set FAKE_KEY >/dev/null 2>&1
-keys_env_for fake
-got="$( ( export "${KEYS_ENV[@]}"; printf '%s' "$FAKE_KEY" ) )"
+got="$(keys_run_with fake bash -c 'printf %s "$FAKE_KEY"')"
 assert_eq "$got" "$weird"
+t_case 'and exports nothing in the caller'
+assert_eq "${FAKE_KEY:-unset}" 'unset'
+t_case 'the command status comes back'
+keys_run_with fake bash -c 'exit 7'; assert_rc $? 7
+t_case 'another AI gets nothing'
+routes_set other key
+assert_eq "$(keys_run_with other bash -c 'printf "[%s]" "${FAKE_KEY:-}"')" '[]'
+t_case 'on the account route nothing is handed over'
+routes_set fake account
+assert_eq "$(keys_run_with fake bash -c 'printf "[%s]" "${FAKE_KEY:-}"')" '[]'
+routes_set fake key
+
+# ---- an empty key list prints nothing (bare export would print the environment)
+keys_remove FAKE_KEY
+export PLANTED_PARENT_SECRET=hunter2-parent-secret
+t_case 'with no key saved keys_run_with prints no environment'
+out="$(keys_run_with fake true 2>&1)"
+assert_eq "$out" ''
+t_case 'and keys_env_for leaves the array empty'
+keys_env_for fake; assert_eq "${#KEYS_ENV[@]}" '0'
+t_case 'a planted parent secret never appears when there is no key'
+out="$(keys_run_with fake true 2>&1; keys_env_for fake 2>&1)"
+assert_not_contains "$out" 'hunter2-parent-secret'
+t_case 'a command that prints its environment still only sees the parent as before'
+assert_contains "$(keys_run_with fake bash -c 'printf %s "$PLANTED_PARENT_SECRET"')" 'hunter2-parent-secret'
+unset PLANTED_PARENT_SECRET
+printf '%s\n' "$weird" | keys_set FAKE_KEY >/dev/null 2>&1
+
+# ---- tracing never shows a key
+trace="$T_TMP/trace.out"; : >"$T_TMP/trace.all"
+SECRET='TRACE-SECRET-aaaaaaaaaaaa'
+run_traced() {
+    : >"$trace"
+    exec 9>"$trace"
+    BASH_XTRACEFD=9
+    set -x
+    "$@"
+    local rc=$?
+    set +x
+    exec 9>&-
+    cat "$trace" >>"$T_TMP/trace.all"
+    unset BASH_XTRACEFD
+    return $rc
+}
+t_case 'keys_set under set -x leaves the typed key out of the trace'
+run_traced keys_set TRACED_ONE <<<"$SECRET" >/dev/null 2>"$T_TMP/trace.err"
+assert_eq "$(grep -cF -- "$SECRET" "$trace" "$T_TMP/trace.err" | tr -d '\n')" "$trace:0$T_TMP/trace.err:0"
+t_case 'it was saved'
+assert_eq "$(keys_get TRACED_ONE)" "$SECRET"
+t_case 'keys_run_with under set -x leaves the key out of the trace'
+routes_set fake key; printf '%s\n' "$SECRET" | keys_set FAKE_KEY >/dev/null 2>&1
+run_traced keys_run_with fake true 2>"$T_TMP/trace.err"
+assert_eq "$(grep -cF -- "$SECRET" "$trace" "$T_TMP/trace.err" | tr -d '\n')" "$trace:0$T_TMP/trace.err:0"
+t_case 'keys_env_for, keys_get, keys_check and keys_remove under set -x too'
+{
+    run_traced keys_env_for fake
+    run_traced keys_check FAKE_KEY '^TRACE'
+    run_traced keys_get FAKE_KEY >/dev/null
+    run_traced keys_remove TRACED_ONE
+} 2>"$T_TMP/trace.err"
+assert_eq "$(grep -cF -- "$SECRET" "$T_TMP/trace.all" "$T_TMP/trace.err" | tr -d '\n')" "$T_TMP/trace.all:0$T_TMP/trace.err:0"
+t_case 'the caller tracing setting is put back afterwards'
+case "$-" in *x*) t_bad 'tracing left on' ;; *) t_ok ;; esac
+set -x; keys_check FAKE_KEY '^TRACE' 2>/dev/null; case "$-" in *x*) set +x; t_ok ;; *) t_bad 'tracing was lost' ;; esac
+keys_check FAKE_KEY '^TRACE'; assert_rc $? 0
+t_case 'keys_check says no for a different shape, and never prints the value'
+out="$(keys_check FAKE_KEY '^nope' 2>&1)"; rc=$?
+assert_eq "$rc:$out" '1:'
+
+# ---- a failed write never replaces good keys
+printf '%s\n' 'good-key-1' | keys_set GOOD_ONE >/dev/null 2>&1
+before="$(cat "$file")"
+MVLOG="$T_TMP/mv.log"; : >"$MVLOG"
+mv() { echo MV >>"$MVLOG"; command mv "$@"; }
+mktemp() { printf '/dev/full\n'; }
+t_case 'a write that fails (disk full) reports failure'
+printf '%s\n' 'new-key-2' | keys_set NEW_ONE >/dev/null 2>&1; assert_rc $? 1
+t_case 'and nothing was moved over the old file'
+assert_eq "$(cat "$MVLOG")" ''
+t_case 'and the old keys are exactly as they were'
+assert_eq "$(cat "$file")" "$before"
+t_case 'a removal on a full disk fails too and keeps the old file'
+keys_remove GOOD_ONE; assert_rc $? 1
+assert_eq "$(cat "$file")" "$before"
+unset -f mktemp
+mkdir -p "$T_TMP/ro"
+t_case 'a move that fails reports failure and leaves no temporary file'
+mv() { return 1; }
+printf '%s\n' 'new-key-3' | keys_set NEW_TWO >/dev/null 2>&1; assert_rc $? 1
+unset -f mv
+assert_eq "$(find "$dir" -name 'keys.*' | wc -l | tr -d ' ')" '0'
+t_case 'and the old keys are still intact'
+assert_eq "$(cat "$file")" "$before"
+t_case 'a keys file that cannot be read is not overwritten'
+chmod 000 "$file"
+printf '%s\n' 'new-key-4' | keys_set NEW_THREE >/dev/null 2>&1; rc=$?
+chmod 600 "$file"
+assert_rc "$rc" 1
+t_case 'and still holds the old keys'
+assert_eq "$(cat "$file")" "$before"
+
+# ---- an interrupted rewrite leaves no secret behind and keeps the caller traps
+trap 'echo CALLER' TERM
+mv() { kill -TERM "$BASHPID"; sleep 1; }
+t_case 'an interrupted rewrite reports failure'
+printf '%s\n' 'new-key-5' | keys_set NEW_FOUR >/dev/null 2>&1; rc=$?
+[ "$rc" -ne 0 ] && t_ok || t_bad 'reported success'
+unset -f mv
+t_case 'it leaves no keys.XXXXXX file behind'
+assert_eq "$(find "$dir" -name 'keys.*' | wc -l | tr -d ' ')" '0'
+t_case 'the old keys are untouched'
+assert_eq "$(cat "$file")" "$before"
+t_case 'the caller TERM trap is still the caller one'
+assert_eq "$(trap -p TERM)" "trap -- 'echo CALLER' SIGTERM"
+trap - TERM
+t_case 'the caller status is not changed by a later successful save'
+printf '%s\n' 'ok-key-6' | keys_set OK_SIX >/dev/null 2>&1; assert_rc $? 0
+
+# ---- one line only
+t_case 'a two-line paste is refused'
+out="$(printf 'first-line-key\nsecond-line\n' | keys_set TWO_LINES 2>&1)"; rc=$?
+assert_rc "$rc" 1
+t_case 'it says so plainly'
+assert_contains "$out" 'more than one line'
+t_case 'and nothing at all was saved'
+keys_get TWO_LINES >/dev/null; assert_rc $? 1
+t_case 'the leftover lines do not answer a later question'
+left="$(printf 'one\ntwo\nthree\n' | { keys_set THREE_LINES >/dev/null 2>&1; IFS= read -r -t 1 next; printf '[%s]' "${next:-}"; })"
+assert_eq "$left" '[]'
+t_case 'one line with no final newline is fine'
+printf 'lone-key-7' | keys_set LONE >/dev/null 2>&1; assert_rc $? 0
+assert_eq "$(keys_get LONE)" 'lone-key-7'
+
+# ---- routes
+t_case 'no route chosen at first'
+rm -f "$dir/routes"; assert_eq "$(routes_get fake)" ''
+t_case 'a route is remembered'
+routes_set fake existing; assert_eq "$(routes_get fake)" 'existing'
+t_case 'the routes file is 600 and the folder 700'
+assert_eq "$(mode "$dir/routes"):$(mode "$dir")" '600:700'
+t_case 'a bad route or AI name is refused'
+routes_set fake bogus; r1=$?; routes_set 'Bad Name' key; r2=$?
+assert_eq "$r1$r2" '11'
+t_case 'a damaged routes value reads as no route'
+printf 'fake=bogus\n' >"$dir/routes"; assert_eq "$(routes_get fake)" ''
+t_case 'routes are per AI'
+routes_set fake key; routes_set other account
+assert_eq "$(routes_get fake) $(routes_get other)" 'key account'
 
 # ---- nothing else holds the key
 printf '%s\n' "$weird" | keys_set LEAK_CHECK >/dev/null 2>&1
@@ -118,6 +266,7 @@ rm -f "$T_TMP"/providers/*.sh
 cp "$SOA_ROOT/providers/gemini.sh" "$T_TMP/providers/"
 printf 'SETUP_DONE=yes\nBRAIN_NAME=Test Brain\n' >"$dir/config"
 LEAKKEY='AIzaSy"q"$x\\DUMMY123456789012345'
+routes_set gemini key
 printf '%s\n' "$LEAKKEY" | keys_set GEMINI_API_KEY >/dev/null 2>&1
 : >"$STUB_LOG"
 t_run_keys '1\n\nx0'
