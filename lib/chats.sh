@@ -64,6 +64,10 @@ _solo_brief() {
 _chat_go() {
     local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started entry
     started="$(date +%s)"
+    if [ "$action" = resume ] && history_in_other_set "$chat_id"; then
+        ui_warn 'That chat belongs to another sign-in set, so I did not open it here.'
+        return 1
+    fi
     session_build "$action" "$ai" "$model" "$chat_id" "$prompt" || return 1
     entry="$(history_add "$started" "$ai" '' solo "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."

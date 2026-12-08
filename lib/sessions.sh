@@ -3,11 +3,14 @@
 # command for the chosen AI, and running it inside the brain folder.
 #
 # History file (state dir, history.tsv), one chat per line, tab separated:
-#   entry_id started(epoch) brain ai project role chat_id model
+#   entry_id started(epoch) brain ai project role chat_id model signin_set
 # entry_id is unique per line; brain is the brain's full path with links
 # resolved; project is a slug or empty; role is solo, pair (the main AI in
 # a pair-up) or second (a second opinion);
 # chat_id and model may be empty (not known yet / the AI's usual model).
+# signin_set is the sign-in set the chat was started in (empty = this computer's
+# own sign-ins). Lines written before the field existed have 8 columns and
+# count as the default. Chats are only offered again in the set they came from.
 
 SOA_ROLES=(solo pair second)
 SOA_BRAIN_LOCK_WAIT="${SOA_BRAIN_LOCK_WAIT:-30}"
@@ -28,9 +31,10 @@ _history_append() { printf '%s\n' "$1" >>"$(history_file)"; }
 # history_add STARTED AI PROJECT ROLE CHAT_ID MODEL -> prints the entry id.
 # The current brain is recorded with it.
 history_add() {
-    local started="$1" ai="$2" project="$3" role="$4" chat_id="$5" model="$6" f brain id
+    local started="$1" ai="$2" project="$3" role="$4" chat_id="$5" model="$6" f brain id set
     brain="$(brain_canonical)" || return 1
-    for f in "$@" "$brain"; do tsv_field_ok "$f" || { printf 'History field holds a tab or line break\n' >&2; return 1; }; done
+    set="$(signin_set_current)"
+    for f in "$@" "$brain" "$set"; do tsv_field_ok "$f" || { printf 'History field holds a tab or line break\n' >&2; return 1; }; done
     if ! [[ "$started" =~ ^[0-9]+$ ]] || ! slug_ok "$ai" || ! _role_ok "$role"; then
         printf 'Bad history entry\n' >&2
         return 1
@@ -39,7 +43,7 @@ history_add() {
     mkdir -p "$(state_dir)" || return 1
     id="$(new_uuid)"
     soa_with_lock history 10 _history_append \
-        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model")" || return 1
+        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model" "$set")" || return 1
     printf '%s\n' "$id"
 }
 
@@ -52,9 +56,9 @@ history_last() {
     brain="$(brain_canonical)" || return 0
     # Values go in through the environment: awk -v would turn a backslash in
     # a folder name into an escape. A second opinion is never "the last chat".
-    SOA_H_BRAIN="$brain" SOA_H_AI="$ai" SOA_H_PR="$project" awk -F '\t' '
-        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; pr = ENVIRON["SOA_H_PR"] }
-        $6 != "second" && $3 == b && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
+    SOA_H_BRAIN="$brain" SOA_H_AI="$ai" SOA_H_PR="$project" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; pr = ENVIRON["SOA_H_PR"]; st = ENVIRON["SOA_H_SET"] }
+        $6 != "second" && $3 == b && $9 == st && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
     ' "$file" | sort -t $'\t' -k2,2n -s | tail -n 1
 }
 
@@ -65,10 +69,20 @@ history_second_since() {
     file="$(history_file)"
     [ -f "$file" ] || return 0
     brain="$(brain_canonical)" || return 0
-    SOA_H_BRAIN="$brain" SOA_H_AI="$1" SOA_H_SINCE="$2" awk -F '\t' '
-        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; t = ENVIRON["SOA_H_SINCE"] + 0 }
-        $6 == "second" && $3 == b && $4 == ai && $5 == "" && $2 + 0 >= t { print }
+    SOA_H_BRAIN="$brain" SOA_H_AI="$1" SOA_H_SINCE="$2" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; t = ENVIRON["SOA_H_SINCE"] + 0; st = ENVIRON["SOA_H_SET"] }
+        $6 == "second" && $3 == b && $9 == st && $4 == ai && $5 == "" && $2 + 0 >= t { print }
     ' "$file"
+}
+
+# history_in_other_set CHAT_ID: status 0 when that chat is recorded under a
+# sign-in set other than the current one (it must not be opened here).
+history_in_other_set() {
+    local file
+    file="$(history_file)"
+    [ -f "$file" ] && [ -n "$1" ] || return 1
+    [ -n "$(SOA_H_ID="$1" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        $7 == ENVIRON["SOA_H_ID"] && $9 != ENVIRON["SOA_H_SET"] { print "x"; exit }' "$file")" ]
 }
 
 _history_set_locked() {
