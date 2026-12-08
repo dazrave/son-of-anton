@@ -197,6 +197,9 @@ t_case 'write: Windows line endings are kept on every line, including the replac
 assert_eq "$(dump)" "$(printf 'A=1\r\nTALK=teach\r\nB=2\r\nTALK_NOTE=n\n<end>')"
 
 new_brain 'A=1\n'
+talk_save '' >/dev/null
+t_case 'write: choosing nothing in a brain with no TALK line adds an empty TALK='
+assert_eq "$(dump)" "$(printf 'A=1\nTALK=\n<end>')"
 talk_save "  $long  " plain >/dev/null
 t_case 'note write: cut to 200 characters and trimmed'
 talk_read; assert_eq "${#TALK_NOTE_TEXT}" '200'
@@ -306,6 +309,8 @@ config_set BRAIN_DIR "$T_TMP/no-such-folder"
 out="$(talk_save 'n' teach 2>&1)"; rc=$?
 t_case 'refuse: the brain folder is missing'
 assert_rc "$rc" 1
+t_case 'refuse: missing folder: says so'
+assert_contains "$out" 'I cannot find your brain folder. Nothing was changed.'
 t_case 'refuse: missing folder: plain message and nothing created'
 assert_eq "$([ -e "$T_TMP/no-such-folder" ] && echo made)-$(printf '%s' "$out" | grep -c 'Nothing was changed')" '-1'
 config_set BRAIN_DIR "$BR"
@@ -316,6 +321,8 @@ if [ "$(id -u)" -ne 0 ]; then
     out="$(talk_save 'n' teach 2>&1)"; rc=$?
     t_case 'refuse: a brain.conf that cannot be written'
     assert_rc "$rc" 1
+    t_case 'refuse: unwritable file: says so'
+    assert_contains "$out" 'cannot be written to. Nothing was changed.'
     t_case 'refuse: unwritable file: nothing changed'
     assert_eq "$(cat "$CONF")" 'TALK=plain'
     chmod u+w "$CONF"
@@ -324,6 +331,8 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod u+w "$BR"
     t_case 'refuse: a brain folder that cannot be written'
     assert_rc "$rc" 1
+    t_case 'refuse: unwritable folder: says so'
+    assert_contains "$out" 'cannot be written to. Nothing was changed.'
     t_case 'refuse: unwritable folder: nothing changed, nothing left over'
     assert_eq "$(cat "$CONF")-$(find "$BR" -maxdepth 1 -name '.brain.conf.*' | wc -l | tr -d ' ')" 'TALK=plain-0'
 fi
@@ -333,6 +342,8 @@ rm -rf "$BR/.git"
 out="$(talk_save 'n' teach 2>&1)"; rc=$?
 t_case 'refuse: a folder that is not a git brain'
 assert_rc "$rc" 1
+t_case 'refuse: not a git brain: says so'
+assert_contains "$out" 'Your brain is not ready for saving yet. Nothing was changed.'
 t_case 'refuse: not a git brain: file untouched'
 assert_eq "$(cat "$CONF")" 'TALK=plain'
 
