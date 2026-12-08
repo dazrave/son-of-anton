@@ -82,7 +82,7 @@ msg_from() { printf '%s\n' "$3" | on "$1" soa_msg_main send --as "$2" --to helpe
 # signal NAME PID, or sleep SECONDS. It logs each such start to STUB_GIT_LOG.
 REAL_GIT="$(command -v git)"
 git_stub_on() {
-    cat >"$T_TMP/bin/git" <<EOS
+    t_stub git <<EOS
 #!/bin/bash
 for a in "\$@"; do
     if [ "\$a" = "\${STUB_GIT_ON:-none}" ]; then
@@ -96,7 +96,6 @@ for a in "\$@"; do
 done
 exec "$REAL_GIT" "\$@"
 EOS
-    chmod +x "$T_TMP/bin/git"
     hash -r
 }
 git_stub_off() { rm -f "$T_TMP/bin/git"; hash -r; }

@@ -14,8 +14,7 @@ ui_init
 new_world
 HOOKLOG="$T_TMP/hooks.log"
 for h in post-merge reference-transaction post-checkout pre-push post-commit pre-commit; do
-    printf '#!/bin/sh\necho %s >>"%s"\n' "$h" "$HOOKLOG" >"$BA/.git/hooks/$h"
-    chmod +x "$BA/.git/hooks/$h"
+    printf '#!/bin/sh\necho %s >>"%s"\n' "$h" "$HOOKLOG" | t_stub_in "$BA/.git/hooks" "$h"
 done
 plain_send b notes/daily/b.md 'from b'
 : >"$HOOKLOG"

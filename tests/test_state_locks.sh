@@ -9,6 +9,7 @@ t_load
 ui_init
 
 lock_free() { soa_with_lock "$1" 0 true; }
+held() { ! lock_free "$1"; }
 
 # ---- children never inherit the lock (flock present) ----------------------
 if command -v flock >/dev/null 2>&1; then
@@ -35,8 +36,7 @@ if command -v flock >/dev/null 2>&1; then
 
     t_case 'locks: busy for the whole wait gives 75'
     ( soa_with_lock brain 5 sleep 3 ) & bg=$!
-    t_wait_for test -n "$(ls "$(state_dir)/locks" 2>/dev/null)"
-    sleep 0.5
+    t_wait_for held brain
     soa_with_lock brain 1 true; assert_rc $? 75
     wait "$bg"
 
@@ -45,7 +45,7 @@ if command -v flock >/dev/null 2>&1; then
 
     t_case 'locks: a holder killed with KILL frees the lock'
     ( soa_with_lock brain 5 sleep 30 >/dev/null 2>&1 ) & bg=$!
-    sleep 0.5
+    t_wait_for held brain
     kill -KILL "$bg"; wait "$bg" 2>/dev/null
     soa_with_lock brain 3 true; assert_rc $? 0
 
@@ -58,17 +58,10 @@ if command -v flock >/dev/null 2>&1; then
 fi
 
 # ---- the lock folder where flock is missing --------------------------------
-no_flock_path() {
-    local dir f
-    mkdir -p "$T_TMP/noflock"
-    for dir in /usr/local/bin /usr/bin /bin; do
-        for f in "$dir"/*; do
-            [ "${f##*/}" = flock ] || [ -e "$T_TMP/noflock/${f##*/}" ] || ln -s "$f" "$T_TMP/noflock/${f##*/}" 2>/dev/null
-        done
-    done
-    printf '%s' "$T_TMP/noflock"
-}
-NOFLOCK="$(no_flock_path)"
+# Every system program but flock, as small wrapper scripts (never links).
+mkdir -p "$T_TMP/noflock"
+t_mirror_tools "$T_TMP/noflock" flock
+NOFLOCK="$T_TMP/noflock"
 nf() { PATH="$NOFLOCK" "$@"; }
 
 t_case 'no flock: flock really is hidden'
@@ -86,7 +79,7 @@ nf soa_with_lock brain 2 true; assert_rc $? 0
 
 t_case 'no flock: a live holder keeps it, and a waiter gives up with 75'
 ( PATH="$NOFLOCK"; soa_with_lock brain 5 sleep 4 ) & bg=$!
-sleep 0.5
+t_wait_for test -L "$(state_dir)/locks/brain.lock.d"
 nf soa_with_lock brain 1 true; assert_rc $? 75
 wait "$bg"
 

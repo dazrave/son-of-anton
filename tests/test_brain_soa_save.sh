@@ -10,6 +10,7 @@ source "$TESTS_DIR/brain_world.sh"
 t_load
 ui_init
 
+held_a() { ! on a soa_with_lock brain 0 true; }
 ss() { T_OUT="$(on a soa_save_main "$@" 2>&1)"; T_RC=$?; }
 
 # ---- no approved place yet ----------------------------------------------------
@@ -93,8 +94,7 @@ ss one two; assert_rc "$T_RC" 2
 
 # ---- busy and several chats at once ---------------------------------------------------
 ( on a soa_with_lock brain 10 sleep 4 ) & holder=$!
-t_wait_for test -n "$(ls "$T_TMP/state/a/locks" 2>/dev/null)"
-sleep 0.5
+t_wait_for held_a
 printf 'busy\n' >"$BA/notes/daily/busy.md"
 T_OUT="$(SOA_SAVE_LOCK_WAIT=1 on a soa_save_main 'busy' 2>&1)"; T_RC=$?
 t_case 'busy: a plain "try again in a moment" with status 75'
