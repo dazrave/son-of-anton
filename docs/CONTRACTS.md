@@ -405,9 +405,14 @@ entry_id  started(epoch)  brain  ai  project  role  chat_id  model  signin_set
 ```
 
 `signin_set` (column 9, added by lane 2j) is the id of the sign-in set the chat
-was started in, empty for this computer's own sign-ins. Lines written before it
-existed have 8 columns and count as the default (an awk read of `$9` gives
-empty). It is the only change to the format from this lane, so it merges with
+was started in. It is written ONLY when a set is in use: a line for this
+computer's own sign-ins has exactly 8 columns, byte for byte as before, with no
+trailing tab. A missing column 9 counts as the default (an awk read of `$9`
+gives empty). Every reader after the merge with more-than-one-brain
+(`history_last`, `history_second_since`, `history_in_other_set`,
+`_history_set_locked`, `_history_drop_locked`, and the split-field readers in
+`chats.sh` and `menu.sh`, which use fields 1 to 8) handles both 8 and 9
+columns. It is the only change to the format from this lane, so it merges with
 any other change that adds a field at the end. `history_last`,
 `history_second_since` (and so "Carry on" and "Last time") only see lines of
 the current set; `_chat_go resume` refuses an id that the history records under
@@ -440,6 +445,17 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `pair_notes MAIN SECOND` | before a pair-up starts, shows the main AI's `careful_note CAREFUL new` and the second AI's `careful_note CAREFUL second_opinion`. Lane 2c calls it in `pair_menu`. |
 
 ### 7.1 `soa second-opinion` (`lib/opinion.sh`)
+
+The AI inherits no launcher descriptor (round 3, R1): `_session_child` starts
+the AI as a CHILD of the chat's own process (which keeps the launcher's locks,
+for example the chat's test folder, and releases them when the AI ends) and
+closes every inherited descriptor above 2 in that child first
+(`_close_inherited_fds`, no `eval`: `{n}>&-`). A helper the AI leaves in a new
+session therefore cannot hold the `second` lock, or any lock, open. Waits for a
+lock use `_opinion_with_lock` (short steps) and the Codex add-ons check runs in
+the shell itself, so a signal during either acts within about a second (S8).
+After a successful run only a group whose leader is really gone is stopped
+(`_kill_group_if_gone`); a live process under that number is never signalled.
 
 Stopping (review round 2, B1): when the second AI's main process ends, on
 success as well as on time-out and signals, `run_limited` (with
@@ -1360,24 +1376,34 @@ optional `signin_status DIR`; `signin_ai_line` turns it into the screen line,
 shown when a set is made (`signin_set_create` makes each separate AI's folder
 and prints `signin_ai_lines`) and on the set's screen:
 
-- `separate`: "Claude: separate sign-in. <what was checked>"
+- `separate`: "Gemini: separate sign-in. <what was checked>" (never worded as
+  checked on this computer unless the code just checked it there)
 - `unproven`: "Codex: meant to be separate, not proven on this computer. <why>"
 - `notsep`: "Gemini: not separate. Gemini also reads a key from <path>, ..."
 - `shared`: "Antigravity: the same sign-in in every set. A Gemini key it uses is
   the one saved for the set it is started in."
 
-Per AI: Claude separate (an empty folder shows signed out; a Console sign-in
-without a saved key is shared by the tool, said in the line). Codex: when its
-set folder is made `signin_prepare` writes `cli_auth_credentials_store =
-"file"` into `config.toml` (never over a file that exists), then it is
-separate; if the person's own file lacks it: unproven, keyring reason. Gemini:
-separate only for versions up to 0.29.5 (checked in its source), unproven
-after; Grok: unproven (never run); GitHub and Antigravity: shared.
+Per AI: Claude is "meant to be separate, not proven on this computer"
+(Anthropic documents a separate sign-in per folder; a Console sign-in without a
+saved key is shared by the tool, said in the line). Codex: when its set folder
+is made `signin_prepare` writes `cli_auth_credentials_store = "file"` into
+`config.toml` (never over a file that exists). The status reads only a line at
+the TOP of the file, before any `[table]` header: `"file"` is separate,
+`"keyring"` is `notsep` (plainly shared), anything else unproven. The setting
+NAME was found in the installed Codex 0.174.0 binary (its config keys sit next
+to `mcp_oauth_credentials_store`); the value `file` rests on Codex's
+documentation, not on anything found in the binary. Gemini: separate only for
+the exact version 0.29.5 whose source was read, read with `gemini --version`
+under a 5 second limit; every other or unreadable version is unproven. Grok:
+unproven (never run); GitHub and Antigravity: shared.
 
 Gemini walks up from the working folder and reads the FIRST `.gemini/.env` or
-`.env` it finds; if that file names `GEMINI_API_KEY`, `GOOGLE_API_KEY` or
-`GOOGLE_APPLICATION_CREDENTIALS` the key can come back into a set. Only names
-are read, never values. The label becomes `notsep` with the file's path, and
+`.env` it finds; if that file names `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+`GOOGLE_GENAI_USE_VERTEXAI` or `GOOGLE_GENAI_USE_GCA` (as `NAME=` or `NAME:`)
+the key can come back into a set. Only names are read, never values. A first
+file that cannot be read counts as "cannot tell": the same label and the same
+question as a key found. The label becomes `notsep` with the file's path, and
 `signin_start_gate` (called in `_session_child`, from the optional provider
 function `signin_start_warn WORKDIR`) says so once and asks "Start it anyway?"
 (default no); where it cannot ask it refuses.
@@ -1387,7 +1413,7 @@ Cleared in a set (`signin_clear`), besides each AI's key variables: Claude
 Codex `OPENAI_ORG_ID`, `OPENAI_PROJECT`, `OPENAI_BASE_URL`; Gemini
 `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`, `GOOGLE_CLOUD_PROJECT`,
 `GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`,
-`CLOUDSDK_CONFIG`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`,
+`GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`,
 `GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_USE_COMPUTE_ADC` (Gemini names read from
 the installed 0.29.5 source; the Claude, Codex and Grok lists are from their
 documentation and were not re-verified against a running tool; Grok adds
@@ -1399,7 +1425,17 @@ The person's OWN shell environment (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`,
 `GOOGLE_APPLICATION_CREDENTIALS` outside a set, and the like) is passed to AIs
 as the person set it. The launcher's promise is narrower: the keys IT saved,
 and the declared key and sign-in variables of OTHER AIs, never cross from one
-AI to another. Inside a set the variables in 24.1 are also cleared.
+AI to another. Inside a set the variables in 24.1 are also cleared, but only
+for the AI that owns them (Gemini's own names are cleared for Gemini only).
+
+Which names are "another AI's" (`keys.sh`, `_keys_own_vars`): an AI's key
+(`key_env`), its other login variables (`ambient_key_env`) and its config
+folder variable (`signin_vars`). Never the `signin_clear` names, and never a
+shared name: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_*`, `CLOUDSDK_*`,
+`AWS_*`, `AZURE_*`, proxy variables, `GH_TOKEN`, `GITHUB_TOKEN` pass to every AI
+(`_keys_shared_name`). On the default path (no set) the only difference from
+before the sign-in work is that the other AIs' key and folder variables are
+removed (D6); a table in `tests/test_keys_default_path.sh` pins every AI.
 
 ### 24.3 Requirements for the multi-brain lane (from the 2j review)
 
