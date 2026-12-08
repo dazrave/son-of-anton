@@ -29,6 +29,9 @@ Usage: soa [option]
   second-opinion   used by the main AI in a pair-up: a second AI reads and
                    answers, but never changes files.
                    soa second-opinion --ai ID [--project NAME-OR-FULL-PATH] --ask FILE
+
+  msg              used by AIs to pass messages to each other (text on
+                   standard input): soa msg send|wait|check|take|reply|list|tidy
 EOF
 }
 
@@ -42,6 +45,12 @@ ui_init
 if [ "${1:-}" = second-opinion ]; then
     shift
     soa_opinion_main "$@"
+    exit $?
+fi
+
+if [ "${1:-}" = msg ] && declare -F soa_msg_main >/dev/null; then
+    shift
+    soa_msg_main "$@"
     exit $?
 fi
 
