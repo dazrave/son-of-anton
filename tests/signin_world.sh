@@ -31,7 +31,7 @@ folder() {
 }
 aware_in() { [ "\${STUB_AWARE:-0}" != 1 ] || { d="\$(folder)"; [ -z "\$d" ] || [ -e "\$d/signed-in" ]; }; }
 case "\${1:-}" in
-    --version|-v) echo "\${STUB_VERSION:-9.9.9}"; exit 0 ;;
+    --version|-v) [ -z "\${STUB_VERSION_SLEEP:-}" ] || sleep "\$STUB_VERSION_SLEEP"; echo "\${STUB_VERSION:-9.9.9}"; exit 0 ;;
 esac
 case "\${1:-} \${2:-}" in
     'auth status') { echo "CHECK=$name"; seen; } >>"\$STUB_LOG"

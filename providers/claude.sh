@@ -289,5 +289,5 @@ prov_claude_signin_env() { abs_path_ok "${1:-}" && printf 'CLAUDE_CONFIG_DIR=%s\
 # What also picks an account, a project or an endpoint is removed in a set too.
 # What the launcher can honestly say about this AI in a set (see signin_ai_status):
 # first word separate | unproven | notsep, then one plain line.
-prov_claude_signin_status() { printf 'separate Checked on this computer: an empty sign-in folder shows signed out. A Console sign-in without a saved key is shared by this tool, so use a saved key for that.\n'; }
+prov_claude_signin_status() { printf 'unproven Anthropic documents a separate sign-in for each Claude folder, but this was not tried on this computer. A Console sign-in without a saved key is shared by the tool, so use a saved key for that.\n'; }
 prov_claude_signin_clear() { prov_claude_ambient_key_env; printf '%s\n' ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID; }

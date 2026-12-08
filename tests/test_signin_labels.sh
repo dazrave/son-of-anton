@@ -11,8 +11,10 @@ SECRET='SECRET-VALUE-do-not-print-123'
 
 # ---- S2: creating a set says what is known, per AI --------------------------------
 out="$(signin_set_create work Work 2>&1)"
-t_case 'create: Claude is called separate, with what was checked'
-assert_contains "$out" 'Claude: separate sign-in. Checked on this computer'
+t_case 'create: Claude rests on the documentation, nothing is said to be checked here'
+assert_contains "$out" 'Claude: meant to be separate, not proven on this computer. Anthropic documents'
+t_case 'create: nothing in the lines claims a check on this computer'
+assert_not_contains "$out" 'Checked on this computer'
 t_case 'create: Claude says a Console sign-in without a key is shared'
 assert_contains "$out" 'Console sign-in without a saved key is shared'
 t_case 'create: Codex is called separate, because the file setting was written'
@@ -36,9 +38,16 @@ t_case 'gemini 0.29.5 (the version checked) is called separate'
 signin_set_select work
 out="$(STUB_VERSION=0.29.5 signin_ai_lines)"
 assert_contains "$out" 'Gemini: separate sign-in. Checked in the source of Gemini 0.29.5'
-t_case 'gemini 0.30.0 (newer, not checked) is not'
-out="$(STUB_VERSION=0.30.0 signin_ai_lines)"
+for v in 0.30.0 0.29.4 0.20.0 0.29.50 weird; do
+    t_case "gemini $v (not the version whose source was read) is not called separate"
+    out="$(STUB_VERSION=$v signin_ai_lines)"
+    assert_contains "$out" 'Gemini: meant to be separate, not proven on this computer.'
+done
+t_case 'gemini whose version check hangs: unproven, and quickly'
+start=$SECONDS
+out="$(STUB_VERSION=0.29.5 STUB_VERSION_SLEEP=30 signin_ai_lines)"
 assert_contains "$out" 'Gemini: meant to be separate, not proven on this computer.'
+[ $((SECONDS - start)) -le 12 ] && t_ok || t_bad "took $((SECONDS - start)) s"
 
 t_case 'a Codex settings file the person already had is never overwritten, and then Codex is not called separate'
 signin_set_create mine Mine >/dev/null 2>&1
@@ -50,6 +59,19 @@ signin_set_select mine
 assert_contains "$(signin_ai_lines)" 'Codex: meant to be separate, not proven on this computer.'
 t_case 'the keyring reason is said'
 assert_contains "$(signin_ai_lines)" 'system keyring'
+t_case 'Codex: the setting under a [profiles.x] table does not count'
+printf '[profiles.x]\ncli_auth_credentials_store = "file"\n' >"$root/mine/codex/config.toml"
+assert_contains "$(signin_ai_lines)" 'Codex: meant to be separate, not proven on this computer.'
+t_case 'Codex: after a table header it does not count either'
+printf 'model = "x"\n[tui]\ncli_auth_credentials_store = "file"\n' >"$root/mine/codex/config.toml"
+assert_contains "$(signin_ai_lines)" 'Codex: meant to be separate, not proven on this computer.'
+t_case 'Codex: at the top, before any table, it counts'
+printf 'model = "x"\ncli_auth_credentials_store = "file"\n[tui]\nx = 1\n' >"$root/mine/codex/config.toml"
+assert_contains "$(signin_ai_lines)" 'Codex: separate sign-in.'
+t_case 'Codex: a file that says keyring is plainly NOT separate'
+printf 'cli_auth_credentials_store = "keyring"\n' >"$root/mine/codex/config.toml"
+assert_contains "$(signin_ai_lines)" 'Codex: not separate. '
+assert_contains "$(signin_ai_lines)" 'shared'
 signin_set_select default
 t_case 'in the default set no such line is made'
 assert_eq "$(signin_ai_lines)" ''
@@ -88,6 +110,24 @@ assert_not_contains "$(signin_ai_lines)" 'Gemini: not separate'
 t_case 'S3: a plain .env with a Google key name, nearer to the brain, is caught'
 printf 'export GOOGLE_API_KEY = %s\n' "$SECRET" >"$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
+t_case 'N1: a NAME: value line is caught'
+printf 'GEMINI_API_KEY: %s\n' "$SECRET" >"$HOME/Work/.env"
+assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
+t_case 'N1: GOOGLE_CLOUD_PROJECT and GOOGLE_GENAI_USE_VERTEXAI in the file are caught too'
+printf 'GOOGLE_CLOUD_PROJECT=p\n' >"$HOME/Work/.env"
+assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
+printf 'GOOGLE_GENAI_USE_VERTEXAI=true\n' >"$HOME/Work/.env"
+assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
+t_case 'N1: a file that cannot be read means "cannot tell", never clean'
+printf 'GEMINI_API_KEY=%s\n' "$SECRET" >"$HOME/Work/.env"; chmod 000 "$HOME/Work/.env"
+assert_contains "$(signin_ai_lines)" "Gemini: not separate. I cannot read $HOME/Work/.env"
+t_case 'N1: ... and starting Gemini asks, and refuses when nobody can be asked'
+: >"$STUB_LOG"
+out="$(SOA_INPUT=none _chat_go new gemini '' "$ID1" hi </dev/null 2>&1)"
+assert_contains "$out" "I cannot read $HOME/Work/.env"
+assert_eq "$(grep -c '^BIN=gemini' "$STUB_LOG")" '0'
+chmod 600 "$HOME/Work/.env"; rm -f "$HOME/Work/.env"
+printf 'GOOGLE_API_KEY = %s\n' "$SECRET" >"$HOME/Work/.env"
 t_case 'S3: other AIs are not asked about it'
 : >"$STUB_LOG"
 out="$(_chat_go new codex '' "$ID1" hi </dev/null 2>&1)"

@@ -125,7 +125,7 @@ run_limited() {
         _stop_watcher "$watcher"
         # The command ended by itself. When asked to (SOA_LIMITED_REAP=1), stop
         # whatever it left running in its group, so nothing keeps a lock open.
-        [ "${SOA_LIMITED_REAP:-}" != 1 ] || _kill_group "$pid"
+        [ "${SOA_LIMITED_REAP:-}" != 1 ] || _kill_group_if_gone "$pid"
     fi
     rm -f "$flag"
     SOA_LIMITED_PID='' SOA_LIMITED_WATCHER=''
@@ -141,6 +141,14 @@ _stop_watcher() {
     pkill -P "$1" 2>/dev/null
     { kill -KILL "$1"; wait "$1"; } 2>/dev/null
     return 0
+}
+
+# Stop what a command left in its group, but only when the leader we started is
+# really gone: a live process under that number now is somebody else's (the
+# number was handed out again), so nothing is signalled.
+_kill_group_if_gone() {
+    kill -0 "$1" 2>/dev/null && return 0
+    _kill_group "$1"
 }
 
 # TERM a process group, then KILL whatever is left after a 2 s grace period.

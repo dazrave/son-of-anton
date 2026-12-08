@@ -361,12 +361,23 @@ prov_codex_signin_prepare() {
     rm -f "$tmp"
     return 1
 }
+# The credential-store line counts only at the top of the file, before any
+# [table] header (under [profiles.x] or another table it is something else).
+_codex_store_value() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    awk '
+        /^[[:space:]]*\[/ { exit }
+        /^[[:space:]]*cli_auth_credentials_store[[:space:]]*=/ {
+            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v); gsub(/"/, "", v); gsub(/\047/, "", v); print v; exit }
+    ' "$1" 2>/dev/null
+}
 prov_codex_signin_status() {
-    local f="${1:-}/config.toml"
-    if [ -f "$f" ] && [ ! -L "$f" ] && grep -qE '^[[:space:]]*cli_auth_credentials_store[[:space:]]*=[[:space:]]*"file"' "$f"; then
-        printf 'separate Its sign-in is kept in a file inside this set (the setting is in that folder, as Codex documents it).\n'
-    else
-        printf "unproven This set's Codex settings do not force file storage, so Codex may keep the sign-in in the system keyring, shared with the other sets.\n"
-    fi
+    local v
+    v="$(_codex_store_value "${1:-}/config.toml")"
+    case "$v" in
+        file) printf 'separate Its sign-in is kept in a file inside this set (the setting is in that folder, as Codex documents it).\n' ;;
+        keyring) printf "notsep This set's Codex settings say keyring, so its sign-in is shared with the other sets.\n" ;;
+        *) printf "unproven This set's Codex settings do not force file storage, so Codex may keep the sign-in in the system keyring, shared with the other sets.\n" ;;
+    esac
 }
 prov_codex_signin_clear() { prov_codex_ambient_key_env; printf '%s\n' OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL; }
