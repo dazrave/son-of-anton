@@ -5,6 +5,9 @@
 source "$(dirname "$0")/helpers.sh"
 
 INSTALL="$SOA_ROOT/install.sh"
+# Found before the sandbox swaps HOME away (run.sh does not look at install.sh).
+SC="$(command -v shellcheck || true)"
+[ -z "$SC" ] && [ -x "$HOME/.local/bin/shellcheck" ] && SC="$HOME/.local/bin/shellcheck"
 HIDE='apt-get apt-cache apt dnf pacman zypper brew sudo git curl jq gh node npm nodejs'
 
 # A PATH of stubs (T_TMP/bin) and every system tool except the hidden ones.
@@ -324,5 +327,12 @@ run_install --bogus
 t_case 'unknown option is refused'
 [ "$IRC" -ne 0 ] && t_ok || t_bad 'exit 0'
 t_cleanup
+
+t_case 'install.sh passes bash -n'
+bash -n "$INSTALL" && t_ok || t_bad 'syntax error'
+if [ -n "$SC" ]; then
+    t_case 'install.sh is shellcheck clean'
+    "$SC" -x -s bash "$INSTALL" >/dev/null 2>&1 && t_ok || t_bad 'shellcheck complains'
+fi
 
 t_finish
