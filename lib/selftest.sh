@@ -80,7 +80,7 @@ _selftest_guard_tools() {
     SOA_SELFTEST_GUARD="$home/guard"
     mkdir -p "$SOA_SELFTEST_GUARD" || return 1
     for name in claude codex gemini grok grok-native agy antigravity node npm npx; do
-        printf '#!/bin/sh\n: >>"%s/hit"\nexit 1\n' "$SOA_SELFTEST_GUARD" >"$SOA_SELFTEST_GUARD/$name" || return 1
+        printf '#!/bin/sh\necho %s >>"%s/hit"\nexit 1\n' "$name" "$SOA_SELFTEST_GUARD" >"$SOA_SELFTEST_GUARD/$name" || return 1
         chmod +x "$SOA_SELFTEST_GUARD/$name" || return 1
     done
     PATH="$SOA_SELFTEST_GUARD:$PATH"
@@ -88,7 +88,7 @@ _selftest_guard_tools() {
 }
 
 _selftest_untouched() {
-    [ ! -e "$SOA_SELFTEST_GUARD/hit" ] || { _selftest_fail 'it started a program that belongs to you (an AI, node or npm)'; return 1; }
+    [ ! -e "$SOA_SELFTEST_GUARD/hit" ] || { _selftest_fail "it started a program that belongs to you ($(sort -u "$SOA_SELFTEST_GUARD/hit" | tr '\n' ' ' | sed 's/ $//'))"; return 1; }
 }
 
 # The add-on probe asks the person's own Codex a question, so it never runs

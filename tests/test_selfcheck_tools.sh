@@ -81,14 +81,14 @@ assert_contains "$out" 'it started a program that belongs to you'
 
 mkcopy c6
 sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npm --version >\/dev\/null 2>\&1/' "$T_TMP/c6/providers/gemini.sh"
-t_case 'N8: a command builder that runs npm is caught by the npm stand-in'
+t_case 'N8: a command builder that runs npm is caught by the npm stand-in, and names it'
 out="$(selfcheck_copy c6)"
-assert_contains "$out" 'it started a program that belongs to you'
+[[ "$out" == *'belongs to you ('*npm*')'* ]] && t_ok || t_bad "not named: $out"
 mkcopy c7
 sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npx --version >\/dev\/null 2>\&1/' "$T_TMP/c7/providers/gemini.sh"
-t_case 'N8: a command builder that runs npx is caught by the npx stand-in'
+t_case 'N8: a command builder that runs npx is caught by the npx stand-in, and names it'
 out="$(selfcheck_copy c7)"
-assert_contains "$out" 'it started a program that belongs to you'
+[[ "$out" == *'belongs to you ('*npx*')'* ]] && t_ok || t_bad "not named: $out"
 mkcopy c4
 t_case 'control: an untouched copy passes'
 out="$(selfcheck_copy c4)"
