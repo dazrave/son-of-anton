@@ -1,0 +1,34 @@
+$ agy --bogus
+flags provided but not defined: -bogus
+Usage of agy:
+  --add-dir                       Add a directory to the workspace (repeatable) (default [])
+  --agent                         Agent for the current CLI session
+
+$ agy usage
+Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.
+
+$ agy models
+Fetching available models...
+Error: Please sign in to view available models. Launch the CLI without arguments to sign in.
+
+$ agy --settings=\{\"modelProvider\":\"gemini\"\} --prompt-interactive=hi
+modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set. Set GEMINI_API_KEY to your Gemini API key, or remove "modelProvider" from settings.json to us
+
+$ agy --settings=\{\"agentMode\":\"\"\} --prompt-interactive=hi
+CLI error: bubbletea: error opening TTY: bubbletea: could not open TTY: open /dev/tty: no such device or address
+
+$ agy --prompt-interactive=-hello
+CLI error: bubbletea: error opening TTY: bubbletea: could not open TTY: open /dev/tty: no such device or address
+
+$ agy --prompt-interactive=--dangerously-skip-permissions
+Error: --prompt-interactive took "--dangerously-skip-permissions" as its prompt, so the intended prompt was left as an argument and ignored.
+Attach the prompt to the flag (--prompt-interactive='your prompt') and move --dangerously-skip-permissions elsewhere on the command line.
+
+$ agy --add-dir=/tmp --continue
+CLI error: bubbletea: error opening TTY: bubbletea: could not open TTY: open /dev/tty: no such device or address
+
+$ agy --mode=bogus models
+warning: unrecognized --mode value "bogus" (valid: accept-edits, auto, plan)
+Fetching available models...
+Error: Please sign in to view available models. Launch the CLI without arguments to sign in.
+

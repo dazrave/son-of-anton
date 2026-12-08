@@ -1,0 +1,45 @@
+$ grok -c --add-dir /tmp -- x
+error: the argument '--continue' cannot be used with '--add-dir <DIR>'
+
+Usage: grok --continue <PROMPT>...
+
+
+$ grok --permission-mode default -- inspect
+Error: Not signed in. To authenticate without a browser, run:
+  grok login --device-code
+
+Alternatively, set the XAI_API_KEY environment variable or run `grok login` on a machine with a browser.
+
+$ grok --permission-mode default --add-dir /tmp --model grok-4.5 -- --always-approve
+Error: Not signed in. To authenticate without a browser, run:
+  grok login --device-code
+
+Alternatively, set the XAI_API_KEY environment variable or run `grok login` on a machine with a browser.
+
+$ grok --session-id 11111111-2222-4333-8444-555555555555 --always-approve -- -p
+Error: Not signed in. To authenticate without a browser, run:
+  grok login --device-code
+
+Alternatively, set the XAI_API_KEY environment variable or run `grok login` on a machine with a browser.
+
+$ grok --permission-mode default -- \$\(x\)\;\&y
+Error: Not signed in. To authenticate without a browser, run:
+  grok login --device-code
+
+Alternatively, set the XAI_API_KEY environment variable or run `grok login` on a machine with a browser.
+
+$ grok --permission-mode bogus -- x
+error: invalid value 'bogus' for '--permission-mode <MODE>'
+  [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]
+
+For more information, try '--help'.
+
+$ grok --bogus -- x
+error: unexpected argument '--bogus' found
+
+  tip: to pass '--bogus' as a value, use '-- --bogus'
+
+
+$ grok -s notauuid -- x
+Error: Invalid session ID. Must be a valid UUID.
+
