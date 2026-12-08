@@ -1,0 +1,11 @@
+name: diag
+on:
+  push:
+    branches: [ci/installer-distros]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          docker run --rm fedora:latest bash -c 'dnf --version; echo ---; echo "first line: [$(dnf --version | head -1)]"; readlink -f "$(command -v dnf)"; rpm -q dnf dnf5 dnf-data; rpm -qa | grep -i dnf'
