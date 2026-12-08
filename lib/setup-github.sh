@@ -112,7 +112,7 @@ _git_offer_drop_brain_name() {
 # this computer, so "just this brain" is offered too.
 setup_git_name_change() {
     local dir
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || { brain_gone_say; return 0; }
     if ! _brain_is_repo "$dir"; then _git_ask_name_for ''; return $?; fi
     ui_menu 'Change my name' \
         '1|Just for this brain|other projects keep their name' \
@@ -235,8 +235,7 @@ _brain_address_ok() {
 # Make the new brain the active one.
 _brain_adopt() {
     local dir="$1" name="$2"
-    config_set BRAIN_DIR "$dir" || { ui_warn 'I could not remember that folder.'; return 1; }
-    config_set BRAIN_NAME "$(_brain_pretty_name "$name")" || return 1
+    brains_adopt "$dir" "$(_brain_pretty_name "$name")" || return 1
     ui_tick "Your brain is linked: $dir"
     brain_check_folders
     return 0
@@ -350,11 +349,11 @@ _brain_link_existing() {
 # folder is claimed with a plain mkdir (an existing entry, even a link, is
 # refused) and everything happens under the brain lock.
 _brain_make_in_locked() {
-    local dir="$1" name="$2" prev="$3"
+    local dir="$1" name="$2" prev="$3" prev_name="$4"
     mkdir -- "$dir" 2>/dev/null || { ui_warn "There is already something called ${dir##*/}."; return 1; }
     if ! _brain_init_repo "$dir"; then ui_warn 'I could not set the new folder up for saving.'; return 1; fi
-    if ! config_set BRAIN_DIR "$dir" || ! config_set BRAIN_NAME "$(_brain_pretty_name "$name")" || ! brain_scaffold; then
-        config_set BRAIN_DIR "$prev" >/dev/null 2>&1
+    if ! brains_adopt "$dir" "$(_brain_pretty_name "$name")" || ! brain_scaffold; then
+        BRAINS_CHOSEN_NAME='' brains_adopt "$prev" "$prev_name" >/dev/null 2>&1
         ui_warn 'I could not finish making your brain.'
         return 1
     fi
@@ -370,9 +369,11 @@ _brain_make_in_locked() {
 }
 
 _brain_make_in() {
-    local dir="$1" name="$2" rc
+    local dir="$1" name="$2" rc prev prev_name
+    prev="$(brain_root)" || { brain_gone_say; return 1; }
+    prev_name="$(brain_name)" || { brain_gone_say; return 1; }
     mkdir -p -- "$(dirname "$dir")" || { ui_warn "I could not make the folder for $name."; return 1; }
-    soa_with_lock brain 30 _brain_make_in_locked "$dir" "$name" "$(config_get BRAIN_DIR)"
+    soa_with_lock brain 30 _brain_make_in_locked "$dir" "$name" "$prev" "$prev_name"
     rc=$?
     [ "$rc" -eq 75 ] && ui_warn 'Your brain is busy right now. Please try again in a moment.'
     return "$rc"
@@ -440,7 +441,7 @@ _brain_copy_status() {
 # Settings, Brain: put an existing local brain on GitHub (private).
 brain_make_online_copy() {
     local dir name
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || { brain_gone_say; return 1; }
     if [ ! -d "$dir" ] || ! _brain_is_repo "$dir"; then
         ui_warn 'Your brain is not ready for saving yet. Link or make one first.'
         return 1
@@ -459,7 +460,7 @@ brain_make_online_copy() {
 _brain_make_new() {
     local name
     while :; do
-        ui_ask 'What should the brain folder be called?' 'my-brain' || return 1
+        ui_ask 'What should the brain folder be called?' "${BRAINS_SUGGEST:-my-brain}" || return 1
         name="$(_brain_clean_name "$UI_ANSWER")"
         _brain_new_dest "$name" && break
     done
@@ -471,7 +472,7 @@ _brain_make_new() {
 # "Not now": a brain on this computer only.
 _brain_local_only() {
     local dest
-    dest="$(config_get PROJECTS_HOME)/brain"
+    dest="${BRAINS_ADD_DIR:-$(config_get PROJECTS_HOME)/brain}"
     if [ -d "$dest" ]; then
         ui_note 'There is already a folder called brain here, so I will use it.'
         _brain_is_repo "$dest" || _brain_init_repo "$dest" || return 1
@@ -512,29 +513,6 @@ brain_link_step() {
             2) _brain_make_new && return 0 ;;
             3) _brain_local_only && return 0 ;;
             0) return "$SOA_BACK" ;;
-        esac
-    done
-}
-
-# Settings, Brain.
-brain_settings() {
-    local dir
-    while :; do
-        dir="$(brain_dir)"
-        printf '\n'
-        ui_note "Brain: $(config_get BRAIN_NAME)"
-        ui_note "Folder: $dir"
-        ui_note "Set to send to: $(_brain_dest_line "$dir")"
-        ui_menu 'Brain' \
-            '1|Link or make a different brain|' \
-            '2|Check my folders|adds any that are missing' \
-            '3|Make a private copy on GitHub|keeps your notes safe online' \
-            '' '0|Back|' || return 0
-        case "$UI_CHOICE" in
-            1) brain_link_step ;;
-            2) if [ -d "$dir" ]; then brain_check_folders; else ui_warn 'I cannot find your brain folder.'; fi ;;
-            3) brain_make_online_copy ;;
-            0) return 0 ;;
         esac
     done
 }

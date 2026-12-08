@@ -113,7 +113,7 @@ _proj_header() {
 _proj_tsv_read() {
     local file content
     PROJ_TSV_LINES=()
-    file="$(projects_tsv)"
+    file="$(projects_tsv)" || return 1
     if [ ! -e "$file" ] && [ ! -L "$file" ]; then return 0; fi
     [ -f "$file" ] && [ -r "$file" ] || return 1
     content="$(cat -- "$file")" || return 1
@@ -149,7 +149,7 @@ _proj_tsv_build() {
 # and only then moved over the old one; the old one stays on any failure.
 _proj_tsv_write() {
     local file tmp
-    file="$(projects_tsv)"
+    file="$(projects_tsv)" || return 1
     mkdir -p "$(dirname "$file")" || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
     _proj_tsv_build "$1" "$2" >"$tmp" || { rm -f "$tmp"; return 1; }
@@ -267,7 +267,7 @@ _code_dir_ok() {
         ui_warn 'That folder was not found. It needs to be a full path, like /home/me/Work/site.'
         return 1
     fi
-    real="$(resolve_path "$1")" && brain="$(resolve_path "$(brain_dir)")" || return 1
+    real="$(resolve_path "$1")" && brain="$(brain_canonical)" || return 1
     if path_inside "$real" "$brain"; then
         ui_warn 'That folder is your brain, or inside it. Project code has to live somewhere else.'
         return 1
@@ -285,7 +285,7 @@ _dest_for() {
         ui_warn "$(_clean1 "$dest") is a shortcut to somewhere else, so I will not use it."
         return 1
     fi
-    real="$(resolve_path "$dest")" && brain="$(resolve_path "$(brain_dir)")" || return 1
+    real="$(resolve_path "$dest")" && brain="$(brain_canonical)" || return 1
     if ! path_inside "$real" "$home" || [ "$real" = "$home" ]; then
         ui_warn 'That download folder would be outside your projects folder.'
         return 1
@@ -302,7 +302,7 @@ _dest_for() {
 _proj_find_folders() {
     local home brain path known
     home="$(config_get PROJECTS_HOME)"
-    brain="$(resolve_path "$(brain_dir)")"
+    brain="$(brain_canonical)" || return 0
     [ -d "$home" ] || return 0
     known="$(cut -f2 "$(projects_tsv)" 2>/dev/null)"
     while IFS= read -r -d '' path; do
@@ -403,7 +403,7 @@ project_brief() {
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/project.md" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
-        "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
+        "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part"
 }
 

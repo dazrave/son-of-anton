@@ -6,7 +6,6 @@ SOA_CONFIG_KEYS=(BRAIN_DIR BRAIN_NAME PROJECTS_HOME DEFAULT_AI CAREFUL PHONE_REM
 
 config_dir() { printf '%s\n' "${SOA_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/son-of-anton}"; }
 config_file() { printf '%s/config\n' "$(config_dir)"; }
-projects_tsv() { printf '%s/projects.tsv\n' "$(config_dir)"; }
 
 # Built-in default for a key (empty when none).
 config_default() {
@@ -68,24 +67,37 @@ config_get() {
 # config_set KEY VALUE. The whole read-change-write happens under the
 # "config" lock; a new file is written and moved into place.
 config_set() {
-    local key="$1" value="$2"
-    config_key_known "$key" || { printf 'Unknown setting: %s\n' "$key" >&2; return 1; }
-    config_value_ok "$key" "$value" || { printf 'That value is not allowed for %s\n' "$key" >&2; return 1; }
-    soa_with_lock config 10 _config_write "$key" "$value"
+    config_set_many "$1" "$2"
 }
 
-_config_write() {
-    local key="$1" value="$2" file tmp line
+# config_set_many KEY VALUE [KEY VALUE...]: every pair is checked first, then
+# all of them are written together under the "config" lock in one new file,
+# so a reader never sees half of a change.
+config_set_many() {
+    local i
+    [ $(($# % 2)) -eq 0 ] && [ "$#" -ge 2 ] || return 1
+    for ((i = 1; i < $#; i += 2)); do
+        config_key_known "${!i}" || { printf 'Unknown setting: %s\n' "${!i}" >&2; return 1; }
+        config_value_ok "${!i}" "${@:i+1:1}" || { printf 'That value is not allowed for %s\n' "${!i}" >&2; return 1; }
+    done
+    soa_with_lock config 10 _config_write_many "$@"
+}
+
+# Under the config lock: drop every named key, then add the new pairs.
+_config_write_many() {
+    local file tmp line i drop
     file="$(config_file)"
     mkdir -p "$(dirname "$file")" || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
     if [ -f "$file" ]; then
         while IFS= read -r line || [ -n "$line" ]; do
-            [ "${line%%=*}" = "$key" ] && continue
+            drop=0
+            for ((i = 1; i < $#; i += 2)); do [ "${line%%=*}" = "${!i}" ] && drop=1; done
+            [ "$drop" = 1 ] && continue
             printf '%s\n' "$line"
         done <"$file" >"$tmp"
     fi
-    printf '%s=%s\n' "$key" "$value" >>"$tmp"
+    for ((i = 1; i < $#; i += 2)); do printf '%s=%s\n' "${!i}" "${@:i+1:1}" >>"$tmp"; done
     mv -f "$tmp" "$file"
 }
 
@@ -96,14 +108,6 @@ slug_ok() { [[ "$1" =~ ^[a-z0-9-]+$ ]]; }
 tsv_field_ok() {
     case "$1" in *$'\t'*|*$'\n'*|*$'\r'*) return 1 ;; esac
     return 0
-}
-
-# Where the brain lives. Lane 2b links a real one; until then a local folder.
-brain_dir() {
-    local dir
-    dir="$(config_get BRAIN_DIR)"
-    [ -n "$dir" ] || dir="$(config_get PROJECTS_HOME)/brain"
-    printf '%s\n' "$dir"
 }
 
 # tsv_split LINE -> TSV_FIELDS array. Keeps empty fields (read would drop them).

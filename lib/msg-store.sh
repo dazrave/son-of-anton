@@ -44,7 +44,7 @@ _msg_folder() {
 # is printed on standard error and the status is 1.
 msg_ready() {
     local rc
-    MSG_DIR="$(brain_dir)"
+    MSG_DIR="$(brain_root)" || { msg_err 'I cannot find that brain just now, so nothing was done.'; return 1; }
     if ! declare -F _brain_dest_resolve >/dev/null || [ ! -d "$MSG_DIR" ] || ! _brain_is_repo "$MSG_DIR"; then
         msg_not_online
         return 1

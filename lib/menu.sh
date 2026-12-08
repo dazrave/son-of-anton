@@ -26,7 +26,7 @@ menu_header() {
     ui_clear
     name_load
     printf '\n'
-    ui_banner "$(config_get BRAIN_NAME)"
+    ui_banner "$(brain_name)"
     printf '\n'
     ui_say "$(ui_greeting "$(_greet_name)")"
     last="$(menu_last_time)"
@@ -40,15 +40,22 @@ menu_header() {
 
 # Draw the main menu once and read a key into UI_CHOICE. Status 1 = no input.
 menu_show() {
-    local -a helpers_row=()
+    local -a helpers_row=() brain_row=()
+    local hint='' tab=0
     declare -F helpers_menu >/dev/null && helpers_row=('6|Helpers|AIs that wait for your messages')
-    UI_MENU_BACK=0 UI_MENU_DEFAULT=1 ui_menu 'What would you like to do?' \
+    # With one brain nothing here changes. With two or more: a row and the Tab key.
+    if declare -F brains_count >/dev/null && [ "$(brains_count)" -ge 2 ]; then
+        brain_row=('B|Switch brain|go to another brain')
+        hint='Tab goes straight to the next brain.' tab=1
+    fi
+    UI_MENU_TAB="$tab" UI_MENU_HINT="$hint" UI_MENU_BACK=0 UI_MENU_DEFAULT=1 ui_menu 'What would you like to do?' \
         '1|New chat|start fresh' \
         '2|Carry on|pick up the last chat' \
         '3|Older chats|open any earlier chat' \
         '4|Work on a project|the AI reads up first' \
         '5|Pair up|a second AI checks the work' \
         "${helpers_row[@]}" \
+        "${brain_row[@]}" \
         '' \
         'S|Settings|' \
         '0|Close|'
@@ -57,12 +64,17 @@ menu_show() {
 # Run one menu choice. Status 1 means close.
 menu_dispatch() {
     case "$1" in
+        [1-6]) brains_window_check || return 0 ;;
+    esac
+    case "$1" in
         1) chat_new ;;
         2) chat_carry_on ;;
         3) chat_older ;;
         4) projects_menu ;;
         5) pair_menu ;;
         6) helpers_menu; return 0 ;;
+        B) brains_switch_screen; return 0 ;;
+        TAB) brains_switch_next; return 0 ;;
         S) settings_menu; return 0 ;;
         0) return 1 ;;
     esac
@@ -73,6 +85,7 @@ menu_dispatch() {
 
 soa_main_menu() {
     while :; do
+        brains_window_check
         menu_header
         menu_show || return 0
         menu_dispatch "$UI_CHOICE" || return 0

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Son of Anton installer for Linux, WSL (Ubuntu on Windows) and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh | bash
 #
 # Safe to run again: it only does what is still missing, and says so when
 # there is nothing to do. It works when piped from curl because it reads
@@ -21,7 +21,8 @@
 # arrays, no mapfile, no "set -u".
 #
 # Test hooks (not for people): SOA_REPO_URL, SOA_TTY, SOA_BASH, SOA_UNAME,
-# SOA_ETC (prefix for /etc), SOA_INSTALL_LOCK_WAIT.
+# SOA_ETC (prefix for /etc), SOA_INSTALL_LOCK_WAIT, SOA_CHANNEL (stable or
+# main: which line to follow; anything else means stable).
 
 set -o pipefail
 
@@ -549,13 +550,112 @@ clear_paused() {
     return "$removed"
 }
 
+# Which line to follow: only "stable" or "main"; anything else is "stable".
+channel_name() { case "${SOA_CHANNEL:-stable}" in main) printf 'main\n' ;; *) printf 'stable\n' ;; esac; }
+
+# Run a network command with a time limit where the system has one.
+net() { if have timeout; then timeout 30 "$@"; else "$@"; fi; }
+
+# A fresh copy follows "stable" when the address has it, else the default
+# line, as before. It is a full clone (not single-branch): the launcher's
+# updater then needs nothing special, because its upstream is just origin/stable.
+fresh_branch_args() {
+    BRANCH_ARGS=()
+    if [ "$(channel_name)" = main ]; then BRANCH_ARGS=(--branch main)
+    elif net git ls-remote --exit-code --heads "$SOA_REPO_URL" stable >/dev/null 2>&1; then BRANCH_ARGS=(--branch stable); fi
+}
+
+# A copy that follows "main" is moved to "stable" when that exists, but only
+# when it is safe: no hand edits, a fast-forward, the new version passes its
+# self-check first, and it is rolled back if the switched copy fails.
+follow_stable() {
+    local d="$SOA_INSTALL_DIR" stable old oldbranch tmp ok=1
+    [ "$(channel_name)" = stable ] || return 0
+    [ "$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/main ] || return 0
+    if [ "$DRY" = 1 ]; then
+        # A dry run only looks: nothing is fetched or changed.
+        net git -C "$d" ls-remote --exit-code --heads origin stable >/dev/null 2>&1 && dry "move the installed copy onto the steady releases"
+        return 0
+    fi
+    net git -C "$d" fetch --quiet origin '+refs/heads/stable:refs/remotes/origin/stable' >/dev/null 2>&1 || return 0
+    stable="$(git -C "$d" rev-parse --verify --quiet 'refs/remotes/origin/stable^{commit}')" || return 0
+    if [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
+        warn 'Not moved to the steady version: the installed copy has been edited by hand.'; return 0
+    fi
+    if ! git -C "$d" merge-base --is-ancestor HEAD "$stable" 2>/dev/null; then
+        warn 'This copy is ahead of the steady version, so it keeps following the newest changes instead.'; return 0
+    fi
+    old="$(git -C "$d" rev-parse HEAD)"
+    oldbranch="$(git -C "$d" symbolic-ref --short -q HEAD)" || oldbranch=''
+    if [ "$old" != "$stable" ]; then
+        tmp="$(mktemp -d)" || return 0
+        if git -C "$d" archive "$stable" | tar -x -C "$tmp" 2>/dev/null &&
+            env -u SOA_PROVIDERS_DIR -u SOA_EXTRA_LIB "${LAUNCH_BASH:-bash}" "$tmp/bin/soa" --selftest >/dev/null 2>&1; then ok=0; fi
+        rm -rf "$tmp"
+        if [ "$ok" -ne 0 ]; then warn 'The steady version did not pass its self-check, so nothing was changed.'; return 0; fi
+    fi
+    # Files and branch change in one step that never overwrites a file of yours.
+    if ! git -C "$d" checkout --quiet --no-overwrite-ignore -B stable --track origin/stable >/dev/null 2>&1; then
+        warn 'Some files in the installed copy are in the way, so nothing was changed.'; return 0
+    fi
+    if [ "$old" != "$stable" ] && ! env -u SOA_PROVIDERS_DIR -u SOA_EXTRA_LIB "${LAUNCH_BASH:-bash}" "$d/bin/soa" --selftest >/dev/null 2>&1; then
+        [ -z "$oldbranch" ] || git -C "$d" checkout --quiet "$oldbranch" >/dev/null 2>&1
+        git -C "$d" reset --quiet --keep "$old" >/dev/null 2>&1
+        warn 'The steady version did not work here, so I went back. Nothing was changed.'; return 0
+    fi
+    CHANGED=1
+    tick 'Son of Anton now follows the steady releases.'
+}
+
+# The same question for a dry run, which must change nothing in the copy:
+# both histories are fetched into a throwaway folder and compared there. A
+# fetch that fails is never read as "cannot update".
+copy_cannot_update_dry() {
+    local d="$SOA_INSTALL_DIR" url up tmp pid rc=1
+    url="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 1
+    up="$(git -C "$d" rev-parse --abbrev-ref '@{u}' 2>/dev/null)"
+    up="${up#origin/}"
+    tmp="$(mktemp -d)" || return 1
+    pid=''
+    # The throwaway folder goes on Ctrl-C, hang-up and terminate too.
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 130' INT
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 143' TERM
+    trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$tmp"; exit 129' HUP
+    if git init -q --bare "$tmp/r" >/dev/null 2>&1 &&
+        git --git-dir="$tmp/r" fetch -q "$d" 'HEAD:refs/heads/mine' >/dev/null 2>&1; then
+        # In the background and waited for, so a signal is acted on at once.
+        net git --git-dir="$tmp/r" fetch -q "$url" "refs/heads/$up:refs/heads/theirs" >/dev/null 2>&1 &
+        pid=$!
+        if wait "$pid"; then
+            pid=''
+            git --git-dir="$tmp/r" merge-base --is-ancestor mine theirs >/dev/null 2>&1 || rc=0
+        fi
+    fi
+    trap - INT TERM HUP
+    rm -rf "$tmp"
+    return "$rc"
+}
+
+# True when the installed copy cannot be brought up to date in place: the
+# online copy no longer contains this version (its history was rewritten),
+# or this copy has saves of its own that the online one lacks. Offline or
+# unknown counts as "no".
+copy_cannot_update() {
+    local d="$SOA_INSTALL_DIR"
+    git -C "$d" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || return 1
+    if [ "$DRY" = 1 ]; then copy_cannot_update_dry; return $?; fi
+    net git -C "$d" fetch --quiet >/dev/null 2>&1 || return 1
+    ! git -C "$d" merge-base --is-ancestor HEAD '@{u}' 2>/dev/null
+}
+
 # Download a fresh copy next to the old one, then swap (old one is moved
 # aside to a backup folder, never deleted).
 fresh_copy() {
     local d="$SOA_INSTALL_DIR" tmp backup
     tmp="$(free_name "$d" "new")"
     run mkdir -p "$(dirname "$d")" || return 1
-    if ! run git clone --quiet "$SOA_REPO_URL" "$tmp"; then
+    fresh_branch_args
+    if ! run git clone --quiet "${BRANCH_ARGS[@]}" "$SOA_REPO_URL" "$tmp"; then
         warn 'The download did not work. Please check your internet and run this again.'
         return 1
     fi
@@ -580,14 +680,21 @@ approve_move() {
 }
 
 launcher_locked() {
-    local d="$SOA_INSTALL_DIR"
+    local d="$SOA_INSTALL_DIR" healthy=0
+    STALE_COPY=0
     if launcher_healthy; then
+        healthy=1
+        if copy_cannot_update; then STALE_COPY=1; healthy=0; fi
+    fi
+    if [ "$healthy" = 1 ]; then
+        follow_stable
         if clear_paused; then CHANGED=1; tick 'The launcher is healthy. Its paused-updates flag was cleared.'
         else tick 'Son of Anton is already downloaded and healthy. It updates itself each time it starts.'; fi
         return 0
     fi
     if { [ -e "$d" ] || [ -L "$d" ]; } && ! { [ ! -L "$d" ] && dir_is_empty "$d"; }; then
-        if launcher_is_ours; then warn 'The installed copy is damaged. Fetching a fresh one.'
+        if [ "$STALE_COPY" = 1 ]; then warn 'The installed copy cannot be updated in place. Fetching a fresh one (your old one is kept, and so are your settings).'
+        elif launcher_is_ours; then warn 'The installed copy is damaged. Fetching a fresh one.'
         else approve_move || return 1; fi
     fi
     fresh_copy || return 1

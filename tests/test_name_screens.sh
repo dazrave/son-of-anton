@@ -125,12 +125,8 @@ assert_eq "$rc-$(printf '%s' "$out" | grep -c 'Your brain is not set up yet')-$(
 config_set BRAIN_DIR "$BR"
 
 t_case 'wizard: the name step sits right after the brain step and before how your AI talks'
-assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | cut -d'|' -f1 | tr '\n' ' ')" 'setup_git_name_step setup_github_step brain_link_step name_setup_step talk_setup_step setup_wizard_ai_step setup_shortcut_step '
-setup_git_name_step() { return 0; }
-setup_github_step() { return 0; }
-brain_link_step() { return 0; }
-setup_wizard_ai_step() { return 0; }
-setup_shortcut_step() { return 0; }
+assert_eq "$(printf '%s\n' "${SOA_WIZARD_STEPS[@]}" | cut -d'|' -f1 | tr '\n' ' ')" 'setup_git_name_step setup_github_step brain_link_step name_setup_step talk_setup_step setup_wizard_ai_step careful_setup_step setup_shortcut_step '
+t_stub_wizard_steps name_setup_step talk_setup_step
 new_brain 'A=1\n'
 out="$(run_limited 15 setup_wizard 2>&1 </dev/null)"; rc=$?
 t_case 'wizard: input that ends on the name step does not loop (it stops: the stopped line, exit 1, not marked done)'
@@ -143,8 +139,8 @@ assert_eq "$(printf '%s' "$out" | grep -c 'What to call it')-$(printf '%s' "$out
 t_case 'wizard: nothing was written for the name'
 assert_eq "$(dump)" "$(printf 'A=1\n<end>')"
 out="$(printf '\n\n\n\n\n' | setup_wizard 2>&1)"; rc=$?
-t_case 'wizard: the step is numbered 4 of 7'
-assert_contains "$out" 'Step 4 of 7'
+t_case 'wizard: the step is numbered 4 of 8'
+assert_contains "$out" 'Step 4 of 8'
 
 # ---- the Settings screen ------------------------------------------------------------
 new_brain 'A=1\n'

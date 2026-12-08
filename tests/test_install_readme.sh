@@ -40,9 +40,9 @@ lin="${lin%%### On a Mac*}"
 [[ "$lin" == *'**Step 1.'* && "$lin" == *'**Step 2.'* && "$lin" == *'**Step 3.'* ]] && t_ok || t_bad 'steps missing'
 
 t_case 'install lines use the public raw address'
-assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f"'
+assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f"'
 t_case 'Windows line uses the public raw address'
-assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1'
+assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1'
 t_case 'README links the public project page'
 assert_contains "$text" 'https://github.com/dazrave/son-of-anton'
 
