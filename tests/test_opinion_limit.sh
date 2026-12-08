@@ -168,4 +168,17 @@ out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2
 t_case 'control: a normal second opinion records exactly one history line'
 assert_eq "$(hist_lines)" '1'
 
+# ---- no safe place for the answer: refused, plainly, nothing asked --------------------
+: >"$T_TMP/not-a-folder"
+: >"$STUB_LOG"
+out="$(XDG_CACHE_HOME="$T_TMP/not-a-folder" soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'no cache folder: refused with a plain line'
+assert_contains "$out" 'no safe place to keep the answer'
+t_case 'no cache folder: exit status 2'
+assert_rc "$rc" 2
+t_case 'no cache folder: the second AI was not asked'
+assert_eq "$(grep -c '^BIN=' "$STUB_LOG" 2>/dev/null)" '0'
+t_case 'no cache folder: nothing was made in the root folder'
+assert_eq "$(ls /opinion-answer.* 2>/dev/null | wc -l)" '0'
+
 t_finish

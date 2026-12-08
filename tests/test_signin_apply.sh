@@ -222,4 +222,16 @@ for ai in claude codex gemini; do
     done
 done
 
+# ---- keys per set: a key saved in a set is not in the default's file (and back) ------
+signin_set_select work
+printf 'IN-THE-WORK-SET-12345678\n' | keys_set XAI_API_KEY >/dev/null 2>&1
+t_case 'keys files: the set and the default use different files'
+[ "$(keys_file)" != "$(SOA_SIGNIN_SET= keys_file)" ] && t_ok || t_bad 'the same file'
+t_case 'keys files: the default does not list the key saved in the set'
+assert_eq "$(SOA_SIGNIN_SET= keys_list | grep -c XAI_API_KEY)" '0'
+t_case 'keys files: the set does'
+assert_eq "$(keys_list | grep -c XAI_API_KEY)" '1'
+keys_remove XAI_API_KEY >/dev/null 2>&1
+signin_set_select default
+
 t_finish

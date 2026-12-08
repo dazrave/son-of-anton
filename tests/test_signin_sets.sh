@@ -120,4 +120,29 @@ assert_eq "$(routes_get gemini)" 'key'
 t_case 'keys: no key text is in the set name file or listing'
 assert_eq "$(grep -rl 'WORK-KEY-VALUE' "$root" | grep -vc '/keys$')" '0'
 
+# ---- the sign-ins folder and each set folder must be private and real ----------------
+signin_set_create tight Tight >/dev/null 2>&1
+t_case 'a set folder anybody can open is refused'
+chmod 755 "$root/tight"
+signin_set_select tight; assert_rc $? 1
+( SOA_SIGNIN_SET=tight signin_set_problem ); assert_rc $? 0
+t_case '... and not listed'
+assert_not_contains "$(signin_set_list)" 'tight'
+chmod 700 "$root/tight"
+t_case 'a private set folder is fine again'
+signin_set_select tight; assert_rc $? 0
+signin_set_select default
+t_case 'a sign-ins folder anybody can open makes every set unusable'
+chmod 755 "$root"
+( SOA_SIGNIN_SET=tight signin_set_problem ); assert_rc $? 0
+chmod 700 "$root"
+t_case 'a sign-ins folder that is a link: refused for use'
+mv "$root" "$T_TMP/real-sign-ins"; ln -s "$T_TMP/real-sign-ins" "$root"
+( SOA_SIGNIN_SET=tight signin_set_problem ); assert_rc $? 0
+t_case 'a sign-ins folder that is a link: no new set is made through it'
+signin_set_create viaLink 'Via' >/dev/null 2>&1; assert_rc $? 1
+t_case '... and nothing was made behind the link'
+assert_eq "$(ls "$T_TMP/real-sign-ins" | grep -c vialink)" '0'
+rm -f "$root"; mv "$T_TMP/real-sign-ins" "$root"
+
 t_finish

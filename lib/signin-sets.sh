@@ -37,8 +37,13 @@ signin_set_path() {
     printf '%s/%s\n' "$(signin_root)" "$1"
 }
 
-# A real folder (not a link) the person owns.
-_signin_dir_ok() { [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }
+# A real folder (not a link) the person owns and nobody else can open.
+_signin_dir_ok() {
+    local p
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
+    p="$(ls -ld -- "$1" 2>/dev/null)" || return 1
+    [[ "${p:4:6}" == '------' ]]
+}
 
 # Why SOA_SIGNIN_SET is not usable: 0 = usable or not set (the default),
 # 1 = set but not a set that exists.
@@ -46,6 +51,7 @@ signin_set_problem() {
     local id="${SOA_SIGNIN_SET:-}" dir
     [ -z "$id" ] || [ "$id" = "$SIGNIN_DEFAULT_ID" ] && return 1
     dir="$(signin_set_path "$id")" || return 0
+    _signin_dir_ok "$(signin_root)" || return 0
     _signin_dir_ok "$dir" || return 0
     return 1
 }
@@ -119,7 +125,9 @@ _signin_make_locked() {
     root="$(signin_root)"
     dir="$root/$id"
     [ -e "$dir" ] || [ -L "$dir" ] && return 3
+    [ ! -L "$root" ] || return 1
     (umask 077; mkdir -p "$root") && chmod 700 "$root" || return 1
+    _signin_dir_ok "$root" || return 1
     (umask 077; mkdir "$dir") && chmod 700 "$dir" || return 1
     _signin_name_write "$dir" "$name" || { rmdir "$dir" 2>/dev/null; return 1; }
 }
@@ -188,7 +196,7 @@ signin_ai_dir() {
     slug_ok "$2" || return 1
     set_dir="$(signin_set_path "$1")" && _signin_dir_ok "$set_dir" || return 1
     [ -d "$set_dir/$2" ] || (umask 077; mkdir "$set_dir/$2") || return 1
-    _signin_dir_ok "$set_dir/$2" || return 1
+    [ -d "$set_dir/$2" ] && [ ! -L "$set_dir/$2" ] && [ -O "$set_dir/$2" ] || return 1
     chmod 700 "$set_dir/$2" || return 1
     # Settings the AI needs in its own new folder (Codex: keep the sign-in in a file).
     if provider_has "$2" signin_prepare; then provider_call "$2" signin_prepare "$set_dir/$2" || return 1; fi
