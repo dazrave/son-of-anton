@@ -122,13 +122,21 @@ _grok_competes() {
 # non-blank character is "#". A "#" later on a line hides nothing, so a
 # trailing comment such as `model = "x"  # api_key = old` counts as competing:
 # that false alarm is deliberate, a miss is not (strings are not parsed). The
-# value is never read or shown.
+# value is never read or shown. Any non-comment line with a \u or \U escape
+# also counts (a quoted key can be spelled in escapes).
 _grok_config_has_key() {
     local file
     file="$(_grok_home)/config.toml"
     [ -e "$file" ] || return 1
     [ -s "$file" ] || return 1
-    grep -Ev '^[[:space:]]*#' "$file" 2>/dev/null | grep -Eq '(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*='
+    local live
+    live="$(grep -Ev '^[[:space:]]*#' "$file" 2>/dev/null)"
+    # A \u or \U escape can spell a quoted key ("api_key" in escapes) without
+    # the plain name appearing, and strings are not decoded here, so any such
+    # line is "cannot tell" and counts as competing.
+    case "$live" in *'\u'*|*'\U'*) return 0 ;; esac
+    printf '%s\n' "$live" | grep -Eq '(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*='
+
 }
 
 # A per-model key or an external auth command in Grok's own settings file.

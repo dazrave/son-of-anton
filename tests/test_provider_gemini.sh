@@ -437,6 +437,23 @@ starts; assert_rc $? 1
 t_case 'an empty layer file means cannot tell: refused'
 clear_layers; : >"$HOME/.gemini/settings.json"
 starts; assert_rc $? 1
+t_case 'a whitespace-only layer file means cannot tell: refused'
+clear_layers; printf '  \n\n' >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'two JSON documents in one layer file: refused'
+clear_layers; printf '{"security":{"auth":{"selectedType":"gemini-api-key"}}} {}\n' >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'a top-level array: refused'
+clear_layers; printf '[{"security":{"auth":{"selectedType":"gemini-api-key"}}}]\n' >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'a top-level string: refused'
+clear_layers; printf '"gemini-api-key"\n' >"$HOME/.gemini/settings.json"
+starts; assert_rc $? 1
+t_case 'the same checks apply to the system and project layers'
+clear_layers; printf '{} {}\n' >"$T_TMP/sys/settings.json"; starts; assert_rc $? 1
+clear_layers; printf '[]\n' >"$T_TMP/proj/.gemini/settings.json"; starts; assert_rc $? 1
+t_case 'one valid object that sets nothing is fine'
+clear_layers; printf '{}\n' >"$HOME/.gemini/settings.json"; starts; assert_rc $? 0
 t_case 'the existing route is never refused for any of this'
 routes_set gemini existing; starts; assert_rc $? 0
 clear_layers; rm -f "$XDG_CONFIG_HOME/son-of-anton/routes"

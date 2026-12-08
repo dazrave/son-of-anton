@@ -150,6 +150,8 @@ _gemini_effective_type() {
              "${1:+$1/.gemini/settings.json}" "$(_gemini_system_settings)"; do
         [ -n "$f" ] && [ -e "$f" ] || continue
         command -v jq >/dev/null 2>&1 || return 2
+        # Exactly one JSON value, and it must be an object, before reading.
+        jq -e -s 'length == 1 and (.[0] | type == "object")' "$f" >/dev/null 2>&1 || return 2
         got="$(jq -r 'if type == "object" then (.security.auth.selectedType // "" | if type == "string" then . else "?" end) else "?" end' "$f" 2>/dev/null)" || return 2
         [ -n "$got" ] || { [ -s "$f" ] || return 2; continue; }
         [ "$got" = '?' ] && return 2

@@ -424,6 +424,13 @@ api_key="x"'; starts; assert_rc $? 1
     conf 'model = "x"  # api_key = old'; starts; assert_rc $? 1
     t_case "$r route: an indented whole-line comment is not competing"
     conf '   	# api_key = "x"'; starts; assert_rc $? 0
+    t_case "$r route: an escaped quoted key (\\u0061pi_key) is cannot-tell, refused"
+    conf '[model.a]
+"\u0061pi_key" = "x"'; starts; assert_rc $? 1
+    t_case "$r route: an escaped env_key in an inline table is refused"
+    conf 'm = { "\U00000065nv_key" = "NAME" }'; starts; assert_rc $? 1
+    t_case "$r route: an escape only inside a comment is not competing"
+    conf '# "\u0061pi_key" = "x"'; starts; assert_rc $? 0
     t_case "$r route: a commented-out line is not competing"
     conf '[model.a]
 # api_key = "x"
