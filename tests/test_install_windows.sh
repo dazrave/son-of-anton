@@ -62,7 +62,7 @@ assert_contains "$(cat "$PS1")" '--setup-only'
 t_case 'a downloaded installer is checked for its end marker before it is used'
 assert_contains "$(cat "$PS1")" 'EndsWith'
 t_case 'uses the public raw address'
-assert_contains "$(cat "$PS1")" 'https://raw.githubusercontent.com/dazrave/son-of-anton/main'
+assert_contains "$(cat "$PS1")" 'https://raw.githubusercontent.com/dazrave/son-of-anton/stable'
 
 for f in "$LAUNCH" "$SETUP"; do
     t_case "$(basename "$f") has Windows (CRLF) line endings on every line"

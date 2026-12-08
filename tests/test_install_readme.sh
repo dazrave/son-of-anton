@@ -13,6 +13,16 @@ before_helper="${text%%## Setting this up with an AI helper*}"
 t_case 'README has the two-sentence introduction at the top'
 assert_contains "$(head -5 "$README")" 'friendly menu for AI helpers'
 
+t_case 'README has the early-version notice above the first heading after the title'
+top="${text%%$'\n## '*}"
+assert_contains "$top" 'An early version.'
+assert_contains "$top" 'https://github.com/dazrave/son-of-anton/issues'
+assert_contains "$top" 'most of them use stand-ins for the real AI tools and for Windows'
+assert_contains "$top" 'It has not been tried on a Mac at all.'
+assert_not_contains "$top" 'passes its automated tests'
+t_case 'README says plainly the Mac path is untested'
+assert_contains "$text" 'it has not been tested on one yet'
+
 for heading in 'Install in 3 steps' 'On Windows' 'On Linux' 'What each menu item does' 'Adding an AI' \
     'Your brain' 'Adding a project' 'Pair up: a second opinion' 'Careful mode, honestly' \
     'If something goes wrong' 'Setting this up with an AI helper'; do
@@ -30,9 +40,9 @@ lin="${lin%%### On a Mac*}"
 [[ "$lin" == *'**Step 1.'* && "$lin" == *'**Step 2.'* && "$lin" == *'**Step 3.'* ]] && t_ok || t_bad 'steps missing'
 
 t_case 'install lines use the public raw address'
-assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f"'
+assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f"'
 t_case 'Windows line uses the public raw address'
-assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1'
+assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1'
 t_case 'README links the public project page'
 assert_contains "$text" 'https://github.com/dazrave/son-of-anton'
 

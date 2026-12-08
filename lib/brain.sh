@@ -27,8 +27,9 @@ _brain_default_rel() {
 
 # Raw KEY=value from brain.conf (parsed, never sourced). First match wins.
 _brain_conf_raw() {
-    local key="$1" file line
-    file="$(brain_dir)/brain.conf"
+    local key="$1" file line root
+    root="$(brain_root)" || return 1
+    file="$root/brain.conf"
     [ -f "$file" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
@@ -59,10 +60,11 @@ _brain_template_dir() { printf '%s\n' "${SOA_BRAIN_TEMPLATE:-$SOA_ROOT/template/
 
 # May the launcher write brain/REL? Not if it leads outside the brain.
 _brain_dest_safe() {
-    local root target
+    local root target base
     _normal_rel_ok "$1" || return 1
-    root="$(resolve_path "$(brain_dir)")" || return 1
-    target="$(resolve_path "$(brain_dir)/$1")" || return 1
+    base="$(brain_root)" || return 1
+    root="$(resolve_path "$base")" || return 1
+    target="$(resolve_path "$base/$1")" || return 1
     path_inside "$target" "$root" && [ "$target" != "$root" ]
 }
 
@@ -73,7 +75,8 @@ _brain_copy_new() { ( set -o noclobber; cat -- "$1" >"$2" ) 2>/dev/null; }
 # Adds the template files that are missing; never overwrites. Counts in
 # BRAIN_ADDED and BRAIN_SKIPPED. Call under the brain lock.
 brain_scaffold() {
-    local tdir src rel dest
+    local tdir src rel dest base
+    base="$(brain_root)" || return 1
     tdir="$(_brain_template_dir)"
     BRAIN_ADDED=0
     BRAIN_SKIPPED=0
@@ -81,7 +84,7 @@ brain_scaffold() {
     [ -d "$tdir" ] || return 1
     while IFS= read -r -d '' src; do
         rel="${src#"$tdir"/}"
-        dest="$(brain_dir)/$rel"
+        dest="$base/$rel"
         if [ -e "$dest" ] || [ -L "$dest" ]; then continue; fi
         if ! _brain_dest_safe "$rel"; then BRAIN_SKIPPED=$((BRAIN_SKIPPED + 1)); continue; fi
         if mkdir -p -- "$(dirname "$dest")" && _brain_copy_new "$src" "$dest"; then
@@ -118,8 +121,9 @@ _brain_find_missing() {
 # Make the missing folders (with the starter README when it is a standard
 # one). Under the brain lock.
 _brain_make_folders() {
-    local root dir rel tdir i
-    root="$(resolve_path "$(brain_dir)")" || return 1
+    local root dir rel tdir i base
+    base="$(brain_root)" || return 1
+    root="$(resolve_path "$base")" || return 1
     tdir="$(_brain_template_dir)"
     _brain_find_missing
     BRAIN_ADDED=0
@@ -136,8 +140,9 @@ _brain_make_folders() {
 
 # Lists missing folders and adds them after a yes. 0 = all there afterwards.
 brain_check_folders() {
-    local root i key
-    root="$(resolve_path "$(brain_dir)")" || return 1
+    local root i key base
+    base="$(brain_root)" || { brain_gone_say; return 1; }
+    root="$(resolve_path "$base")" || return 1
     _brain_find_missing
     for key in "${BRAIN_UNSAFE[@]}"; do
         ui_warn "The $(_brain_default_rel "$key") folder points outside your brain, so I will leave it alone."
@@ -162,6 +167,7 @@ brain_check_folders() {
 # Is DIR the top folder of its own git repository?
 _brain_is_repo() {
     local top
+    [ -n "$1" ] || return 1   # git -C "" means "here": never
     top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
     [ "$(resolve_path "$top")" = "$(resolve_path "$1")" ]
 }
@@ -276,7 +282,7 @@ _brain_update_locked() {
 # Always returns 0 and prints only warnings. Never saves anything itself.
 brain_update_at_launch() {
     local dir
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || return 0
     [ -d "$dir" ] || return 0
     _brain_is_repo "$dir" || return 0
     soa_with_lock brain 3 _brain_update_locked "$dir"
@@ -615,7 +621,7 @@ _brain_save_round() {
 # send finished or declined); 1 = something stopped it.
 brain_save_notes() {
     local dir rc attempt
-    dir="$(brain_dir)"
+    dir="$(brain_root)" || { brain_gone_say; return 1; }
     if [ ! -d "$dir" ] || ! _brain_is_repo "$dir"; then
         ui_warn 'Your brain is not ready for saving yet. Choose Brain in Settings to link or make one.'
         return 1

@@ -27,7 +27,7 @@ pair_brief() {
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/pair.md" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
         "AI_NAME=$(provider_call "$main" label)" "SECOND_NAME=$(provider_call "$second" label)" \
-        "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
+        "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part" "ASK_FILE=handoff/ASK-$name.md" \
         "OPINION_FILE=handoff/OPINION-$name.md" "OPINION_LIMIT=$(_opinion_limit)" \
         "ASK_COMMAND=soa second-opinion --ai $second$flag --ask handoff/ASK-$name.md"
