@@ -73,6 +73,9 @@ stage_source() {
 EXPECT_SCRIPT='
 set timeout 180
 log_user 1
+# No colour codes: zypper puts them inside its own "[r/t/a/?]" prompt.
+set env(TERM) dumb
+set env(NO_COLOR) 1
 spawn {*}$argv
 expect {
     -re {\[r/t/a/\?\]} { send "a\r"; exp_continue }
