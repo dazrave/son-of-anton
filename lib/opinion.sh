@@ -173,7 +173,11 @@ _opinion_note_id() {
 
 soa_opinion_main() {
     local rc
+    signin_set_require || return 2
     _opinion_parse "$@" || return 2
+    # This process was started by the main AI: drop the other AIs' variables
+    # before anything looks at, or starts, the second one.
+    keys_scrub_foreign "$OP_AI"
     _opinion_check || return 2
     printf 'Asking %s for a second opinion. %s\n' "$(provider_call "$OP_AI" label)" \
         "$(provider_call "$OP_AI" careful_note "$(config_get CAREFUL)" second_opinion)"

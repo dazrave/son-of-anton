@@ -241,7 +241,14 @@ prov_codex_careful_note() {
 # -c mcp_servers.<id>.enabled=false. (`-c mcp_servers={}` does not work and
 # `--disable mcp` is refused.) Run in the working folder, because Codex can
 # also read add-ons from a folder's own settings.
-_codex_mcp_json() { cd "$1" 2>/dev/null || return 1; codex mcp list --json 2>/dev/null; }
+# In a non-default sign-in set the add-ons are the set's own, so it is read with
+# the set's folder (this runs in its own subshell, so the export goes no further).
+_codex_mcp_json() {
+    local h
+    cd "$1" 2>/dev/null || return 1
+    h="$(signin_value codex CODEX_HOME 2>/dev/null)" && [ -n "$h" ] && export CODEX_HOME="$h"
+    codex mcp list --json 2>/dev/null
+}
 
 # _codex_mcp_off_args CWD -> SOA_MCP_ARGS. Status 1 (with a plain message)
 # when the list cannot be read or holds a name that is not safe to pass on.
@@ -297,7 +304,11 @@ prov_codex_command() {
 # Codex chooses its own id; the launcher finds it afterwards (chat_since).
 prov_codex_new_chat_id() { printf '\n'; }
 
-_codex_sessions_dir() { printf '%s/sessions\n' "${CODEX_HOME:-$HOME/.codex}"; }
+_codex_sessions_dir() {
+    local h
+    h="$(signin_value codex CODEX_HOME 2>/dev/null)" && [ -n "$h" ] || h="${CODEX_HOME:-$HOME/.codex}"
+    printf '%s/sessions\n' "$h"
+}
 
 # Id of a session file started in WANT (empty if another folder or no id).
 _codex_chat_id_in() {
@@ -326,3 +337,10 @@ prov_codex_list_chats() {
 }
 
 prov_codex_chat_since() { prov_codex_list_chats "$1" | only_chat_since "$2"; }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Codex keeps its sign-in file, settings and chats in this folder.
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_codex_signin_vars() { printf '%s\n' CODEX_HOME; }
+prov_codex_signin_env() { abs_path_ok "${1:-}" && printf 'CODEX_HOME=%s\n' "$1"; }
+prov_codex_signin_clear() { prov_codex_ambient_key_env; }

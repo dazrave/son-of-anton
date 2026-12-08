@@ -64,7 +64,7 @@ soa_selftest() {
         trap 'rm -rf "$home"' EXIT
         trap 'exit 143' INT TERM
         export HOME="$home" TMPDIR="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state"
-        unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR
+        unset CODEX_HOME CLAUDE_CONFIG_DIR SOA_CONFIG_DIR SOA_STATE_DIR SOA_SIGNIN_SET
         _selftest_all
     )
     rc=$?

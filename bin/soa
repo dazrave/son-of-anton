@@ -98,4 +98,5 @@ if [ "$setup_only" = 1 ]; then
     exit $?
 fi
 
+signin_set_warn
 soa_start "$no_update"

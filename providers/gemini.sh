@@ -46,7 +46,12 @@ prov_gemini_installed() { command -v gemini >/dev/null 2>&1; }
 prov_gemini_install() { soa_npm_ai_install gemini @google/gemini-cli@latest Gemini; }
 prov_gemini_update() { soa_npm_ai_update gemini @google/gemini-cli@latest Gemini; }
 
-_gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
+# In a non-default sign-in set the set's folder (signin_value, lib/signin-sets.sh).
+_gemini_home() {
+    local h
+    h="$(signin_value gemini GEMINI_CLI_HOME 2>/dev/null)" && [ -n "$h" ] || h="${GEMINI_CLI_HOME:-$HOME}"
+    printf '%s/.gemini\n' "$h"
+}
 
 # Gemini has no sign-in status command (the authentication page lists none),
 # so this says only that credentials for the CHOSEN route are configured, never
@@ -268,3 +273,10 @@ prov_gemini_command() {
 prov_gemini_new_chat_id() { printf '\n'; }
 prov_gemini_list_chats() { return 0; }
 prov_gemini_chat_since() { return 0; }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Gemini makes a .gemini folder inside this one for its sign-in, settings and chats.
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_gemini_signin_vars() { printf '%s\n' GEMINI_CLI_HOME; }
+prov_gemini_signin_env() { abs_path_ok "${1:-}" && printf 'GEMINI_CLI_HOME=%s\n' "$1"; }
+prov_gemini_signin_clear() { prov_gemini_ambient_key_env; }

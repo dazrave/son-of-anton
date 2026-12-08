@@ -26,8 +26,8 @@
 
 KEYS_ENV=()
 
-keys_file() { printf '%s/keys\n' "$(config_dir)"; }
-routes_file() { printf '%s/routes\n' "$(config_dir)"; }
+keys_file() { printf '%s/keys\n' "$(signin_files_dir)"; }
+routes_file() { printf '%s/routes\n' "$(signin_files_dir)"; }
 
 # NAME is an environment variable name: upper-case letters, digits, "_".
 keys_name_ok() { [[ "$1" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]]; }
@@ -221,13 +221,50 @@ _keys_ambient_vars() {
     fi
 }
 
+# Every variable name AI declares as one of its own: its key, the variables
+# that could change its login, and its sign-in folder variables.
+_keys_own_vars() {
+    local fn
+    for fn in key_env ambient_key_env signin_vars signin_clear; do
+        provider_has "$1" "$fn" && provider_call "$1" "$fn" 2>/dev/null
+    done
+    return 0
+}
+
+# _keys_foreign_vars AI: the names that belong to OTHER AIs only (a name AI
+# also declares itself, such as a key two AIs of one company share, is kept).
+# An AI process must never receive another AI's key or sign-in folder: a second
+# opinion is started by the main AI, so it begins with the main AI's variables.
+_keys_foreign_vars() {
+    local id name
+    local -A own=()
+    while IFS= read -r name; do [ -z "$name" ] || own[$name]=1; done < <(_keys_own_vars "$1")
+    for id in "${PROVIDER_IDS[@]}"; do
+        [ "$id" = "$1" ] && continue
+        while IFS= read -r name; do
+            [ -n "$name" ] && keys_name_ok "$name" && [ -z "${own[$name]+x}" ] && printf '%s\n' "$name"
+        done < <(_keys_own_vars "$id")
+    done | sort -u
+}
+
+# keys_scrub_foreign AI: remove the other AIs' variables from THIS process.
+# For a process that exists only to start AI (`soa second-opinion`), so its
+# sign-in checks and the AI it starts never see them.
+keys_scrub_foreign() {
+    local name
+    provider_known "$1" || return 0
+    while IFS= read -r name; do unset -v "$name"; done < <(_keys_foreign_vars "$1")
+    return 0
+}
+
 # keys_run_with AI CMD [ARG...]: runs CMD and returns its status. The route
 # chosen for the AI decides what its process sees:
 #  - key: its saved key (or the key variable it already has), and none of the
 #    AI's other key variables;
 #  - account: none of the AI's key variables (a stray one in the person's shell
 #    cannot switch billing);
-#  - existing, or no route chosen: the environment untouched.
+#  - existing, or no route chosen: the environment untouched, except that the
+#    other AIs' key and sign-in folder variables are always removed.
 # Nothing is exported in the caller's shell and nothing is printed. The export
 # is a builtin, so a key is never in a process listing.
 keys_run_with() { _keys_quiet _keys_run_with "$@"; }
@@ -245,6 +282,10 @@ _keys_run_with() {
             drop+=("$var")
         done < <(_keys_ambient_vars "$ai")
     fi
+    # Always, on every route: another AI's key and sign-in folder never go on.
+    while IFS= read -r var; do
+        [ -n "$var" ] && drop+=("$var")
+    done < <(_keys_foreign_vars "$ai")
     (
         if [ "${#drop[@]}" -gt 0 ]; then
             unset "${drop[@]}" || exit 126

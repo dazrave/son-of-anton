@@ -103,6 +103,7 @@ Optional:
 | `sign_in_replaces` | | Status 0 when a sign-in attempt can sign the person out first. Add an AI then checks the real state after a failed attempt (see the A14 section). |
 | `refresh_signin` | | Re-checks a sign-in that is expensive to look at (Antigravity). Run only when a person picks that AI in Add an AI, never while a menu is drawn. |
 | `signin_unchecked` | | Status 0 when `signed_in` said yes only because the check could not be made (Antigravity's cached "unknown"). Used by `provider_state` (3.4) so screens say "not checked yet". Never means signed out. |
+| `signin_vars`, `signin_env FOLDER`, `signin_clear` | | OPTIONAL, one feature (sign-in sets, section 22). A provider that has both `signin_vars` and `signin_env` keeps a sign-in of its own per set. `signin_vars` prints the only variable names `signin_env` may set. `signin_env FOLDER` prints `NAME=value` lines (the value must be FOLDER or inside it). `signin_clear` (optional) prints variables removed in a set so no other account comes in (it defaults to nothing). A provider without the pair is "shared only". |
 | `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
 
 ### 3.2 `command` actions
@@ -298,6 +299,7 @@ spaces and unusual JSON spacing are tested.
 | `provider_has ID FN` | Status 0 if `prov_ID_FN` exists. |
 | `provider_available ID` | Status 0 unless `available` exists and fails. |
 | `provider_call ID FN [ARGS...]` | Calls it; status 2 if unknown AI or missing function; refuses gated functions for unavailable AIs (section 3.1). |
+| `signin_call ID FN ARGS...` (lib/signin-sets.sh) | `provider_call` runs `signed_in signed_in_plain signin_unchecked sign_in sign_in_methods sign_in_replaces list_chats chat_since new_chat_id` through it when `SOA_SIGNIN_SET` is set: a subshell with the set applied (section 22). With no set it is the plain call. `installed install update` never see a set. |
 | `provider_can ID CAP` | Status 0 if available and `CAP` is in `caps`. |
 | `provider_ready ID` | Installed and signed in. An Antigravity whose account check is unknown counts (it is never treated as signed out). |
 | `provider_state ID` | Prints one of `set_up`, `needs_signin`, `not_checked`, `not_installed`, `not_available`. The one source of the words on screen: "set up", "installed - needs sign-in", "installed - not checked yet". |
@@ -1076,3 +1078,37 @@ runs; a known limit, to be stated in the README).
 
 Greetings: "Good morning, Sam." names the person, not the assistant, and
 "See you soon." names nobody, so neither uses the name.
+
+## 22. Sign-in sets (lane 2j, A20: `lib/signin-sets.sh`, `docs/SIGNIN-SETS.md`)
+
+Different accounts in different places. Research and sources:
+`docs/SIGNIN-SETS.md` (Claude, Codex, Gemini and Grok are SUPPORTED; Antigravity
+and GitHub are shared).
+
+- Default set: no folder, nothing applied, nothing asked. Every existing screen
+  is unchanged. `SOA_SIGNIN_SET` unset, empty or `default` means it.
+- A set is `<config folder>/sign-ins/<id>/` (mode 700): `name` (one line,
+  cleaned by `lib/name.sh`), `keys`, `routes` (this set only), and one folder
+  per AI (`<id>/<ai>/`, mode 700). Ids are slugs, 1 to 32 characters, not
+  starting with a dash, never `default`. Links are refused.
+- `signin_set_current` prints the id or nothing. `signin_set_select ID|default`
+  sets or clears the exported `SOA_SIGNIN_SET` (for the brain wiring to call).
+  `signin_set_create ID NAME`, `signin_set_list`, `signin_set_name ID`,
+  `signin_set_rename ID NAME`, `signin_ai_dir SET AI`.
+- A set that is named but does not exist: `signin_set_warn` says so once at an
+  interactive start (default used); `signin_set_require` makes `soa
+  second-opinion` and `soa msg` refuse with status 2 and start nothing.
+- `signin_env_for AI` validates what the provider printed (name on its own
+  `signin_vars` list, shaped `[A-Z][A-Z0-9_]*`, value inside the AI's folder, no
+  `..`) and fills `SIGNIN_ENV` / `SIGNIN_CLEAR`; a bad answer refuses the start
+  ("I could not safely use that sign-in set for this AI"). `signin_apply AI`
+  exports it in the CURRENT subshell only; never call it in the launcher's own
+  shell. `signin_value AI NAME` answers a value without exporting, for provider
+  code that reads the AI's own folder from the launcher's shell.
+- Applied at: `session_run` (`_session_child`, so new, resume, carry on,
+  helpers, pair-ups and second opinions), `provider_call` for the functions
+  listed in 3.4 (sign-in checks, Add an AI's sign-in step, chat lists), and the
+  Codex add-ons check. Tool installs and updates are per tool, not per set.
+- Keys and routes: `keys_file` and `routes_file` follow the current set.
+- `signin_shared_note AI` and `signin_ai_lines` give the plain words for a
+  screen ("Gemini uses the same sign-in everywhere"); GitHub is always shared.
