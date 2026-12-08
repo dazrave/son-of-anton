@@ -176,10 +176,12 @@ if _scratch_lock_take "$N1"; then _scratch_lock_drop; t_ok; else t_bad 'lock lef
 t_case 'rule 4: a scan of running programs that shows nothing counts as in use (fail closed)'
 printf '#!/usr/bin/env bash\nexit 0\n' >"$T_TMP/bin/find"
 chmod +x "$T_TMP/bin/find"
+hash -r
 scratch_check "$root/$N1"
 rc=$?
 why="$SCRATCH_WHY"
 rm -f "$T_TMP/bin/find"
+hash -r
 if [ "$rc" -ne 0 ] && [ "$why" = 'still in use by a program' ]; then t_ok; else t_bad "rc=$rc why=$why"; fi
 
 # ---- rule 5: mount points ----------------------------------------------------
