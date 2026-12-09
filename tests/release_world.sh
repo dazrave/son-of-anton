@@ -30,8 +30,14 @@ rw_release() {
 
 # rw_launch INSTALLED [ARGS]: start the launcher once, feeding "0" (close).
 rw_launch() {
-    local dir="$1"
+    local dir="$1" cfg
     shift
+    # These tests are about updating, not first-time setup: mark it done, as it
+    # is for anyone who has used the launcher before (an input that ends mid-wizard
+    # leaves setup undone, so it would otherwise run again at every launch).
+    cfg="${SOA_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/son-of-anton}/config"
+    mkdir -p "$(dirname "$cfg")"
+    grep -q '^SETUP_DONE=' "$cfg" 2>/dev/null || printf 'SETUP_DONE=yes\n' >>"$cfg"
     T_OUT="$(printf '0' | timeout 30 "$dir/bin/soa" "$@" 2>&1)"
     T_RC=$?
 }

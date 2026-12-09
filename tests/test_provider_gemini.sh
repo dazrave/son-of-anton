@@ -38,7 +38,7 @@ assert_eq "$(provider_call gemini models | cut -d'|' -f1 | tr '\n' ' ')" ' pro f
 t_case 'second opinion model is the usual one'
 assert_eq "$(provider_call gemini opinion_model)" ''
 t_case 'process names'
-assert_eq "$(provider_call gemini process_names)" 'gemini node'
+assert_eq "$(provider_call gemini process_names)" 'gemini'
 
 # ---- careful mode
 check_args() { provider_call gemini careful_args "$1" "$2"; assert_eq "$(joined "${SOA_ARGS[@]}")" "$3"; }
@@ -184,7 +184,7 @@ t_stub npm <<'NPM'
 #!/usr/bin/env bash
 printf 'NPM'; printf ' %s' "$@"; printf '\n'
 NPM
-printf '#!/bin/sh\nexit 0\n' | t_stub node
+printf '#!/bin/sh\necho v22.0.0\n' | t_stub node
 # Core's Node helpers: installs and updates go under ~/.local (no admin rights)
 # and only for the copy that runs (see test_gemini_copy.sh for the full set).
 t_case 'install uses the official npm package, under the launcher prefix'

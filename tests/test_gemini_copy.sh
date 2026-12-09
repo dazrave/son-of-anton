@@ -11,7 +11,7 @@ ui_init
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
 for tool in bash mkdir chmod ln cp rm dirname readlink basename; do t_wrap_tool "$(command -v "$tool")" "$fake" "$tool"; done
-printf '#!/bin/sh\nexit 0\n' | t_stub_in "$fake" node
+printf '#!/bin/sh\necho v22.0.0\n' | t_stub_in "$fake" node
 t_stub_in "$fake" npm <<EOS
 #!/bin/bash
 printf '%s\n' "\$*" >>"$T_TMP/npm.log"
@@ -107,10 +107,10 @@ out="$( ( export PATH="$T_TMP/fakebin2"; SOA_ROOT="$T_TMP/none"; provider_call g
 t_case 'install: Node is offered through soa_need_node when an installer exists'
 reset
 rm -f "$fake/node.keep"; mv "$fake/node" "$fake/node.keep"
-printf '#!/bin/sh\necho "installer $*" >>"%s/gemini.log"\nexit 1\n' "$T_TMP" >"$T_TMP/install.sh"
+printf '#!/bin/sh\necho "installer $*" >>"%s/gemini.log"\ncase "$*" in *--can-help*) exit 0 ;; esac\nexit 1\n' "$T_TMP" >"$T_TMP/install.sh"
 out="$( ( PATH="$fake:$HOME/.local/bin"; SOA_ROOT="$T_TMP"; printf 'y' | provider_call gemini install ) 2>&1 )"; rc=$?
 mv "$fake/node.keep" "$fake/node"
-[ "$rc" -ne 0 ] && assert_contains "$(gemini_log)" 'installer --only node --yes' || t_bad "rc $rc out $out log $(gemini_log)"
+[ "$rc" -ne 0 ] && assert_contains "$(gemini_log)" 'installer --only node --min 20 --yes' || t_bad "rc $rc out $out log $(gemini_log)"
 
 # ---- exact package: only the launcher's own copy of THIS package is ours
 mkcopy() { # mkcopy RELATIVE_DIR: a gemini program under ~/.local/lib/node_modules/RELATIVE_DIR

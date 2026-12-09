@@ -66,6 +66,11 @@ run_snap 'list as voice' 1 soa_msg_main list
 t_case 'list: the first message is done'; assert_contains "$(printf '%s\n' "$T_OUT" | grep "$ID")" 'done'
 t_case 'list: newest first (the reply is above the first message)'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -n -e "$REPLY_ID" -e "$ID" | head -1 | grep -c "$REPLY_ID")" 1
+t_case 'list: two messages sent in the same second keep the order they arrived in'
+add_online 20250101-100000-zed-to-voice-aaaa.md $'to: voice\nfrom: zed\n\nfirst'
+add_online 20250101-100000-abe-to-voice-bbbb.md $'to: voice\nfrom: abe\n\nsecond'
+order="$(soa_msg_main list 2>/dev/null | grep -o -e 20250101-100000-abe-to-voice-bbbb -e 20250101-100000-zed-to-voice-aaaa | tr '\n' ' ')"
+assert_eq "$order" '20250101-100000-abe-to-voice-bbbb 20250101-100000-zed-to-voice-aaaa '
 t_case 'list: ...and the first message is below it, once'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -c "$ID")" 1
 t_case 'list: the reply itself is read'; assert_contains "$(printf '%s\n' "$T_OUT" | grep "$REPLY_ID")" 'read'
