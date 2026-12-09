@@ -229,6 +229,94 @@ chat 303 'no record'
 t_case 'no seen record: saved (0), and the record is made'
 assert_eq "$T_RC|$(test -f "$T_TMP/state/a/seen/303" && echo made)" '0|made'
 
+# theirs adds a SECOND copy of a line mine has once: "as often", not "at least once"
+two_chats
+printf -- '- [ ] todo\n' >>"$BA/notes/daily/a.md"
+chat 202 'one todo'
+SOA_CHAT_ID=101 on a brain_seen_set "$BA"
+printf -- '- [ ] todo\n' >>"$BA/notes/daily/a.md"
+chat 202 'second todo'
+printf -- 'hello\n- [ ] todo\nmine\n' >"$BA/notes/daily/a.md"
+chat 101 'mine'
+t_case 'repeated line: a file with one copy where the saved note has two is refused (7)'
+assert_eq "$T_RC|$(grep -c 'todo' "$BA/notes/daily/a.md")" '7|2'
+
+# a note with a NUL byte passes only when it is the saved version exactly
+two_chats
+printf 'a\0b\n' >"$BA/notes/topics/bin.md"
+chat 202 'bin'
+SOA_CHAT_ID=101 on a brain_seen_set "$BA"
+printf 'a\0c\n' >"$BA/notes/topics/bin.md"
+chat 202 'bin changed'
+printf 'a\0c\nmine\n' >"$BA/notes/topics/bin.md"
+chat 101 'bin mine'
+t_case 'NUL note: holding the newer lines plus more is still refused (7): only an exact match passes'
+assert_eq "$T_RC|$(od -An -c "$BA/notes/topics/bin.md" | tr -s ' ' | tr -d '\n')" '7| a \0 c \n'
+
+# the saved history was rewritten since the chat's seen point (the reviewer's replay)
+new_world
+confirm_place a
+export SOA_CHAT_ID=4242
+on a brain_seen_set "$BA"
+printf 'chat line\n' >>"$BA/notes/daily/a.md"
+ss 'chat'
+printf 'PERSON TEXT\n' >>"$BA/notes/daily/a.md"
+git -C "$BA" commit -qa --amend --no-edit
+git -C "$BA" push -qf origin HEAD:main 2>/dev/null
+printf 'hello\nchat line\nchat more\n' >"$BA/notes/daily/a.md"
+ss 'chat more'
+t_case 'rewritten history: an out-of-date copy is refused (7), the cause named'
+assert_eq "$T_RC" 7
+assert_contains "$T_OUT" $'Nothing was saved: the saved history was rewritten since you last read these notes:\n  notes/daily/a.md'
+t_case 'rewritten history: the person'"'"'s text stays, here and online'
+assert_contains "$(cat "$BA/notes/daily/a.md")" 'PERSON TEXT'
+assert_contains "$(online_file notes/daily/a.md)" 'PERSON TEXT'
+t_case 'rewritten history: the chat'"'"'s copy is kept and named'
+k="$(find "$(kept_root)" -path '*notes/daily/a.md' | tail -n 1)"
+assert_contains "$(cat "$k" 2>/dev/null)" 'chat more'
+assert_contains "$T_OUT" "Nothing is lost: your version of each is kept in ${k%/notes/daily/a.md}"
+printf 'chat more\n' >>"$BA/notes/daily/a.md"
+ss 'chat more'
+t_case 'rewritten history: the retry after reading again goes through with both'
+assert_eq "$T_RC|$(online_file notes/daily/a.md | tr '\n' '|')" '0|hello|chat line|PERSON TEXT|chat more|'
+unset SOA_CHAT_ID
+
+# the seen point names a save that no longer exists at all
+two_chats
+printf '%s\t%s\n' 0123456789abcdef0123456789abcdef01234567 "$BA" >"$T_TMP/state/a/seen/101"
+printf 'unseen base\n' >>"$BA/notes/daily/a.md"
+chat 101 'gone base'
+t_case 'a seen point that is gone: a changed note is refused (7), copy kept'
+assert_eq "$T_RC|$(cat "$BA/notes/daily/a.md")" '7|hello'
+assert_contains "$(cat "$(find "$(kept_root)" -path '*notes/daily/a.md' | tail -n 1)")" 'unseen base'
+printf 'unseen base\n' >>"$BA/notes/daily/a.md"
+chat 101 'gone base'
+t_case 'a seen point that is gone: the retry goes through (0)'
+assert_eq "$T_RC|$(head_note notes/daily/a.md | tail -n 1)" '0|unseen base'
+
+# a kill after the note is set and before the seen point moves: the copy is still named
+killed_after_set() {
+    two_chats
+    printf 'from two\n' >>"$BA/notes/daily/a.md"
+    chat 202 'two'
+    printf 'hello\nfrom one\n' >"$BA/notes/daily/a.md"
+    { ( brain_seen_set() { kill -s KILL "$BASHPID"; }; SOA_CHAT_ID=101 on a soa_save_main 'one' >/dev/null 2>&1 ); } 2>/dev/null
+    k="$(find "$(kept_root)" -path '*notes/daily/a.md' | tail -n 1)"
+}
+killed_after_set
+t_case 'killed after the set: the note is the saved version, the copy is kept'
+assert_eq "$(cat "$BA/notes/daily/a.md")|$(cat "$k" 2>/dev/null)" $'hello\nfrom two|hello\nfrom one'
+chat 101 'again'
+t_case 'killed after the set: the next save names the kept copy first'
+assert_contains "$T_OUT" $'Your earlier save was stopped part way. Your version of these notes is kept in '"${k%/notes/daily/a.md}"$':\n  notes/daily/a.md'
+chat 101 'again'
+t_case 'killed after the set: and only once'
+assert_not_contains "$T_OUT" 'stopped part way'
+killed_after_set
+T_OUT="$( (cd "$BA" && on a brain_seen_start 101) 2>&1)"
+t_case 'killed after the set: the chat'"'"'s start names the kept copy'
+assert_contains "$T_OUT" "Your earlier save was stopped part way. Your version of these notes is kept in ${k%/notes/daily/a.md}"
+
 # (d) nothing left to save is never "could not be saved"
 two_chats
 printf 'x\n' >>"$BA/notes/daily/a.md"
@@ -296,6 +384,32 @@ ss 'nothing really'
 t_case 'nothing left after lining up: 0, never "could not be saved", no new save'
 assert_eq "$T_RC|$(git -C "$BA" rev-list --count HEAD)|$(git -C "$BA" status --porcelain -- notes/daily/a.md)" "0|$(git -C "$BB" rev-list --count HEAD)|"
 assert_not_contains "$T_OUT" 'could not be saved'
+
+# a kill inside the step that names the file beside, or the kind of clash:
+# the join stops and is put back as before (nothing is read as "removed
+# online"), and joining again keeps both versions
+folder_clash() {
+    new_world
+    confirm_place a
+    git -C "$BB" rm -q notes/daily/a.md; mkdir -p "$BB/notes/daily/a.md"; printf 'part\n' >"$BB/notes/daily/a.md/part.md"
+    git -C "$BB" add -A; git -C "$BB" commit -qm folder; git -C "$BB" push -q origin HEAD:main
+    printf 'hello, file here\n' >"$BA/notes/daily/a.md"; git -C "$BA" commit -qam ch
+}
+killed_join_checks() {
+    t_case "$1 killed: the join stops (1), put back as before, and says so"
+    assert_eq "$T_RC|$T_OUT" '1|Stopped. Everything is back as it was.'
+    assert_eq "$(git -C "$BA" show HEAD:notes/daily/a.md)|$(test -e "$BA/.git/MERGE_HEAD" && echo open)" 'hello, file here|'
+    ss --join
+    ss 'finish'
+    t_case "$1 killed: joining again keeps both versions"
+    assert_eq "$T_RC|$(git -C "$BA" show HEAD:notes/daily/a.md)|$(git -C "$BA" show "HEAD:notes/daily/a (from GitHub, $day).md/part.md" 2>/dev/null)" '0|hello, file here|part'
+}
+folder_clash
+T_OUT="$( (_bjoin_beside() { kill -s KILL "$BASHPID"; }; on a soa_save_main --join) 2>&1)"; T_RC=$?
+killed_join_checks 'naming the file beside'
+folder_clash
+T_OUT="$( (_bjoin_kind() { kill -s KILL "$BASHPID"; }; on a soa_save_main --join) 2>&1)"; T_RC=$?
+killed_join_checks 'naming the kind of clash'
 
 # N11: a kill right after keep-both's first step (git's aside copy NAME~HEAD on disk)
 new_world

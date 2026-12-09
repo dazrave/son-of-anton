@@ -240,10 +240,13 @@ bjoin_settle() {
         _bjoin_roots "$dir" "$head" "$tip"
         for root in "${BJOIN_ROOTS[@]}"; do
             case "$root" in *$'\t'* | *$'\n'*) return 1 ;; esac
-            kind="$(_bjoin_kind "$dir" "$head" "$tip" "$root")"
+            # A step cut short must stop the join, never read as "removed".
+            kind="$(_bjoin_kind "$dir" "$head" "$tip" "$root")" || return 1
+            case "$kind" in text | binary | type | folder | gone-here | gone-online) ;; *) return 1 ;; esac
             beside=''
             if [ "$kind" != text ] && _bjoin_needs_beside "$dir" "$head" "$tip" "$root"; then
-                beside="$(_bjoin_beside "$dir" "$head" "$tip" "$root" "$day")"
+                beside="$(_bjoin_beside "$dir" "$head" "$tip" "$root" "$day")" || return 1
+                [ -n "$beside" ] || return 1
             fi
             roots+=("$root") kinds+=("$kind") besides+=("$beside")
             if [ "$kind" != text ]; then

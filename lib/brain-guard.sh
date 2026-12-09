@@ -91,6 +91,7 @@ brain_seen_start() {
     export SOA_CHAT_ID="$1"
     dir="$(brain_root)" || return 0
     [ -d "$dir" ] && _brain_is_repo "$dir" 2>/dev/null || return 0
+    brain_pending_say "$dir"
     brain_seen_set "$dir"
 }
 
@@ -204,6 +205,44 @@ _bguard_set_to_head() {
     return 1
 }
 
+# The pending notice: <brain_state_home>/pending/<chat id>, the kept folder
+# then the note names, each ending in a NUL. Written before a stale save
+# changes any note, removed once the message naming the copy is printed.
+_bguard_pending_file() {
+    [[ "${SOA_CHAT_ID:-}" =~ ^[0-9]{1,10}$ ]] || return 1
+    printf '%s/pending/%s' "$(brain_state_home "$1")" "$SOA_CHAT_ID"
+}
+brain_pending_write() {
+    local dir="$1" f tmp
+    shift
+    f="$(_bguard_pending_file "$dir")" || return 0
+    tmp="$f.tmp.$BASHPID"
+    ( umask 077; mkdir -p -- "${f%/*}" ) 2>/dev/null || return 1
+    ( umask 077; printf '%s\0' "$@" >"$tmp" ) 2>/dev/null && mv -f -- "$tmp" "$f"
+}
+brain_pending_clear() {
+    local f
+    f="$(_bguard_pending_file "$1")" || return 0
+    rm -f -- "$f" 2>/dev/null
+    return 0
+}
+_bguard_pending_line() { printf '%s\n' "$1" >&2; }
+# A save of this chat that was stopped part way: say where its copy is
+# (standard error), then forget it.
+brain_pending_say() {
+    local dir="$1" f kept p
+    local -a names=()
+    f="$(_bguard_pending_file "$dir")" || return 0
+    [ -f "$f" ] && [ ! -L "$f" ] || return 0
+    { IFS= read -r -d '' kept && while IFS= read -r -d '' p; do names+=("$p"); done; } <"$f"
+    if [ -n "$kept" ]; then
+        _bguard_pending_line "Your earlier save was stopped part way. Your version of these notes is kept in $kept:"
+        brain_join_list _bguard_pending_line '  ' "${names[@]}"
+    fi
+    rm -f -- "$f" 2>/dev/null
+    return 0
+}
+
 # Called by soa save under the lock, with BRAIN_SAVE_FILES planned. It never
 # edits a chat's file to join changes, and never joins two saves of this
 # computer. For each note this save changes that changed since the chat's
@@ -215,7 +254,7 @@ _bguard_set_to_head() {
 # After that one re-read, the chat's next save is case (a): nothing loops.
 _bsave_stale_check() {
     local dir="$1" f seen sdir head p cause
-    local -a stale=() s_here=() s_gh=() s_other=()
+    local -a stale=() s_here=() s_gh=() s_other=() s_rw=()
     local -A changed=()
     f="$(_bguard_seen_file)" || return 0
     [ -f "$f" ] || return 0
@@ -223,9 +262,18 @@ _bsave_stale_check() {
     [ "$sdir" = "$dir" ] || return 0
     head="$(brain_git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" || return 0
     [ "$seen" != "$head" ] || return 0
-    brain_git -C "$dir" merge-base --is-ancestor "$seen" "$head" 2>/dev/null || { brain_seen_set "$dir" "$head"; return 0; }
-    while IFS= read -r -d '' p; do changed["$p"]=1; done \
-        < <(brain_git -C "$dir" diff --name-only -z --no-renames "$seen" "$head" -- 2>/dev/null)
+    if ! brain_git -C "$dir" merge-base --is-ancestor "$seen" "$head" 2>/dev/null; then
+        # The seen point is gone or no longer in the history (a rewritten
+        # save): the base is unknown, and an unknown base is never "not
+        # stale". Every planned note that differs from the saved one is 7.
+        for p in "${BRAIN_SAVE_FILES[@]}"; do
+            _bguard_same_as_head "$dir" "$p" && continue
+            stale+=("$p") s_rw+=("$p")
+        done
+    else
+        while IFS= read -r -d '' p; do changed["$p"]=1; done \
+            < <(brain_git -C "$dir" diff --name-only -z --no-renames "$seen" "$head" -- 2>/dev/null)
+    fi
     for p in "${BRAIN_SAVE_FILES[@]}"; do
         [ -n "${changed[$p]+x}" ] || continue
         _bguard_reflects "$dir" "$seen" "$p" && continue
@@ -236,6 +284,12 @@ _bsave_stale_check() {
     [ "${#stale[@]}" -gt 0 ] || return 0
     if ! brain_keep_copy "$dir" "${stale[@]}"; then
         _bsave_err 'Nothing was saved: some notes changed since you last read them, and a copy of your version could not be kept. Tell the person.'
+        return 1
+    fi
+    # Before any note changes: a record of where the copy is, so a kill
+    # before the message below still has it said by the next save.
+    if [ -n "$BRAIN_KEPT_DIR" ] && ! brain_pending_write "$dir" "$BRAIN_KEPT_DIR" "${BRAIN_KEPT_FILES[@]}"; then
+        _bsave_err 'Nothing was saved: some notes changed since you last read them. Your version of each is kept in '"$BRAIN_KEPT_DIR"', and your notes were left as they are. Tell the person.'
         return 1
     fi
     for p in "${stale[@]}"; do
@@ -258,8 +312,13 @@ _bsave_stale_check() {
         _bsave_err 'Nothing was saved: these notes were changed by another save since you last read them:'
         brain_join_list _bsave_note '' "${s_other[@]}"
     fi
+    if [ "${#s_rw[@]}" -gt 0 ]; then
+        _bsave_err 'Nothing was saved: the saved history was rewritten since you last read these notes:'
+        brain_join_list _bsave_note '' "${s_rw[@]}"
+    fi
     [ -z "$BRAIN_KEPT_DIR" ] || _bsave_err "Nothing is lost: your version of each is kept in $BRAIN_KEPT_DIR"
     _bsave_err 'Read it again, make your change again, then run soa save again.'
+    brain_pending_clear "$dir"
     return 7
 }
 
@@ -281,6 +340,9 @@ brain_tidy_leftovers() {
     done
     for f in "$g"/info/attributes.soa.*; do
         [[ "${f##*/}" =~ ^attributes\.soa\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"
+    done
+    for f in "$(brain_state_home "$dir")"/pending/*.tmp.*; do
+        [[ "${f##*/}" =~ ^[0-9]+\.tmp\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"
     done
     for f in "$(state_dir)"/seen/*.tmp.*; do
         [[ "${f##*/}" =~ ^[0-9]+\.tmp\.[0-9]+$ ]] && [ -f "$f" ] && [ ! -L "$f" ] && _bguard_old "$f" && rm -f -- "$f"

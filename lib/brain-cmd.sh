@@ -87,6 +87,7 @@ _bsave_save_locked() {
     brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
     _bsave_say_recovered
+    brain_pending_say "$dir"
     if brain_join_chat_open "$dir"; then
         _bsave_finish_join "$dir" || return $?
         BSAVE_FINISHED=1

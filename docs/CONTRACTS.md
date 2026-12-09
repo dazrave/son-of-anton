@@ -1552,6 +1552,10 @@ to run again after a kill at any point: before changing anything it writes a
 plan (`soa-join-plan` in the git folder: the two saves, then `KIND<TAB>ROOT<TAB>BESIDE`
 per note), and a later run for the same saves works from the plan and from
 the index and disk, writing the same names (never a second file beside).
+A step of the plan that is cut short (the kind of clash, or the name of the
+file beside) stops the join before the plan is written; an empty or unknown
+answer is never read as "removed online". The stop is the usual one, put
+back as before only when proved.
 Copies of edited files go to a kept folder first. git's aside copies of a
 note in question (`NAME~HEAD`, `NAME~MERGE_HEAD`, `NAME~<save>`, in the
 index or the folder) are named in the plan (`aside` lines) when it is
@@ -1589,12 +1593,26 @@ chat's file and never joins two saves of this computer:
   part of the line): every line theirs ADDED is in mine at least as often as
   in theirs, and every line theirs REMOVED is in mine at most as often as in
   theirs. The file is saved exactly as written. A note with a NUL byte
-  passes only when mine is theirs exactly.
+  passes only when mine is theirs exactly. Accepted limit: lines are
+  compared as a multiset, so where theirs only reordered lines an
+  out-of-date copy passes and undoes the reorder (no text is lost, only the
+  order).
+- an unknown base is never "not stale": when the remembered save is gone or
+  is no longer in the history (a save amended or rewritten and sent with
+  force), every planned note whose file differs from the saved one is case
+  (b), with the cause `Nothing was saved: the saved history was rewritten
+  since you last read these notes:`. A note identical to the saved one is
+  simply nothing to save.
 - (b) otherwise: nothing is saved, status 7, in this order: the chat's
   version is copied to a kept folder and the copy checked; then the note is
   set to theirs exactly (written to a new file beside it and renamed over
   it, or removed if theirs has none); then the remembered save moves to
-  now. The chat's next save, after it reads the note again and makes its
+  now. Between the copy and the first change a pending notice is written
+  (`<brain_state_home>/pending/<chat id>`: the kept folder, then the note
+  names, each ending in a NUL), and it is removed only after the message
+  below is printed. If a kill comes in between, the next `soa save` or start
+  of that chat prints `Your earlier save was stopped part way. Your version
+  of these notes is kept in <folder>:` and the names first, then removes it. The chat's next save, after it reads the note again and makes its
   change again, is case (a), so a removal or a correction goes through on
   the second try. The heading names the cause, per note, from where the
   saves that touched it came: `Nothing was saved: another chat (or Save my
@@ -1618,7 +1636,7 @@ save.`), never "could not be saved".
 **Leftovers** (`brain_tidy_leftovers`, under the lock at the start of every
 join, save and settings change): `.brain.conf.XXXXXX` in the brain,
 `soa-conf.XXXXXX` and `info/attributes.soa.N` in the git folder, and
-`<state>/seen/N.tmp.N`; only names of exactly those shapes, and only ones
+`<state>/seen/N.tmp.N` and `<brain_state_home>/pending/N.tmp.N`; only names of exactly those shapes, and only ones
 older than a minute (a younger one may be being written right now by a
 writer without the brain lock, such as a chat starting).
 
