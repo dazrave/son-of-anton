@@ -31,10 +31,31 @@
 prov_gemini_label() { printf 'Gemini\n'; }
 prov_gemini_about() { printf 'Gemini by Google (business licence or paid key)\n'; }
 prov_gemini_caps() { printf 'new carry_on careful\n'; }
-# The tool runs inside node, so its process shows as "node".
-prov_gemini_process_names() { printf 'gemini node\n'; }
+# The tool runs inside node, so its process shows as "node". A bare "node"
+# would count every Node program in the brain (a docs server, an editor's
+# helper) as an AI, so node counts only when one word of its command line ENDS
+# with one of these (a folder name alone never matches):
+#   /bin/gemini  the program npm, nvm, linuxbrew or the launcher put on PATH
+#                ("node /.../bin/gemini"); every package version.
+#   /@google/gemini-cli/dist/index.js     the entry file of the older packages
+#                (seen in an install from Feb 2026), when started through a shim
+#                that runs the real file (volta, pnpm) instead of the link.
+#   /@google/gemini-cli/bundle/gemini.js  the entry file now ("bin" of
+#                @google/gemini-cli 0.72.1 per `npm view @google/gemini-cli bin`).
+# One rule per line: NAME, a tab, then the ending.
+prov_gemini_process_names() { printf 'gemini\n'; }
+prov_gemini_process_rules() { printf 'node\t/bin/gemini\nnode\t/@google/gemini-cli/dist/index.js\nnode\t/@google/gemini-cli/bundle/gemini.js\n'; }
 
-prov_gemini_installed() { command -v gemini >/dev/null 2>&1; }
+# The least Node this AI runs on, from the engines field the package publishes
+# (npm view @google/gemini-cli engines, read 8 Dec 2026): node >=20.
+prov_gemini_node_min() { printf '20\n'; }
+
+# Installed = found, and when it is the launcher's own npm copy, Node is new
+# enough for it: an AI whose Node is too old is never counted as set up.
+prov_gemini_installed() { command -v gemini >/dev/null 2>&1 && soa_npm_ai_node_ok gemini @google/gemini-cli; }
+# Status 0 = the launcher's own copy is there but its Node is too old or missing:
+# its own state ("installed, needs a newer Node"), not "not installed".
+prov_gemini_node_problem() { command -v gemini >/dev/null 2>&1 && ! soa_npm_ai_node_ok gemini @google/gemini-cli; }
 
 # Official npm package (https://github.com/google-gemini/gemini-cli README):
 #   npm install -g @google/gemini-cli

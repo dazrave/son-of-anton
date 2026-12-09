@@ -278,6 +278,13 @@ assert_eq "$(provider_call codex list_chats "$brain" | cut -f3)" 'Tidy "notes"'
 t_case 'codex finds the one chat made after a time'
 assert_eq "$(provider_call codex chat_since "$brain" 0)" "$U1"
 
+# A file with a raw NUL (cut off or zero-filled after a crash) must give its title and no bash warning.
+jq -nc '{type:"session_meta",payload:{id:"nul",cwd:"/x"}}' >"$sdir/rollout-3.jsonl"
+printf '\0\n' >>"$sdir/rollout-3.jsonl"
+printf '%s\n' '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Hello there"}]}}' >>"$sdir/rollout-3.jsonl"
+t_case 'codex title: a NUL byte in the file gives the title and no "ignored null byte" warning'
+assert_eq "$(_codex_chat_title "$sdir/rollout-3.jsonl" 2>&1)" 'Hello there'
+
 t_case 'without jq, older chats explain what to do'
 t_only_stubs claude codex nojq
 assert_contains "$(provider_call claude list_chats "$brain" 2>&1)" 'Please run the Son of Anton installer again'

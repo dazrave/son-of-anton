@@ -323,8 +323,9 @@ _msg_cmd_list() {
     [ "$rc" -eq 0 ] || { msg_sync_say "$rc"; return 1; }
     msg_load || { msg_err 'I could not read the messages just now. Please try again.'; return 1; }
     if [ "${#MSG_IDS[@]}" -eq 0 ]; then printf 'No messages yet.\n'; return 0; fi
-    for ((i = ${#MSG_IDS[@]} - 1; i >= 0 && n < limit; i--, n++)); do
-        id="${MSG_IDS[i]}"
+    msg_ids_by_arrival
+    for ((i = ${#MSG_ORDER[@]} - 1; i >= 0 && n < limit; i--, n++)); do
+        id="${MSG_ORDER[i]}"
         text="$(msg_text "${MSG_FILE["$id.md"]}")" || text=''
         msg_parse "$text"
         msg_state_of "$id"

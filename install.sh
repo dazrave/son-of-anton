@@ -32,7 +32,7 @@ SOA_BIN_DIR="$HOME/.local/bin"
 SOA_PATH_MARK='# added by Son of Anton'
 STEP_TOTAL=5
 
-DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY=''
+DRY=0 ASSUME_YES=0 NO_START=0 SETUP_ONLY=0 CHECK=0 ONLY='' NODE_MIN='' CAN_HELP=0
 END_MARK='--installer-complete'
 GH_RPM_REPO='https://cli.github.com/packages/rpm/gh-cli.repo'
 CHANGED=0 HAVE_TTY=0
@@ -367,7 +367,7 @@ gh_apt() {
 # dnf, as in the guide (DNF5 and DNF4 differ in how the repo is added). No -y:
 # the system asks the person itself.
 gh_dnf() {
-    local dnf5=0
+    local dnf5=0 ver
     say "Your system will ask you to confirm, and may ask you to accept GitHub's key. That is expected."
     if [ "$DRY" = 1 ]; then
         # Nothing is run in a dry run, not even asking dnf which version it is.
@@ -378,7 +378,10 @@ gh_dnf() {
         dry "then:            sudo dnf install gh"
         return 0
     fi
-    dnf --version 2>/dev/null | head -1 | grep -qi dnf5 && dnf5=1
+    # Read the whole answer first: "dnf --version | head -1" under pipefail can
+    # come out as a broken pipe (dnf5 prints several lines), which read as "not dnf5".
+    ver="$(dnf --version 2>/dev/null)"
+    case "${ver%%$'\n'*}" in *[Dd][Nn][Ff]5*) dnf5=1 ;; esac
     if [ "$dnf5" = 1 ]; then
         gh_step dnf install dnf5-plugins || return 1
         gh_step dnf config-manager addrepo "--from-repofile=$GH_RPM_REPO" || return 1
@@ -827,16 +830,76 @@ health_check() {
 # ---- only Node ---------------------------------------------------------------
 
 # For the launcher: "install.sh --only node". Asks first, safe to repeat.
+# With "--min N" an older Node does not count: it is installed or updated the
+# same way, and then checked, so "Node is installed" is never said for a Node
+# that is too old for the AI that asked.
+node_fits_min() {
+    local v
+    [ -n "${NODE_MIN:-}" ] || return 0
+    v="$(node --version 2>/dev/null)" || return 1
+    [[ "$v" =~ ^v?([0-9]+)\.[0-9]+ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_MIN" ]
+}
+
+# The main version of Node the package manager would install (no password, no
+# installing: only its own "what is on offer" question). Empty when it cannot
+# be told (an unknown manager, no answer): then nothing is ruled out.
+node_candidate_major() {
+    local raw='' pat='' best='' l v
+    case "${PKG:-}" in
+        # Every question is answered from what is already on disk (no network),
+        # asks for the CANDIDATE (not the installed copy), and is time limited.
+        # The whole answer is read first and then looked at here, so no reader
+        # closes a pipe early (this runs under pipefail).
+        apt-get) raw="$(node_probe apt-cache policy nodejs)" || true; pat='^ *Candidate: *' ;;
+        dnf) raw="$(node_probe dnf -C -q info --available nodejs)" || true; pat='^Version *: *' ;;
+        zypper) raw="$(node_probe zypper --non-interactive --no-refresh info nodejs)" || true; pat='^Version *: *' ;;
+        pacman) raw="$(node_probe pacman -Si nodejs)" || true; pat='^Version *: *' ;;
+        *) return 0 ;;
+    esac
+    # dnf may list several versions on offer (not newest first): the HIGHEST
+    # major counts, because the question is whether the package manager can
+    # give a Node new enough. A leading epoch ("2:18.19") is not the version.
+    while IFS= read -r l; do
+        [[ "$l" =~ $pat ]] || continue
+        l="${l#"${BASH_REMATCH[0]}"}"
+        [[ "$l" =~ ^[0-9]+:(.*)$ ]] && l="${BASH_REMATCH[1]}"
+        [[ "$l" =~ ^([0-9]+)\. ]] || continue
+        v="${BASH_REMATCH[1]}"
+        if [ -z "$best" ] || [ "$v" -gt "$best" ]; then best="$v"; fi
+    done <<<"$raw"
+    [ -n "$best" ] || return 0
+    printf '%s\n' "$best"
+}
+
+# node_probe COMMAND...: one package-manager question, 20 seconds at most (when
+# `timeout` exists; a Mac may not have it). Its errors are not shown.
+node_probe() {
+    if have timeout; then timeout 20 "$@" 2>/dev/null </dev/null; else "$@" 2>/dev/null </dev/null; fi
+}
+
+# With --min: is the package manager's Node new enough to be worth a password?
+# Says so plainly and returns 1 when it is known to be too old.
+node_route_can_help() {
+    local cand
+    [ -n "${NODE_MIN:-}" ] || return 0
+    cand="$(node_candidate_major)"
+    [ -n "$cand" ] && [ "$cand" -lt "$NODE_MIN" ] || return 0
+    warn "Your package manager only has Node $cand, and this AI needs Node $NODE_MIN or newer."
+    say 'Get a newer Node from https://nodejs.org (or with a tool such as nvm), open a new window, then try again.'
+    return 1
+}
+
 only_node() {
     STEP_TOTAL=2
     progress 1 'Looking around'
     detect_pkg
-    if have node && have npm; then
+    if have node && have npm && node_fits_min; then
         tick 'Node and npm are already installed.'
         ensure_path || return 1
         return 0
     fi
     [ -n "$PKG" ] || { MISSING_REQUIRED=(node); no_pkg_message; return 1; }
+    node_route_can_help || return 1
     MISSING_REQUIRED=(node)
     printf '\n'
     say 'Some AIs need Node (a program that runs them). It will be installed with'
@@ -845,6 +908,11 @@ only_node() {
     progress 2 'Installing Node'
     install_required || { warn 'Installing Node did not work.'; return 1; }
     [ "$DRY" = 1 ] || { have node && have npm; } || { warn 'Node is still missing after installing.'; return 1; }
+    [ "$DRY" = 1 ] || node_fits_min || {
+        warn "Your package manager only has an older Node than this AI needs (Node $NODE_MIN or newer)."
+        say 'Get a newer Node from https://nodejs.org (or with a tool such as nvm), open a new window, then try again.'
+        return 1
+    }
     tick 'Node is installed.'
     ensure_path
 }
@@ -861,6 +929,10 @@ parse_args() {
             --no-start) NO_START=1 ;;
             --setup-only) SETUP_ONLY=1 ;;
             --check) CHECK=1 ;;
+            --can-help) CAN_HELP=1 ;;
+            --min)
+                [[ "${1:-}" =~ ^[0-9]+$ ]] || { printf '%s\n' '--min needs a whole number, such as 20.' >&2; exit 2; }
+                NODE_MIN="$1"; shift ;;
             --only)
                 [ "${1:-}" = node ] || { printf 'Unknown value for --only (only "node" is known).\n' >&2; exit 2; }
                 ONLY=node; shift ;;
@@ -906,14 +978,16 @@ step_look() {
 }
 
 start_soa() {
-    local bin
+    local bin help
     bin="$SOA_BIN_DIR/soa"
     [ "$LINK_OK" = 1 ] || bin="$(link_target)"
     if [ "$HAVE_TTY" = 1 ]; then
         printf '\n'
         say 'Opening Son of Anton...'
-        if [ "$SETUP_ONLY" = 1 ] && "$bin" --help 2>/dev/null | grep -q -- '--setup-only'; then
-            exec "$bin" --setup-only <&3 3<&-
+        if [ "$SETUP_ONLY" = 1 ]; then
+            # The whole help is read first: "| grep -q" under pipefail can read as a broken pipe.
+            help="$("$bin" --help 2>/dev/null)"
+            [[ $help == *--setup-only* ]] && exec "$bin" --setup-only <&3 3<&-
         fi
         [ "$SETUP_ONLY" = 1 ] && note 'When the menu appears, choose 0 (Close) to finish.'
         exec "$bin" <&3 3<&-
@@ -948,6 +1022,8 @@ main() {
     parse_args "$@"
     setup_look
     open_tty
+    # A question, not an install: no banner, nothing but the plain answer.
+    if [ "$ONLY" = node ] && [ "$CAN_HELP" = 1 ]; then detect_pkg; node_route_can_help; exit $?; fi
     printf '\n  %sSon of Anton: installer%s\n' "$C_GREEN" "$C_OFF"
     if [ "$CHECK" = 1 ]; then health_check; exit $?; fi
     if [ "$ONLY" = node ]; then only_node || exit 1; exit 0; fi
