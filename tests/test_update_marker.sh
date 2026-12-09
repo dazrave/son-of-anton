@@ -122,13 +122,14 @@ t_case 'when the AI update ends, the marker is gone'
 t_wait_for test ! -e "$marker" && t_ok || t_bad 'still there'
 
 # ---- the updater is stopped part way: the update goes on, and so does the marker
+started="$T_TMP/started"
+export STUB_UPDATE_STARTED="$started"
 for sig in HUP TERM; do
-    rm -f "$hold" "$(_tools_stamp)" "$marker"
+    rm -f "$hold" "$(_tools_stamp)" "$marker" "$started"
     tools_update_background
     updater=$!
-    t_wait_for test -s "$marker"
-    # Wait until the marker names the process that runs the update (not the updater).
-    t_wait_for bash -c "IFS=\$'\t' read -r _ p _ <'$marker'; [ \"\$p\" != '$updater' ]"
+    # The update says "I am running" (and is marked by then): only now stop the updater.
+    t_wait_for test -s "$started"
     kill -"$sig" "$updater"
     t_wait_for bash -c "! kill -0 $updater 2>/dev/null"
     t_case "updater stopped with $sig: the AI update is still running, so its marker is still true"
@@ -142,6 +143,57 @@ for sig in HUP TERM; do
     assert_eq "$(elapsed update_wait_for claude)" 0
     rm -f "$hold" "$marker"
 done
+
+# Wait until nothing of an earlier run still holds the `tools` lock.
+quiet() { local _; for _ in $(seq 150); do soa_with_lock tools 0 true >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
+
+# ---- the EARLIEST moment: TERM or HUP right after the updater starts, 20 times.
+# Whatever the timing: a running update always has a live marker.
+bad=''
+for i in $(seq 20); do
+    rm -f "$hold" "$(_tools_stamp)" "$marker" "$started"
+    tools_update_background
+    updater=$!
+    if [ $((i % 2)) = 0 ]; then kill -TERM "$updater"; else kill -HUP "$updater"; fi
+    for _ in $(seq 25); do
+        if [ -s "$started" ] && kill -0 "$(cat "$started" 2>/dev/null)" 2>/dev/null && ! _update_marker_live claude; then
+            bad+=" run$i"; break
+        fi
+        sleep 0.06
+    done
+    : >"$hold"
+    t_wait_for bash -c "! kill -0 $updater 2>/dev/null"
+    quiet
+done
+t_case 'the updater stopped at the earliest moment (20 runs): a running update was never unmarked'
+[ -z "$bad" ] && t_ok || t_bad "unmarked while running:$bad"
+
+# ---- the same with every marker write made slow, stopping at every point of the
+# hand-over (before the first write, between the writes, after them)
+source <(declare -f update_mark_set | sed '1s/update_mark_set/_real_update_mark_set/')
+update_mark_set() { sleep 0.4; _real_update_mark_set "$@"; }
+bad=''
+for i in $(seq 0 11); do
+    rm -f "$hold" "$(_tools_stamp)" "$marker" "$started"
+    tools_update_background
+    updater=$!
+    sleep "$(printf '0.%02d' $((i * 9)))"
+    kill -TERM "$updater"
+    for _ in $(seq 30); do
+        if [ -s "$started" ] && kill -0 "$(cat "$started" 2>/dev/null)" 2>/dev/null && ! _update_marker_live claude; then
+            bad+=" run$i"; break
+        fi
+        sleep 0.05
+    done
+    : >"$hold"
+    quiet
+done
+t_case 'stopped at every point of a slow hand-over: a running update was never unmarked'
+[ -z "$bad" ] && t_ok || t_bad "unmarked while running:$bad"
+source <(declare -f _real_update_mark_set | sed '1s/_real_//')
+unset -f _real_update_mark_set
+rm -f "$hold" "$marker"
+unset STUB_UPDATE_STARTED
 
 # ---- Settings, "Update now" marks the AI too
 rm -f "$hold" "$(_tools_stamp)" "$marker"
