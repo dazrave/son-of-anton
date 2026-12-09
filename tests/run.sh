@@ -714,11 +714,13 @@ while IFS= read -r t; do
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }
-    # A file is only trusted if it says how it ended: a summary line from t_finish, no
+    # A file is only trusted if it says how it ended: its own summary line from t_finish (the last
+    # summary line of its output, named after the file), no
     # FAIL or "not ok" line, whatever its exit status (a non-zero exit already fails). A file that never calls t_finish
     # would otherwise exit 0 with failing checks.
-    if [ "$rc" -eq 0 ] && ! grep -qaE '^[^ ]+: [0-9]+ passed, [0-9]+ failed$' <<<"$out"; then
-        echo "FAIL guard: $(basename "$t") printed no summary line (it ended without calling t_finish), so its result cannot be trusted"
+    last_summary="$(grep -aE '^[^ ]+: [0-9]+ passed, [0-9]+ failed$' <<<"$out" | tail -1)"
+    if [ "$rc" -eq 0 ] && [[ "$last_summary" != "$(basename "$t"): "* ]]; then
+        echo "FAIL guard: $(basename "$t") printed no summary line of its own as its last one (it ended without calling t_finish), so its result cannot be trusted"
         total_fail=$((total_fail + 1))
     fi
     notok="$(grep -acE '^not ok' <<<"$out")"

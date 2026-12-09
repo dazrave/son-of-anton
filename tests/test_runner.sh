@@ -67,6 +67,9 @@ fx_run() {
     (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
         SOA_GUARD_CHECKOUT="${FX_CO:-$decoy_co}" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
 }
+# The fork-loop fixture text, shared by the fixtures that start one: LOOP_ROUNDS rounds
+# of 0.2 s (default 300, about 60 s), so a loop nobody stops still ends by itself.
+FORKLOOP='( exec >/dev/null 2>&1; n=0; while [ "$n" -lt "${LOOP_ROUNDS:-300}" ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done )'
 # fx_raw NAME BODY: a test file written exactly as given (no t_finish added).
 fx_raw() { printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/helpers.sh"\n%s\n' "$2" >"$fx/tests/test_$1.sh"; }
 fx_reset() { rm -f "$fx"/tests/test_*.sh; }
@@ -470,29 +473,33 @@ fx_reset; fx_test detached '( setsid sleep 46 </dev/null >/dev/null 2>&1 & )'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'left a process'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case 'guard: a forked writer loop left by a killed test file is named and stopped, and its folder does not come back'
-fx_reset; fx_test forkloop '( exec >/dev/null 2>&1; n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done ) & kill -KILL $$'
+fx_reset; fx_test forkloop "$FORKLOOP"' & kill -KILL $$'
 out="$(fx_run)"; rc=$?
 loop_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_forkloop.sh left a process running in its sandbox: \([0-9]*\) bash.*/\1/p' | head -1)"
 sleep 2
 if [ -n "$loop_pid" ] && ! kill -0 "$loop_pid" 2>/dev/null && [ "$(left)" = 0 ]; then t_ok; else t_bad "pid [$loop_pid] left: $(find "$given" -mindepth 1 | head -3): $out"; fi
 t_case 'helpers: a forked subshell of a test file ending does not stop the test file own background job or remove its sandbox'
-fx_reset; fx_test forkedsub 'sleep 30 & bg=$!; ( _t_cleanup_all ); if ! kill -0 "$bg" 2>/dev/null; then t_bad "background job was stopped by a forked subshell"; fi; [ -d "$T_TMP" ] || t_bad "sandbox removed by a forked subshell"; kill "$bg" 2>/dev/null; wait "$bg" 2>/dev/null'
+fx_reset; fx_test forkedsub 'sleep 30 & bg=$!; ( _t_cleanup_all; t_cleanup ); if ! kill -0 "$bg" 2>/dev/null; then t_bad "background job was stopped by a forked subshell"; fi; [ -d "$T_TMP" ] || t_bad "sandbox removed by a forked subshell"; kill "$bg" 2>/dev/null; wait "$bg" 2>/dev/null'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'FAIL'* ]] && t_ok || t_bad "rc $rc: $out"
-t_case 'guard: a fork loop fixture dies on its own even when the whole run is killed with SIGKILL (70 s later none survives)'
-# The fixture loop is bounded (60 s), so nothing outlives a killed outer run by more than that.
-fx_reset; fx_raw killedloop 't_sandbox; ( exec >/dev/null 2>&1; n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done ) & : >"$READY"; sleep 62'
+t_case 'guard: the fork loop of a killed run ends by itself within seconds (round count bound), with no clean-up running'
+# 10 rounds (2 s). The runner and then the fixture's own shell are killed with SIGKILL, so no
+# clean-up can stop the loop; only its own bound can.
+fx_reset; fx_raw killedloop "t_sandbox; $FORKLOOP & echo \$\$ >\"\$READY\"; wait"
 rm -f "$T_TMP/ready2"
-env -C "$fx" READY="$T_TMP/ready2" SOA_GUARD_OVERRIDE_OK=1 TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+env -C "$fx" LOOP_ROUNDS=10 READY="$T_TMP/ready2" SOA_GUARD_OVERRIDE_OK=1 TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
     SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/kl.out" 2>&1 </dev/null &
 kl_pid=$!
 t_wait_for test -s "$T_TMP/ready2"
 kill -KILL "$kl_pid" 2>/dev/null; wait "$kl_pid" 2>/dev/null
-sleep 70
+kill -KILL "$(cat "$T_TMP/ready2")" 2>/dev/null
+sleep 0.5
+kl_alive="$(pgrep -f "$fx/tests/test_killedloop.sh" | tr '\n' ' ')"
+sleep 5
 kl_left="$(pgrep -f "$fx/tests/test_killedloop.sh" | tr '\n' ' ')"
-# Whatever survived is stopped by pid before the test ends, so this test leaks nothing itself.
+# Whatever survived is stopped by pid, so this test leaks nothing itself.
 for p in $kl_left; do kill -KILL "$p" 2>/dev/null; done
-[ -z "$kl_left" ] && t_ok || t_bad "still running after 70 s: $kl_left"
+[ -n "$kl_alive" ] && [ -z "$kl_left" ] && t_ok || t_bad "alive just after: [$kl_alive], still running 5 s later: [$kl_left]"
 t_case 'guard: a leftover that holds the test output open does not hang the runner'
 fx_reset; fx_test holdout 'setsid sleep 40 & kill -KILL $$'
 hold_start=$SECONDS
@@ -540,6 +547,10 @@ t_case 'runner: a test file that prints a not ok line is reported as failed'
 fx_reset; fx_raw notok 'echo "not ok 1 - broken"; echo "test_notok.sh: 1 passed, 0 failed"'
 out="$(fx_run)"; rc=$?
 [ "$rc" -ne 0 ] && [[ "$out" == *'test_notok.sh printed 1 "not ok"'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'runner: a foreign summary line from another file does not stand in for the file own summary'
+fx_reset; fx_raw foreign 'echo "test_other.sh: 3 passed, 0 failed"; exit 0'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'test_foreign.sh printed no summary line of its own'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case 'runner: a test file that calls t_finish and passes is not blamed'
 fx_reset; fx_raw fine 't_sandbox; t_case x; t_ok; t_finish'
 out="$(fx_run)"; rc=$?
@@ -600,7 +611,7 @@ t_case 'helpers: a test file that is killed stops its own background writers, an
 cat >"$T_TMP/killed.sh" <<'EOS'
 source "$1/helpers.sh"
 t_sandbox
-for i in 1 2 3; do ( while :; do mkdir -p "$HOME/w"; : >"$HOME/w/f$i"; sleep 0.1; done ) & done
+for i in 1 2 3; do ( n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/f$i"; sleep 0.1; n=$((n + 1)); done ) & done
 echo ready >"$2"
 wait
 EOS

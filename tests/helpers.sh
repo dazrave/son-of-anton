@@ -211,7 +211,8 @@ _t_reap_jobs() {
     return 0
 }
 
-t_cleanup() { _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
+# A forked subshell never cleans up (it would stop the test's own jobs and remove its sandbox).
+t_cleanup() { [ "$BASHPID" = "$_T_OWNER_PID" ] || return 0; _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
 
 # Every sandbox this test file made goes when the file ends, however it ends.
 # Only the test's own shell removes sandboxes: a background subshell that is
@@ -466,7 +467,8 @@ t_run_keys() {
 t_stub_log() { cat "$STUB_LOG"; }
 
 t_finish() {
-    _t_reap_jobs sweep
+    # The token sweep is left to the exit clean-up (_t_cleanup_all), which runs right after.
+    _t_reap_jobs
     _t_rm_sandbox "${T_TMP:-}"
     printf '%s: %d passed, %d failed\n' "${0##*/}" "$T_PASS" "$T_FAIL"
     [ "$T_FAIL" -eq 0 ]
