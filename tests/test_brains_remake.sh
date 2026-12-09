@@ -193,15 +193,73 @@ t_case 'a make that fails: the next try makes it fresh'
 start '\n\n\n1'
 assert_eq "$(real_brain "$HOME/Work/my-brain")|$(leftovers)" 'real|1'
 
-# a leftover attempt from a hard kill is cleared at the next attempt, only when old
+# a leftover attempt from a hard kill is cleared at the next attempt, only when it is
+# exactly ours (the exact folder shape AND the marker file) and over a minute old
 fresh; make_local
 rm -rf "${HOME:?}/Work/my-brain"
-mkdir "$HOME/Work/my-brain.soa-new.old111" "$HOME/Work/my-brain.soa-new.new222"
-touch -d '10 minutes ago' "$HOME/Work/my-brain.soa-new.old111"
+W="$HOME/Work"
+mkdir "$W/my-brain.soa-new.Ab12Cd" "$W/my-brain.soa-new.backup" "$W/my-brain.soa-new.Zz99Yy" "$W/my-brain.soa-new.Qq11Ww"
+printf 'tok\n' >"$W/my-brain.soa-new.Zz99Yy/soa-attempt"      # ours, old: removed
+printf 'tok\n' >"$W/my-brain.soa-new.Qq11Ww/soa-attempt"      # ours, but new: kept
+printf 'mine\n' >"$W/my-brain.soa-new.backup/notes.txt"
+for d in Ab12Cd backup Zz99Yy; do touch -d '10 minutes ago' "$W/my-brain.soa-new.$d"; done
 start '\n\n\n1'
-t_case 'a leftover attempt older than a minute is removed; a fresh one is left alone'
-assert_eq "$([ -e "$HOME/Work/my-brain.soa-new.old111" ] && echo kept)|$([ -e "$HOME/Work/my-brain.soa-new.new222" ] && echo kept)" '|kept'
-rm -rf "${HOME:?}/Work/my-brain.soa-new.new222"
+t_case 'sweep: a person'"'"'s NAME.soa-new.backup and an unmarked NAME.soa-new.Ab12Cd (both old) survive'
+assert_eq "$([ -e "$W/my-brain.soa-new.backup/notes.txt" ] && echo kept)|$([ -d "$W/my-brain.soa-new.Ab12Cd" ] && echo kept)" 'kept|kept'
+t_case 'sweep: an old attempt with the marker is removed; a new one is left alone'
+assert_eq "$([ -e "$W/my-brain.soa-new.Zz99Yy" ] && echo kept)|$([ -e "$W/my-brain.soa-new.Qq11Ww" ] && echo kept)" '|kept'
+rm -rf "${W:?}"/my-brain.soa-new.*
+
+# ---- the real path is never moved into, replaced or removed unless it is proven ours
+# A folder appears at the real path just before the rename (the test hook).
+for T in 1 0; do
+    for shape in empty file; do
+        fresh; make_local
+        rm -rf "${HOME:?}/Work/my-brain"
+        list_before="$(cat "$(brains_file)")"; dir_before="$(config_get BRAIN_DIR)"
+        _BRAIN_MV_T=$T
+        _brain_before_rename() { mkdir -p "$1"; [ "$shape" = file ] && printf 'mine\n' >"$1/mine.txt"; return 0; }
+        MV_CALLS=0; mv() { MV_CALLS=$((MV_CALLS + 1)); command mv "$@"; }
+        start '\n\n\n1'
+        unset -f mv
+        eval '_brain_before_rename() { :; }'
+        unset _BRAIN_MV_T
+        t_case "folder appears before the rename ($shape, mv -T=$T): in the way, the person's folder is untouched, nothing of ours inside"
+        assert_eq "$(find "$W/my-brain" -mindepth 1 | sed "s|^$W/my-brain/||" | sort | tr '\n' ' ')|$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|$(find "$W" -maxdepth 1 -name '*soa-new*' | wc -l | tr -d ' ')" "$([ "$shape" = file ] && echo 'mine.txt ')|$list_before|$dir_before|0"
+        assert_contains "$T_OUT" 'Something is in the way'
+        assert_not_contains "$T_OUT" 'I made a fresh one'
+        t_case "folder appears before the rename ($shape, mv -T=$T): the move is never even tried"
+        assert_eq "$MV_CALLS" 0
+        rm -rf "${W:?}/my-brain"
+    done
+done
+
+# The list refuses the brain after it was placed: only the placed brain goes.
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"
+list_before="$(cat "$(brains_file)")"
+real_adopt="$(declare -f brains_adopt)"
+brains_adopt() { return 1; }
+start '\n\n\n1'
+eval "$real_adopt"
+t_case 'the list refuses after the rename: the placed brain is removed, the list is unchanged'
+assert_eq "$([ -e "$W/my-brain" ] && echo left)|$(cat "$(brains_file)")|$(find "$W" -maxdepth 1 -name '*soa-new*' | wc -l | tr -d ' ')" "|$list_before|0"
+# ... the same, with a person's folder at the real path by then (a race): nothing of theirs goes
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"
+brains_adopt() { rm -rf "$W/my-brain"; mkdir "$W/my-brain"; printf 'mine\n' >"$W/my-brain/mine.txt"; return 1; }
+start '\n\n\n1'
+eval "$real_adopt"
+t_case 'the list refuses and a person'"'"'s folder is at the real path: nothing of theirs is removed, and it says so'
+assert_eq "$(cat "$W/my-brain/mine.txt" 2>/dev/null)" mine
+assert_contains "$T_OUT" 'not the one I made'
+rm -rf "${W:?}/my-brain"
+# a successful attempt leaves no proof file behind
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"
+start '\n\n\n1'
+t_case 'success: the proof file is gone from the brain, and nothing was saved in its notes history'
+assert_eq "$([ -e "$W/my-brain/.git/soa-attempt" ] && echo left)|$(git -C "$W/my-brain" ls-files -- '*soa-attempt*')" '|'
 
 # ---- a folder that is not a real brain (a killed download leaves only .git) -------
 fresh; make_local
