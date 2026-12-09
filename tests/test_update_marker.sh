@@ -21,7 +21,14 @@ stop_owner() { kill "$OWNER" 2>/dev/null; wait "$OWNER" 2>/dev/null; return 0; }
 write_marker() { # write_marker AI PID
     printf '%s\t%s\t%s\n' "$1" "$2" "$(_proc_start "$2")" >"$marker"
 }
-elapsed() { local t0=$SECONDS; "$@" >/dev/null 2>&1; echo $((SECONDS - t0)); }
+# elapsed CMD...: the whole seconds the command really took (a sub-second clock,
+# so a call that straddles a clock-second boundary still counts as 0). It proves
+# "this call did not wait": a real wait lasts a full second or more.
+_now_ms() { if [ -n "${EPOCHREALTIME:-}" ]; then local t="${EPOCHREALTIME/[.,]/}"; echo $((10#${t:0:${#t}-3})); else echo $(( $(date +%s%N) / 1000000 )); fi; }
+elapsed() { local t0; t0="$(_now_ms)"; "$@" >/dev/null 2>&1; echo $(( ($(_now_ms) - t0) / 1000 )); }
+
+# Wait until nothing of an earlier run still holds the `tools` lock.
+quiet() { local _; for _ in $(seq 150); do soa_with_lock tools 0 true >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 
 t_case 'no marker: no wait at all'
 assert_eq "$(elapsed update_wait_for claude)" 0
@@ -120,16 +127,21 @@ _update_marker_live claude && t_ok || t_bad 'not live'
 : >"$hold"
 t_case 'when the AI update ends, the marker is gone'
 t_wait_for test ! -e "$marker" && t_ok || t_bad 'still there'
+t_case 'after a normal update ends, the tools lock is free within about 2 s'
+lock_free=0
+for _ in $(seq 10); do soa_with_lock tools 0 true >/dev/null 2>&1 && { lock_free=1; break; }; sleep 0.2; done
+[ "$lock_free" = 1 ] && t_ok || t_bad 'the tools lock is still held 2 s after the update ended'
 
 # ---- the updater is stopped part way: the update goes on, and so does the marker
 started="$T_TMP/started"
+quiet || t_bad 'the tools lock was never let go'
 export STUB_UPDATE_STARTED="$started"
 for sig in HUP TERM; do
     rm -f "$hold" "$(_tools_stamp)" "$marker" "$started"
     tools_update_background
     updater=$!
     # The update says "I am running" (and is marked by then): only now stop the updater.
-    t_wait_for test -s "$started"
+    t_wait_for test -s "$started" || t_bad 'the update never started (tools lock busy?)'
     kill -"$sig" "$updater"
     t_wait_for bash -c "! kill -0 $updater 2>/dev/null"
     t_case "updater stopped with $sig: the AI update is still running, so its marker is still true"
@@ -141,11 +153,9 @@ for sig in HUP TERM; do
     t_case "updater stopped with $sig: when the update ends, the marker is dead and nothing waits"
     t_wait_for bash -c "IFS=\$'\t' read -r _ p _ <'$marker'; ! kill -0 \"\$p\" 2>/dev/null"
     assert_eq "$(elapsed update_wait_for claude)" 0
+    quiet || t_bad 'the tools lock was never let go'
     rm -f "$hold" "$marker"
 done
-
-# Wait until nothing of an earlier run still holds the `tools` lock.
-quiet() { local _; for _ in $(seq 150); do soa_with_lock tools 0 true >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 
 # ---- the EARLIEST moment: TERM or HUP right after the updater starts, 20 times.
 # Whatever the timing: a running update always has a live marker.
@@ -163,7 +173,7 @@ for i in $(seq 20); do
     done
     : >"$hold"
     t_wait_for bash -c "! kill -0 $updater 2>/dev/null"
-    quiet
+    quiet || t_bad 'the tools lock was never let go'
 done
 t_case 'the updater stopped at the earliest moment (20 runs): a running update was never unmarked'
 [ -z "$bad" ] && t_ok || t_bad "unmarked while running:$bad"
@@ -186,7 +196,7 @@ for i in $(seq 0 11); do
         sleep 0.05
     done
     : >"$hold"
-    quiet
+    quiet || t_bad 'the tools lock was never let go'
 done
 t_case 'stopped at every point of a slow hand-over: a running update was never unmarked'
 [ -z "$bad" ] && t_ok || t_bad "unmarked while running:$bad"
@@ -196,6 +206,7 @@ rm -f "$hold" "$marker"
 unset STUB_UPDATE_STARTED
 
 # ---- Settings, "Update now" marks the AI too
+quiet || t_bad 'the tools lock was never let go'
 rm -f "$hold" "$(_tools_stamp)" "$marker"
 ( tools_update_now >/dev/null 2>&1 ) &
 NOW=$!
@@ -206,4 +217,4 @@ _update_marker_live claude && t_ok || t_bad 'no marker'
 wait "$NOW"
 t_case 'and the marker is dead when it ends'
 assert_eq "$(elapsed update_wait_for claude)" 0
-t_cleanup
+t_finish

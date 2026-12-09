@@ -3,11 +3,15 @@
 # command for the chosen AI, and running it inside the brain folder.
 #
 # History file (state dir, history.tsv), one chat per line, tab separated:
-#   entry_id started(epoch) brain ai project role chat_id model
+#   entry_id started(epoch) brain ai project role chat_id model signin_set
 # entry_id is unique per line; brain is the brain's full path with links
 # resolved; project is a slug or empty; role is solo, pair (the main AI in
 # a pair-up) or second (a second opinion);
 # chat_id and model may be empty (not known yet / the AI's usual model).
+# signin_set is the sign-in set the chat was started in (empty = this computer's
+# own sign-ins). The column is written ONLY when a set is in use: a line for
+# the default sign-ins has exactly 8 columns, as it always had. Lines without it
+# count as the default. Chats are only offered again in the set they came from.
 
 SOA_ROLES=(solo pair second)
 SOA_BRAIN_LOCK_WAIT="${SOA_BRAIN_LOCK_WAIT:-30}"
@@ -33,9 +37,10 @@ _history_append() { printf '%s\n' "$1" >>"$(history_file)"; }
 # history_add STARTED AI PROJECT ROLE CHAT_ID MODEL -> prints the entry id.
 # The current brain is recorded with it.
 history_add() {
-    local started="$1" ai="$2" project="$3" role="$4" chat_id="$5" model="$6" f brain id
+    local started="$1" ai="$2" project="$3" role="$4" chat_id="$5" model="$6" f brain id set
     brain="$(brain_canonical)" || return 1
-    for f in "$@" "$brain"; do tsv_field_ok "$f" || { printf 'History field holds a tab or line break\n' >&2; return 1; }; done
+    set="$(signin_set_current)"
+    for f in "$@" "$brain" "$set"; do tsv_field_ok "$f" || { printf 'History field holds a tab or line break\n' >&2; return 1; }; done
     if ! [[ "$started" =~ ^[0-9]+$ ]] || ! slug_ok "$ai" || ! _role_ok "$role"; then
         printf 'Bad history entry\n' >&2
         return 1
@@ -44,7 +49,7 @@ history_add() {
     mkdir -p "$(state_dir)" || return 1
     id="$(new_uuid)"
     soa_with_lock history 10 _history_append \
-        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model")" || return 1
+        "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$id" "$started" "$brain" "$ai" "$project" "$role" "$chat_id" "$model")${set:+$'\t'$set}" || return 1
     printf '%s\n' "$id"
 }
 
@@ -57,9 +62,9 @@ history_last() {
     brain="$(brain_canonical)" || return 0
     # Values go in through the environment: awk -v would turn a backslash in
     # a folder name into an escape. A second opinion is never "the last chat".
-    SOA_H_BRAIN="$brain" SOA_H_AI="$ai" SOA_H_PR="$project" awk -F '\t' '
-        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; pr = ENVIRON["SOA_H_PR"] }
-        $6 != "second" && $3 == b && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
+    SOA_H_BRAIN="$brain" SOA_H_AI="$ai" SOA_H_PR="$project" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; pr = ENVIRON["SOA_H_PR"]; st = ENVIRON["SOA_H_SET"] }
+        $6 != "second" && $3 == b && $9 == st && (ai == "" || $4 == ai) && (pr == "" || (pr == "-" && $5 == "") || $5 == pr) { print }
     ' "$file" | sort -t $'\t' -k2,2n -s | tail -n 1
 }
 
@@ -70,10 +75,20 @@ history_second_since() {
     file="$(history_file)"
     [ -f "$file" ] || return 0
     brain="$(brain_canonical)" || return 0
-    SOA_H_BRAIN="$brain" SOA_H_AI="$1" SOA_H_SINCE="$2" awk -F '\t' '
-        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; t = ENVIRON["SOA_H_SINCE"] + 0 }
-        $6 == "second" && $3 == b && $4 == ai && $5 == "" && $2 + 0 >= t { print }
+    SOA_H_BRAIN="$brain" SOA_H_AI="$1" SOA_H_SINCE="$2" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        BEGIN { b = ENVIRON["SOA_H_BRAIN"]; ai = ENVIRON["SOA_H_AI"]; t = ENVIRON["SOA_H_SINCE"] + 0; st = ENVIRON["SOA_H_SET"] }
+        $6 == "second" && $3 == b && $9 == st && $4 == ai && $5 == "" && $2 + 0 >= t { print }
     ' "$file"
+}
+
+# history_in_other_set CHAT_ID: status 0 when that chat is recorded under a
+# sign-in set other than the current one (it must not be opened here).
+history_in_other_set() {
+    local file
+    file="$(history_file)"
+    [ -f "$file" ] && [ -n "$1" ] || return 1
+    [ -n "$(SOA_H_ID="$1" SOA_H_SET="$(signin_set_current)" awk -F '\t' '
+        $7 == ENVIRON["SOA_H_ID"] && $9 != ENVIRON["SOA_H_SET"] { print "x"; exit }' "$file")" ]
 }
 
 _history_set_locked() {
@@ -91,6 +106,20 @@ _history_set_locked() {
 history_set_chat_id() {
     tsv_field_ok "$2" && [ -n "$1" ] || return 1
     soa_with_lock history 10 _history_set_locked "$1" "$2"
+}
+
+_history_drop_locked() {
+    local entry="$1" file tmp
+    file="$(history_file)"
+    [ -f "$file" ] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    SOA_H_ENTRY="$entry" awk -F '\t' '$1 != ENVIRON["SOA_H_ENTRY"] { print }' "$file" >"$tmp" && mv -f "$tmp" "$file"
+}
+
+# history_drop ENTRY_ID: take back an entry for a run that never started.
+history_drop() {
+    [ -n "$1" ] || return 1
+    soa_with_lock history 10 _history_drop_locked "$1"
 }
 
 # brief_render FILE KEY=VALUE... : replace {{KEY}} with VALUE, literally, in
@@ -166,6 +195,13 @@ _session_build_say() {
 # a brain update never pulls between its check and this record), then start.
 _session_child() {
     local ai="$1" stdin_file="$2" stdout_file="$3"
+    # A non-default sign-in set is applied here, in this chat's own process
+    # only. If the AI cannot be named, nothing starts (never the default).
+    signin_set_require || exit 2
+    if [ -n "$(signin_set_current)" ]; then
+        [ -n "$SOA_CMD_AI" ] && signin_apply "$SOA_CMD_AI" || exit 1
+        signin_start_gate "$SOA_CMD_AI" "$SOA_CMD_CWD" || exit 2
+    fi
     if ! soa_with_lock brain "$SOA_BRAIN_LOCK_WAIT" chat_register "$BASHPID" "$SOA_CMD_CWD" "$ai"; then
         ui_warn 'Your brain is being updated just now. Please try again in a moment.'
         exit 75
@@ -177,12 +213,39 @@ _session_child() {
     declare -F scratch_enter >/dev/null && scratch_enter "$ai" "$SOA_CMD_CWD"
     [ -z "$stdin_file" ] || exec <"$stdin_file"
     [ -z "$stdout_file" ] || exec >"$stdout_file"
-    # A saved key (if any) is added by the keys lane; core never touches it.
-    if declare -F keys_run_with >/dev/null; then
-        keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
-        exit $?
-    fi
-    exec "${SOA_CMD[@]}"
+    # The AI is started as a child of this process, which keeps the launcher's
+    # own locks (the chat's test folder) and releases them when the AI ends. The
+    # AI itself inherits no launcher descriptor: a helper it leaves running, even
+    # in a new session, can then never keep a lock open.
+    local rc
+    trap ':' INT
+    (
+        trap - INT
+        _close_inherited_fds
+        # A saved key (if any) is added by the keys lane; core never touches it.
+        if declare -F keys_run_with >/dev/null; then
+            keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
+            exit $?
+        fi
+        exec "${SOA_CMD[@]}"
+    )
+    rc=$?
+    exit "$rc"
+}
+
+# Close every inherited descriptor above 2 (the launcher's lock files and the
+# like) in THIS process, so what it starts next does not hold them. Bash's own
+# script descriptor (255) is left alone. No eval: bash closes the number held
+# in a variable written as {name}>&- .
+_close_inherited_fds() {
+    local f n
+    for f in /dev/fd/* /proc/self/fd/*; do
+        n="${f##*/}"
+        [[ "$n" =~ ^[0-9]+$ ]] || continue
+        [ "$n" -gt 2 ] && [ "$n" -ne 255 ] || continue
+        { command exec {n}>&-; } 2>/dev/null || true
+    done
+    return 0
 }
 
 # session_run [STDIN_FILE] [STDOUT_FILE]: run SOA_CMD from SOA_CMD_CWD in the

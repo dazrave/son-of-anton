@@ -476,6 +476,7 @@ msg_helpers_read() {
 
 soa_msg_main() {
     local cmd="${1:-}"
+    signin_set_require || return 2
     [ "$#" -eq 0 ] || shift
     case "$cmd" in
         send|wait|check|take|reply|list|tidy) ;;

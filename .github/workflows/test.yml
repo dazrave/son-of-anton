@@ -39,3 +39,7 @@ jobs:
         env:
           SOA_TEST_WINDOWS: "1"
         run: bash tests/test_install_windows.sh
+      - name: Run the Windows path, restart and launcher checks
+        env:
+          SOA_TEST_WINDOWS: "1"
+        run: bash tests/test_install_windows_wsl.sh

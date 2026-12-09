@@ -109,6 +109,7 @@ Optional:
 | `sign_in_replaces` | | Status 0 when a sign-in attempt can sign the person out first. Add an AI then checks the real state after a failed attempt (see the A14 section). |
 | `refresh_signin` | | Re-checks a sign-in that is expensive to look at (Antigravity). Run only when a person picks that AI in Add an AI, never while a menu is drawn. |
 | `signin_unchecked` | | Status 0 when `signed_in` said yes only because the check could not be made (Antigravity's cached "unknown"). Used by `provider_state` (3.4) so screens say "not checked yet". Never means signed out. |
+| `signin_vars`, `signin_env FOLDER`, `signin_clear` | | OPTIONAL, one feature (sign-in sets, section 24). A provider that has both `signin_vars` and `signin_env` keeps a sign-in of its own per set. `signin_vars` prints the only variable names `signin_env` may set. `signin_env FOLDER` prints `NAME=value` lines (the value must be FOLDER or inside it). `signin_clear` (optional) prints variables removed in a set so no other account comes in (it defaults to nothing). A provider without the pair is "shared only". |
 | `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
 
 ### 3.2 `command` actions
@@ -304,6 +305,7 @@ spaces and unusual JSON spacing are tested.
 | `provider_has ID FN` | Status 0 if `prov_ID_FN` exists. |
 | `provider_available ID` | Status 0 unless `available` exists and fails. |
 | `provider_call ID FN [ARGS...]` | Calls it; status 2 if unknown AI or missing function; refuses gated functions for unavailable AIs (section 3.1). |
+| `signin_call ID FN ARGS...` (lib/signin-sets.sh) | `provider_call` runs `signed_in signed_in_plain signin_unchecked sign_in sign_in_methods sign_in_replaces list_chats chat_since new_chat_id` through it when `SOA_SIGNIN_SET` is set: a subshell with the set applied (section 24). With no set it is the plain call. `installed install update` never see a set. |
 | `provider_can ID CAP` | Status 0 if available and `CAP` is in `caps`. |
 | `provider_ready ID` | Installed and signed in. An Antigravity whose account check is unknown counts (it is never treated as signed out). |
 | `provider_state ID` | Prints one of `set_up`, `needs_signin`, `not_checked`, `needs_node`, `not_installed`, `not_available`. The one source of the words on screen: "set up", "installed - needs sign-in", "installed - not checked yet". |
@@ -401,8 +403,23 @@ History file `state_dir/history.tsv`, one chat per line, tab separated, no
 header:
 
 ```
-entry_id  started(epoch)  brain  ai  project  role  chat_id  model
+entry_id  started(epoch)  brain  ai  project  role  chat_id  model  signin_set
 ```
+
+`signin_set` (column 9, added by lane 2j) is the id of the sign-in set the chat
+was started in. It is written ONLY when a set is in use: a line for this
+computer's own sign-ins has exactly 8 columns, byte for byte as before, with no
+trailing tab. A missing column 9 counts as the default (an awk read of `$9`
+gives empty). Every reader after the merge with more-than-one-brain
+(`history_last`, `history_second_since`, `history_in_other_set`,
+`_history_set_locked`, `_history_drop_locked`, and the split-field readers in
+`chats.sh` and `menu.sh`, which use fields 1 to 8) handles both 8 and 9
+columns. It is the only change to the format from this lane, so it merges with
+any other change that adds a field at the end. `history_last`,
+`history_second_since` (and so "Carry on" and "Last time") only see lines of
+the current set; `_chat_go resume` refuses an id that the history records under
+another set (`history_in_other_set`), and Older chats come from the AI's own
+list, which is per set already.
 
 `entry_id` is a unique uuid per line; `brain` is the brain's full path with
 links resolved (`brain_canonical`); `project` is a slug or empty (a plain
@@ -413,9 +430,10 @@ known yet; `model` empty = usual model. All writes happen under lock
 
 | Function | Does |
 |---|---|
-| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain added) after checking every field; prints the new entry id. Status 1 if refused. |
+| `history_add STARTED AI PROJECT ROLE CHAT_ID MODEL` | appends (current brain and current sign-in set added) after checking every field; prints the new entry id. Status 1 if refused. |
 | `history_last [AI] [PROJECT]` | newest matching line **for the current brain only** and **never a second opinion** (role `second`); `PROJECT` = `-` means "no project". "Carry on" and "Last time" use it. Values reach `awk` through the environment (`ENVIRON`), never `awk -v`, so a backslash in a folder name is kept as it is. |
 | `history_second_since AI STARTED` | the `second` lines for the current brain and AI with no project, started at or after `STARTED`. Used by Carry on. |
+| `history_drop ENTRY_ID` | takes an entry back (a run that never started: second opinion refused because the brain was busy). |
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`), odd (`{{@}}`) or malformed placeholders (a span holding another opener, like `{{odd {{A}}}}`) stay exactly as written, their contents never rescanned, with no error output; the first of a repeated key wins. |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. When the AI refuses, its own stderr message is shown once (first line a warning, further lines notes) and status 1 is returned; with no message of its own "Could not start that chat." is shown. Callers (`_chat_go`, `_project_chat_go`) only `return 1`, so a person never sees two stacked messages, and nothing is recorded in the history for a refused start. |
@@ -433,6 +451,52 @@ known yet; `model` empty = usual model. All writes happen under lock
 
 ### 7.1 `soa second-opinion` (`lib/opinion.sh`)
 
+The AI inherits no launcher descriptor (round 3, R1): `_session_child` starts
+the AI as a CHILD of the chat's own process (which keeps the launcher's locks,
+for example the chat's test folder, and releases them when the AI ends) and
+closes every inherited descriptor above 2 in that child first
+(`_close_inherited_fds`, no `eval`: `{n}>&-`). A helper the AI leaves in a new
+session therefore cannot hold the `second` lock, or any lock, open. Waits for a
+lock use `_opinion_with_lock` (short steps) and the Codex add-ons check runs in
+the shell itself, so a signal during either acts within about a second (S8).
+After a successful run only a group whose leader is really gone is stopped
+(`_kill_group_if_gone`); a live process under that number is never signalled.
+
+Stopping (review round 2, B1): when the second AI's main process ends, on
+success as well as on time-out and signals, `run_limited` (with
+`SOA_LIMITED_REAP=1`) stops its WHOLE process group (TERM, a short grace, KILL)
+before the `second` lock is released, so a helper it left running (an add-on
+server, a background shell) can never keep the lock open. The timer is frozen,
+its `sleep` ended and then the timer itself killed, in that order
+(`_stop_watcher`), so there is no race with the group stop. Lock functions are
+not changed.
+
+One limit means one limit (S6): `OP_DEADLINE` is computed once; the wait for
+the `second` lock, both `brain` waits, the Codex add-ons check
+(`SOA_PROBE_LIMIT`), the AI's run and the kill grace all draw on what is left.
+The AI needs at least `SOA_OPINION_MIN_RUN` seconds (20, or half of a limit
+under 40); if less would remain it is not started and the busy line is given.
+The whole command returns within `SOA_OPINION_LIMIT` plus about 3 seconds. The
+answer is never started without a safe cache folder: "I have no safe place to
+keep the answer while it is written. Nothing was asked." (status 2).
+`briefs/pair.md` says to run it in the foreground and wait; INT is only
+handled when the command is not started as a background job (a background job
+ignores INT), TERM and HUP always.
+
+Time limit and clean-up (review D7): the whole command, waiting for another
+opinion included, has one limit, `SOA_OPINION_LIMIT` seconds (default 110;
+only a whole number from 5 to 1800 is accepted, anything else means 110). The
+second AI runs under `run_limited`, so on time-out its whole process group is
+stopped. The command then prints exactly "The second AI did not answer in
+time. Carry on without it, or ask again with a shorter question." and exits 124;
+nothing is saved. TERM, INT and HUP stop the second AI's group, remove the
+working files and the running-chat record, release the lock and exit 143, 130
+or 129 (SIGKILL cannot be caught). `briefs/pair.md` tells the main AI the limit
+(`{{OPINION_LIMIT}}`) and what that line means. Inside a sign-in set only
+(section 24.2), the other AIs' key and sign-in folder variables are removed from
+this process (`keys_scrub_foreign`, review D6) and by `keys_run_with`; with no
+set nothing is removed.
+
 ```
 soa second-opinion --ai ID [--project SLUG-OR-FULL-PATH] --ask FILE [--model ID]
 ```
@@ -448,7 +512,7 @@ full path to an existing folder or a slug passed to `project_path SLUG`
 "Another second opinion is still running; waiting for it to finish.", up to
 `SOA_OPINION_WAIT`, default 900 s), runs the second AI **read-only** in the
 project folder (or the brain), no extra folders, question on standard
-input, standard output to a temporary file in `handoff`. While it runs the
+input, standard output to a temporary file in the launcher's cache folder (`<cache>/son-of-anton/second-opinion/`, mode 700; never the brain). While it runs the
 launcher records itself as a running chat **in the brain** (`chat_register`,
 removed at the end), so a brain update sees the brain as busy for the whole
 opinion even when the second AI works in a project folder. The folder and
@@ -460,7 +524,7 @@ inside the brain once links are resolved (a folder, a dangling link or a
 link to anywhere outside is refused with "I could not save the answer:
 something is in the way ...", status 2, before the AI runs). On success the
 answer is printed, then moved with `mv -T` (never into a folder) to
-`handoff/OPINION-<name>.md` in the brain (`<name>` = the project slug,
+`handoff/OPINION-<name>.md` in the brain through a short-lived `.opinion.*` file in `handoff` that is removed on every exit path (`<name>` = the project slug,
 the project folder's name made safe, or `brain`; the latest answer replaces
 the previous one), followed by "(Saved in your brain:
 handoff/OPINION-<name>.md)". History role `second` (with the slug when
@@ -480,7 +544,7 @@ opinion still running after the wait ("Try again when it has finished.").
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
 | `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built for every AI that is available (installed or not) and only for declared capabilities, config/history/menu round trip in a throwaway folder. It never runs any AI tool or any other program of the person's (recording stand-ins for every AI program, node and npm sit first on `PATH` for the whole check, and a call to one fails it and names it, so this holds whatever the launcher's functions are called; it also fails when a function the launcher relies on, such as `soa_npm_ai_node_ok` or `_codex_mcp_off_args`, is missing): the one probe that did (Codex's add-on list for a second opinion) is swapped for an empty answer inside the self-check's own subshell, and is tested on its own. A broken, old or hanging AI tool can therefore never fail the self-check, block a self-update or make the installer move a healthy copy aside. |
 
-**Release line (A21).** `VERSION` and `CHANGELOG.md` (newest section first, `## 0.1.0`, a `Released YYYY-MM-DD` line, then `- ` bullets) sit at the repo root; `tests/test_release_version.sh` fails when they disagree. People follow the `stable` branch; `main` is work in progress. A fresh install (`install.sh`; the Windows installer hands over to it) is a full clone with `--branch stable` when the origin has `stable`, otherwise the default branch as before; it is not single-branch so the updater needs nothing special (its upstream is `origin/stable`). The one-line install commands and `RawBase` use `.../stable/`. `SOA_CHANNEL=stable|main` (any other word means `stable`) is a test and maintainer override, with no menu.
+**Release line.** `VERSION` and `CHANGELOG.md` (newest section first, `## 0.1.0`, a `Released YYYY-MM-DD` line, then `- ` bullets) sit at the repo root; `tests/test_release_version.sh` fails when they disagree. People follow the `stable` branch; `main` is work in progress. A fresh install (`install.sh`; the Windows installer hands over to it) is a full clone with `--branch stable` when the origin has `stable`, otherwise the default branch as before; it is not single-branch so the updater needs nothing special (its upstream is `origin/stable`). The one-line install commands and `RawBase` use `.../stable/`. `SOA_CHANNEL=stable|main` (any other word means `stable`) is a test and maintainer override, with no menu.
 A copy whose upstream is `origin/main` is moved to `stable` by the launcher's update (and by the installer's next run) when `stable` exists on the origin: only with no hand edits ("Not moved to the steady version: the installed copy has been edited by hand."), only when its HEAD is an ancestor of, or level with, `stable` (otherwise "This copy is ahead of the steady version, so it keeps following the newest changes instead." and it carries on following `main` as before), under the `install` lock, with the same pre-check in a temporary folder as any update, then one `checkout --no-overwrite-ignore -B stable --track origin/stable` that changes files and branch together, then the installed self-check, and on failure a checkout back to the old branch and `reset --keep` as the roll-back. (The "ahead" line is shown at most once a day; the stamp is `ahead-notice` in the state folder.) With no `stable` on the origin nothing differs from before. `SOA_UPDATE_STATE` is `current` after a successful check with nothing newer; Settings, Update now says `You have version N.` and `That is the newest version.` only then, else `Launcher check finished.`
 Time limits: the update's fetch and self-checks use `_su_limited` (`timeout` where it exists, the launcher's own `run_limited` otherwise, as on a Mac). If HEAD is not an ancestor of the upstream (history rewritten online, or saves of the copy's own), the launcher says "The installed copy cannot be updated in place. Please run the Son of Anton installer again. It will fix this." (not the "in the way" line, which stays for stray files); `install.sh` treats that case as needing a fresh copy (old one moved to its dated backup folder; settings live elsewhere and are untouched; nothing is reset or forced). The move from `main` to `stable` switches branch and files in one `checkout --no-overwrite-ignore -B stable --track origin/stable`, so it is never left looking like that case. Settings, Update now: after any update it shows the Updated/What's new lines (when the number changed), runs the AI updates, then restarts into the new copy with the original arguments (`exec bin/soa`, as start-up does); if there is no `SOA_ORIGINAL_ARGS` it says "Close and open Son of Anton to finish the update." and exits.
 `scripts/release.sh` (maintainer only; the self-check and installer ignore it): `--check` refuses unless the tree is clean, HEAD is `main` and level with `origin/main`, `VERSION` is valid and newer than every `vX.Y.Z` tag (here or on origin), `CHANGELOG.md` has a `## VERSION` section with a bullet, and `stable` (if it exists) is an ancestor. `--go` runs the check, needs the typed words `release X.Y.Z` read from a terminal (piped input is refused; `SOA_RELEASE_TEST_ALLOW_PIPE=yes` is a test-only override), then one atomic plain push of `HEAD` to `stable` and the tag `vX.Y.Z`. No force, no delete, nothing without `--go`.
@@ -849,6 +913,153 @@ Acceptance cases:
    paths anywhere (grep test).
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
+12. Windows setup and awkward names. The Windows setup
+    works when the profile folder has accents, spaces or `& ( ) ' %` in its
+    name, is on another drive, or is long. One rule for paths: the Windows
+    path of `install.sh` goes into Ubuntu as an ARGUMENT
+    (`wsl.exe -d Ubuntu --exec bash -c '<script>' soa <windows path>`, see
+    `Get-InstallerHandoffArgs`), and Ubuntu converts it with `wslpath -u`
+    itself; no path is ever read back from `wsl.exe` and handed in again.
+    One rule for text: everything read from `wsl.exe` is captured as raw
+    bytes (`Invoke-WslCapture`) and decoded by `ConvertFrom-ProgramBytes`
+    (byte order mark, UTF-16 by its zero bytes, else UTF-8, else the PC's old
+    code page), never through the console code page. Arguments are quoted by
+    `ConvertTo-ArgumentString` (only those that need it). A missing
+    installer file inside Ubuntu is exit code 197 and a plain message.
+13. Where the support files come from. Only `Setup-Windows.bat` passes
+    `-UseLocalFiles`, and then `install.sh`, `windows\launch.bat` and
+    `windows\icon.ico` must all be next to the script or nothing local is
+    used. Without the switch (the README's one-line install, which leaves the
+    script in `%TEMP%` among other files) everything is downloaded into a new
+    folder of this run, `%LOCALAPPDATA%\SonOfAnton\download-<32 random hex>`,
+    created without `-Force` so it must not already exist, and removed when
+    setup ends or stops for a restart.
+14. Restarts never loop. `restart-after` holds a boot stamp: `cim:<time>`
+    (WMI boot time) or `up:<time>` (clock minus the high-resolution counter, which does not wrap), or
+    `unreadable`. Two stamps within two minutes are the same boot. If either
+    cannot be read (or an old `unknown` is found) setup says so, clears the
+    marker and carries on to the WSL check itself instead of asking for a
+    restart. WSL counts as ready when `wsl --status` OR `wsl -l -q` succeeds.
+15. The WSL switch-on marker (`feature-on`, cleared by `-Reset`) holds the boot
+    stamp of the switch-on, then `after:<boot stamp>` once the first run after
+    a restart has gone on. The switch-on is asked for at most once in two boots.
+    Each state of the WSL feature stage:
+
+    | WSL ready? | marker | what happens |
+    |---|---|---|
+    | yes (answers, Virtual Machine Platform on or not known) | none | `[ok]`, carry on |
+    | yes (answers; the optional feature Windows Subsystem for Linux is off, Virtual Machine Platform on) | any | `[ok]`, ready: a healthy modern WSL install has that optional feature off, so it is never asked |
+    | yes (same) | any | `[ok]`, marker cleared, carry on |
+    | no: `wsl.exe` answers (`--status` or `-l -q` exits 0) but Virtual Machine Platform is known to be off (`Win32_OptionalFeature` `InstallState` not 1) | none | counts as not ready: ask to switch on, as in the "no, none" row |
+    | no: same, Virtual Machine Platform off | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>` (the Ubuntu step reports the real error) |
+    | no: same, Virtual Machine Platform off | `after:B`, a later boot | marker cleared; stop with the "did not switch WSL on" message; the next run asks again (so at most once in two boots) |
+    | yes (answers) but the feature query fails or gives no answer | any | "cannot tell" is treated as before: ready, no loop |
+    | any | a switch-on process saved in the state file is still running | stop: "Windows is still switching WSL on: wait for it to finish"; nothing is started |
+    | no | none | ask to switch on (UAC); on success ALWAYS save marker = this boot, save the restart marker and ask for a restart, whatever `wsl --status` says afterwards (it exits 0 while a restart is still pending); Ubuntu is never tried in that boot; a failed or cancelled prompt saves nothing and stops |
+    | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
+    | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
+    | no | `after:B`, same boot | carry on |
+    | any | plain marker `B`, Ubuntu fails to install or start, same boot as `B` | save the restart marker, ask for a restart (plain words). With `after:` or no marker, or a later boot, this does nothing, so it cannot loop |
+    | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart", naming two things to try: Turn Windows features on or off, and virtualization in the computer's own start-up settings (BIOS or UEFI); the next run asks again |
+    | no | `unreadable` (the switch-on boot could not be read) | carry on once; the marker becomes `after:<this boot>` (or `after:unreadable` when this boot cannot be read either) |
+    | no | `after:unreadable`, or this boot cannot be read now | carry on every run: there is no boot to compare, so it never stops and never asks again |
+16. One `wsl.exe`. Every start of `wsl.exe` (captures, `Invoke-Native`, the
+    elevated step, which hands it to the elevated PowerShell as data) uses `$script:WslProgram`: the full path
+    `%SystemRoot%\System32\wsl.exe` (`Sysnative` in a 32-bit PowerShell on
+    64-bit Windows), never the bare name (a bare name is searched for in the
+    current folder first). `launch.bat` uses `%SystemRoot%\System32\wsl.exe`
+    too, and starts Windows Terminal only from
+    `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`. Setup's "Windows Terminal
+    is installed" (`Test-StoreTerminal`) tests that same path, so a scoop or
+    portable copy counts in neither place. Nothing from the environment can
+    change any of this: there is no override variable in `install-windows.ps1`
+    or `launch.bat`. The only test seam is the setup script's `-TestStubDir`
+    parameter, which needs a `soa-test-stubs.marker` file in that folder, makes
+    the stand-in there the only `wsl.exe`, and refuses to start any program
+    outside the folder. `launch.bat` is tested through a copy whose two fixed
+    `set` lines name the stand-ins. `SOA_TEST_NO_ELEVATE` (set by the test
+    harnesses inside PowerShell) makes the administrator step refuse; it can
+    only ever refuse. In test mode `Start-Program` refuses the `elevated` mode
+    whatever else is set. `install-windows.ps1` has `PositionalBinding = $false`
+    and `Setup-Windows.bat` passes no arguments through, so files dropped on the
+    batch file set no parameter.
+17. What setup reads from `wsl.exe`: `Invoke-WslCapture` returns `Code`, `Text`
+    (standard output only, with any `wsl: ...` warning line removed) and `Err`
+    (standard error, used only in `Get-WslNote` for messages). A call that
+    waits prints "Still working, please wait..." every 20 s and is stopped
+    after 3 minutes; the interactive installer and the Ubuntu install have no time
+    limit (the elevated step has 60 minutes, item 21). The download folder is removed when setup
+    ends, stops for a restart, or is interrupted (Ctrl+C).
+18. `windows\launch.bat` runs with delayed expansion off, starts Windows
+    Terminal with `-d "<its folder>"` (a `;` written `\;`) and
+    `"%ComSpec%" /c launch.bat`, so no path is re-quoted by Terminal or cmd. A
+    folder with `&` or `;` used to fail to open.
+19. Shortcut names keep accented letters and symbols (only `\ / : * ? " < > |`,
+    control characters and trailing dots or spaces go) and fall back to "Son of
+    Anton" for Windows' reserved names (CON, NUL, COM1 ...). The name in
+    `brain-name.txt` (read by the batch file) stays plain ASCII.
+20. Failure messages from the Windows setup carry what `wsl.exe` said
+    (`Get-WslNote`: its exit code and first line from standard error), and the
+    last lines of a failed health check are shown. Tests:
+    `tests/test_install_windows_wsl.sh` (stand-in `wsl.exe` and `wt.exe` built
+    by `tests/fixtures/windows/make-stubs.ps1`; every harness starts with
+    `guard.ps1`, which rebuilds PATH to the stand-ins plus System32 and refuses to
+    go on if a real `wt.exe` or `wsl.exe` could be reached; the one harness that
+    runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`, passed to it as a PowerShell parameter; the PowerShell parts
+    need `SOA_TEST_WINDOWS=1`). `docs/WINDOWS-VM-CHECKS.md` lists what only a
+    clean Windows 11 machine can prove.
+
+21. Found on a real Windows 11 VM. (a) WSL's own installer runs `msiexec ... /L*V <log
+    path>` with the path unquoted, so a space in the temp folder (a user folder such
+    as `josé café`) hangs it. Elevation gives the elevated process a fresh
+    environment for the elevated account, so TEMP and TMP cannot be passed on from
+    the normal PowerShell. The switch-on step therefore runs
+    `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile
+    -EncodedCommand ...` with fixed script text (`Get-ElevatedSwitchOnScript`; no value
+    is pasted into it, a test-only wsl.exe path and base folder travel as encoded
+    data) which, every time, creates a new random folder under `%SystemRoot%\Temp` in
+    ONE call with an access list for SYSTEM and administrators only (nothing
+    inherited), refuses it if it is a link, not empty or has other rules, sets TEMP and
+    TMP to it, runs `%SystemRoot%\System32\wsl.exe --install --no-distribution` by
+    full path, removes the folder and exits with wsl.exe's exit code (90 when the
+    folder could not be made safely). The non-elevated Ubuntu install keeps
+    `Invoke-WithSafeTemp`: when `TEMP` or `TMP` has a space, both point at a new
+    folder under `%ProgramData%\SonOfAnton\tmp\<random>`, created in one call with an
+    access list for this user, SYSTEM and administrators, removed afterwards.
+    (b) Programs in `/usr/sbin` (`adduser`, `usermod`) are run by full path: `wsl --exec`
+    has no `/usr/sbin` on its PATH. (c) `wsl --status` exit 0 is not proof WSL is ready
+    (see the table). (d) A progress file that cannot be saved is a plain message
+    naming the file, never a raw .NET error. (e) `Setup-Windows.bat` ends with the
+    installer's exit code, after its `pause`. (f) Exactly one function,
+    `Start-Program`, starts a program: nothing else in `install-windows.ps1`, outside
+    that function and the fixed text run by the elevated PowerShell, uses
+    `Start-Process`, `[Process]::Start`, `ProcessStartInfo`, `.Start(`, `WScript.Shell`
+    `.Run`/`.Exec`, `Win32_Process`, `Invoke-CimMethod`/`Invoke-WmiMethod`, `schtasks`,
+    `wscript`/`cscript`, `rundll32`, `Start-Job`, `Add-Type`, `Invoke-Expression`, `cmd`
+    or an `&` call; a test fails on any of them. (Setup compiles nothing: the
+    uptime fallback reads `[System.Diagnostics.Stopwatch]::GetTimestamp()` divided by its `Frequency`.) The Desktop shortcut targets
+    `launch.bat` itself (no `cmd /c` string), and Windows Terminal is given
+    `-d "<folder>"` and `"<cmd.exe>" /c launch.bat` by plain name. (g) The switch-on is
+    given up on after 60 minutes (a slow line downloads a large package), with
+    "Still working" every minute; at the limit setup says it may still be running.
+    The process number and start time of the elevated step are saved as
+    `switch-on-process` in the state file; a later run that finds that same process
+    alive says "Windows is still switching WSL on: wait for it to finish" and starts
+    nothing; the record also holds the boot stamp and the time it was saved, so a
+    record from another start of Windows is dropped, and when the start time of the
+    elevated process cannot be read the record is trusted for 75 minutes (longer than the step's 60) and then
+    dropped with a plain line. (h) Only Virtual Machine Platform is asked for readiness; the optional feature Windows Subsystem for Linux is never consulted. The elevated script waits for `wsl.exe` itself
+    (not for its children). On a failure it keeps what Windows said in
+    `%ProgramData%\SonOfAnton-logs\switch-on-<time>.log` (a folder the elevated side
+    makes in one call for SYSTEM and administrators only; if it already exists it must
+    be protected, not a link and owned by administrators or SYSTEM) and exits with its
+    own code: wsl.exe's, 90 (no safe working folder), 91 (wsl.exe not found or not
+    started), 92 (the record could not be kept), 93 (the download came back empty: an installer file of 0 bytes, or error 1619; setup says Windows could not download WSL just now and to check the internet, restart and run Setup again), 99 (wsl.exe itself gave 90 to 93). A failed switch-on saves no marker and no note of a running step, so a re-run asks again. A "Welcome to WSL" window that Windows opens at the first start of Ubuntu is not fought: one plain line before the Ubuntu step says it may open and can be closed.
+    Setup prints plain words for each and where an administrator can read the file; a
+    good run keeps nothing. Test-only values (another wsl.exe, base folder or log
+    folder) are ignored by a really elevated script unless the wsl.exe folder holds
+    `soa-test-stubs.marker`. The Windows feature query has a 15 second limit; a
+    timeout or error means "cannot tell".
 
 ### Lane 2f: how your AI talks (A16)
 
@@ -1695,3 +1906,132 @@ already: `send-places.tsv` and the kept folder (both under `brain_state_home`,
 one per brain id), both join markers and `info/attributes` (in that brain's git
 folder). Shared by all brains: lock `brain` (one queue) and
 `<state>/seen/<chat id>` (one record per chat, naming its brain).
+
+## 24. Sign-in sets (lane 2j, A20: `lib/signin-sets.sh`, `docs/SIGNIN-SETS.md`)
+
+Different accounts in different places. Research and sources:
+`docs/SIGNIN-SETS.md` (Claude, Codex, Gemini and Grok are SUPPORTED; Antigravity
+and GitHub are shared).
+
+- Default set: no folder, nothing applied, nothing asked. Every existing screen
+  is unchanged. `SOA_SIGNIN_SET` unset, empty or `default` means it.
+- A set is `<config folder>/sign-ins/<id>/` (mode 700): `name` (one line,
+  cleaned by `lib/name.sh`), `keys`, `routes` (this set only), and one folder
+  per AI (`<id>/<ai>/`, mode 700). Ids are slugs, 1 to 32 characters, not
+  starting with a dash, never `default`. Links are refused.
+- `signin_set_current` prints the id or nothing. `signin_set_select ID|default`
+  sets or clears the exported `SOA_SIGNIN_SET` (for the brain wiring to call).
+  `signin_set_create ID NAME`, `signin_set_list`, `signin_set_name ID`,
+  `signin_set_rename ID NAME`, `signin_ai_dir SET AI`.
+- A set that is named but does not exist (or was removed while the menu is
+  open, or whose folder or the `sign-ins` folder is a link, loose or owned by
+  someone else) is refused EVERYWHERE and never falls back to the default
+  sign-ins: `bin/soa` stops at start (menu, `--setup-only`, sign-in, key save,
+  all routes) with one plain line and status 2; `msg` and `second-opinion` the
+  same; `_session_child`, `signin_call` and the key and route writers call
+  `signin_set_require` themselves; `signin_files_dir` then gives a place that
+  cannot exist, so the default's keys are never read or written in its place.
+- `signin_env_for AI` validates what the provider printed (name on its own
+  `signin_vars` list, shaped `[A-Z][A-Z0-9_]*`, value inside the AI's folder, no
+  `..`) and fills `SIGNIN_ENV` / `SIGNIN_CLEAR`; a bad answer refuses the start
+  ("I could not safely use that sign-in set for this AI"). `signin_apply AI`
+  exports it in the CURRENT subshell only; never call it in the launcher's own
+  shell. `signin_value AI NAME` answers a value without exporting, for provider
+  code that reads the AI's own folder from the launcher's shell.
+- Applied at: `session_run` (`_session_child`, so new, resume, carry on,
+  helpers, pair-ups and second opinions), `provider_call` for the functions
+  listed in 3.4 (sign-in checks, Add an AI's sign-in step, chat lists), and the
+  Codex add-ons check. Tool installs and updates are per tool, not per set.
+- Keys and routes: `keys_file` and `routes_file` follow the current set.
+- `signin_shared_note AI` and `signin_ai_lines` give the plain words for a
+  screen (see 24.1); GitHub is always shared.
+
+### 24.1 What is said about each AI in a set (S2, S3, S4)
+
+Only what is known is called separate. `signin_ai_status AI` gives `KIND reason`
+(KIND = `separate`, `unproven`, `notsep` or `shared`) from the provider's
+optional `signin_status DIR`; `signin_ai_line` turns it into the screen line,
+shown when a set is made (`signin_set_create` makes each separate AI's folder
+and prints `signin_ai_lines`) and on the set's screen:
+
+- `separate`: "Gemini: separate sign-in. <what was checked>" (never worded as
+  checked on this computer unless the code just checked it there)
+- `unproven`: "Codex: meant to be separate, not proven on this computer. <why>"
+- `notsep`: "Gemini: not separate. Gemini also reads a key from <path>, ..."
+- `shared`: "Antigravity: the same sign-in in every set. A Gemini key it uses is
+  the one saved for the set it is started in."
+
+Per AI: Claude is "meant to be separate, not proven on this computer"
+(Anthropic documents a separate sign-in per folder; a Console sign-in without a
+saved key is shared by the tool, said in the line). Codex: when its set folder
+is made `signin_prepare` writes `cli_auth_credentials_store = "file"` into
+`config.toml` (never over a file that exists). The status reads only a line at
+the TOP of the file, before any `[table]` header: `"file"` is separate,
+`"keyring"` is `notsep` (plainly shared), anything else unproven. The setting
+NAME was found in the installed Codex 0.174.0 binary (its config keys sit next
+to `mcp_oauth_credentials_store`); the value `file` rests on Codex's
+documentation, not on anything found in the binary. Gemini: separate only for
+the exact version 0.29.5 whose source was read, read with `gemini --version`
+under a 5 second limit; every other or unreadable version is unproven. Grok:
+unproven (never run); GitHub and Antigravity: shared.
+
+Gemini walks up from the working folder and reads the FIRST `.gemini/.env` or
+`.env` it finds; if that file names `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+`GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+`GOOGLE_GENAI_USE_VERTEXAI` or `GOOGLE_GENAI_USE_GCA` (as `NAME=` or `NAME:`)
+the key can come back into a set. Only names are read, never values. A first
+file that cannot be read counts as "cannot tell": the same label and the same
+question as a key found. The label becomes `notsep` with the file's path, and
+`signin_start_gate` (called in `_session_child`, from the optional provider
+function `signin_start_warn WORKDIR`) says so once and asks "Start it anyway?"
+(default no); where it cannot ask it refuses.
+
+Cleared in a set (`signin_clear`), besides each AI's key variables: Claude
+`ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_VERTEX_PROJECT_ID`;
+Codex `OPENAI_ORG_ID`, `OPENAI_PROJECT`, `OPENAI_BASE_URL`; Gemini
+`GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`, `GOOGLE_CLOUD_PROJECT`,
+`GOOGLE_CLOUD_LOCATION`, `GOOGLE_CLOUD_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL`,
+`GEMINI_DEFAULT_AUTH_TYPE`, `GEMINI_CLI_USE_COMPUTE_ADC` (Gemini names read from
+the installed 0.29.5 source; the Claude, Codex and Grok lists are from their
+documentation and were not re-verified against a running tool; Grok adds
+nothing).
+
+### 24.2 What the launcher promises about the environment (review E1)
+
+The person's OWN shell environment (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`,
+`GOOGLE_APPLICATION_CREDENTIALS` outside a set, and the like) is passed to AIs
+as the person set it. The launcher's promise is narrower: the keys IT saved
+never cross from one AI to another, and inside a sign-in set the declared key
+and sign-in variables of OTHER AIs do not either. Inside a set the variables in 24.1 are also cleared, but only
+for the AI that owns them (Gemini's own names are cleared for Gemini only).
+
+The default path (no sign-in set) removes NOTHING from the person's
+environment when it starts an AI: not other AIs' key names, not folder
+variables, nothing. A person with `OPENAI_API_KEY` exported in their own shell
+who starts a Claude chat keeps it. What the launcher has always promised on the
+default path is unchanged: a key the LAUNCHER saved goes only to its own AI.
+
+Only inside a sign-in set, where the person asked for separation, the other
+AIs' own key, login and folder variables are removed from an AI
+(`keys.sh` `_keys_own_vars`: `key_env`, `ambient_key_env`, `signin_vars`; never
+the `signin_clear` names; never a shared name: `GOOGLE_APPLICATION_CREDENTIALS`,
+`GOOGLE_CLOUD_*`, `CLOUDSDK_*`, `AWS_*`, `AZURE_*`, proxy variables, `GH_TOKEN`,
+`GITHUB_TOKEN`; see `_keys_shared_name`). `tests/test_keys_default_path.sh`
+pins both tables; the default one compares the child's whole environment with
+the launcher's own.
+
+### 24.3 Requirements for the multi-brain lane (from the 2j review)
+
+1. The set is a process-wide exported variable and the second opinion trusts
+   the one it inherits. Once a brain binds a set, `soa second-opinion` and `soa
+   msg` must check that the inherited `SOA_SIGNIN_SET` equals the set bound to
+   the brain they resolve (`SOA_BRAIN`) and refuse on a mismatch; otherwise a
+   main AI started in brain A can ask in brain B with A's accounts.
+2. The binding must use `signin_set_select`, which exports. A plain assignment
+   works inside the launcher but children fall back to the default set.
+3. A brain bound to a deleted set must refuse, not fall back (see above).
+4. History needs the set column before brains switch sets (done: column 9;
+   keep it as one clearly named field when history becomes per brain).
+5. If the brains lane moves `config_dir` per brain, `sign-ins/` and the default
+   keys move with it. Decide this explicitly.
