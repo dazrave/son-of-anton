@@ -131,6 +131,78 @@ assert_contains "$T_OUT" 'All set.'
 assert_not_contains "$T_OUT" 'I made a fresh one'
 rm -f "$STUB_GH_HOME/repos.json"
 
+# ---- a failed attempt in a gone brain's folder leaves nothing behind -------------
+# The download dies half way (files written, then failure), or is killed by the
+# time limit; the make fails at the starter files. List, usual brain, window and
+# disk are exactly as before, the remake menu comes back, and a fresh make works.
+eval "$(declare -f run_limited | sed '1s/run_limited/_real_run_limited/')"
+run_limited() { local s="$1"; shift; [ "$s" = 300 ] && s=2; _real_run_limited "$s" "$@"; }
+leftovers() { find "$HOME/Work" -maxdepth 1 -name 'other-brain*' -o -maxdepth 1 -name 'my-brain*' | wc -l | tr -d ' '; }
+real_scaffold="$(declare -f brain_scaffold)"
+for mode in partial hang; do
+    fresh; make_online
+    git -C "$STUB_GH_REMOTES/my-brain.git" symbolic-ref HEAD refs/heads/main
+    printf '[{"nameWithOwner":"tester/my-brain","isPrivate":true}]\n' >"$STUB_GH_HOME/repos.json"
+    rm -rf "${HOME:?}/Work/my-brain"
+    list_before="$(cat "$(brains_file)")"; dir_before="$(config_get BRAIN_DIR)"; win_before="${SOA_WIN_ID:-}"
+    STUB_GH_CLONE_MODE=$mode start '\n2\n2110'
+    t_case "download that fails ($mode): list, usual brain, window and disk are exactly as before"
+    assert_eq "$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|${SOA_WIN_ID:-}|$(leftovers)" "$list_before|$dir_before|$win_before|0"
+    t_case "download that fails ($mode): it says nothing was changed, and that is true"
+    assert_contains "$T_OUT" 'Nothing was changed.'
+    assert_not_contains "$T_OUT" 'All set.'
+    fresh; make_online
+    git -C "$STUB_GH_REMOTES/my-brain.git" symbolic-ref HEAD refs/heads/main
+    printf '[{"nameWithOwner":"tester/my-brain","isPrivate":true}]\n' >"$STUB_GH_HOME/repos.json"
+    rm -rf "${HOME:?}/Work/my-brain"
+    STUB_GH_CLONE_MODE=$mode start '\n2\n21101'
+    t_case "download that fails ($mode): the menu is offered again and a fresh make then succeeds"
+    assert_eq "$(real_brain "$HOME/Work/my-brain")|$(b_list | tr '\n' ' ')|$(leftovers)" 'real|my-brain=my brain |1'
+    assert_contains "$T_OUT" 'All set.'
+done
+rm -f "$STUB_GH_HOME/repos.json"
+
+# the same from the add flow: the window and the usual brain must not move
+fresh; b_rows home=Home other=Other
+for n in home other; do git init -q -b main "$(b_dir "$n")"; printf 'NAME=x\n' >"$(b_dir "$n")/brain.conf"; done
+brains_settle >/dev/null 2>&1
+git init -q --bare -b main "$STUB_GH_REMOTES/other-brain.git"
+printf '[{"nameWithOwner":"tester/other-brain","isPrivate":true}]\n' >"$STUB_GH_HOME/repos.json"
+rm -rf "$(b_dir other)"
+rows_before="$(cat "$(brains_file)")"; win_before="${SOA_WIN_ID:-}"
+printf 'Third\n2other-brain\n2110' >"$T_TMP/k"
+STUB_GH_CLONE_MODE=partial brains_add <"$T_TMP/k" >"$T_TMP/out" 2>&1
+t_case 'download that fails inside an add: list, window, usual brain and disk are exactly as before'
+assert_eq "$(cat "$(brains_file)")|${SOA_WIN_ID:-}|$(config_get BRAIN_DIR)|$([ -e "$(b_dir other)" ] && echo made)|$(find "$HOME/Work" -maxdepth 1 -name '*soa-new*' | wc -l | tr -d ' ')" "$rows_before|$win_before|$(b_dir home)||0"
+rm -f "$STUB_GH_HOME/repos.json"
+
+# "Make a fresh one there" fails at the starter files
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"
+list_before="$(cat "$(brains_file)")"; dir_before="$(config_get BRAIN_DIR)"; win_before="${SOA_WIN_ID:-}"
+brain_scaffold() { return 1; }
+start '\n\n\n1'
+eval "$real_scaffold"
+t_case 'a make that fails: list, usual brain, window and disk are exactly as before'
+assert_eq "$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|${SOA_WIN_ID:-}|$(leftovers)" "$list_before|$dir_before|$win_before|0"
+t_case 'a make that fails: it says nothing was changed, never I made a fresh one, never All set.'
+assert_contains "$T_OUT" 'Nothing was changed.'
+assert_not_contains "$T_OUT" 'I made a fresh one'
+assert_not_contains "$T_OUT" 'All set.'
+t_case 'a make that fails: the next try makes it fresh'
+start '\n\n\n1'
+assert_eq "$(real_brain "$HOME/Work/my-brain")|$(leftovers)" 'real|1'
+
+# a leftover attempt from a hard kill is cleared at the next attempt, only when old
+fresh; make_local
+rm -rf "${HOME:?}/Work/my-brain"
+mkdir "$HOME/Work/my-brain.soa-new.old111" "$HOME/Work/my-brain.soa-new.new222"
+touch -d '10 minutes ago' "$HOME/Work/my-brain.soa-new.old111"
+start '\n\n\n1'
+t_case 'a leftover attempt older than a minute is removed; a fresh one is left alone'
+assert_eq "$([ -e "$HOME/Work/my-brain.soa-new.old111" ] && echo kept)|$([ -e "$HOME/Work/my-brain.soa-new.new222" ] && echo kept)" '|kept'
+rm -rf "${HOME:?}/Work/my-brain.soa-new.new222"
+
 # ---- a folder that is not a real brain (a killed download leaves only .git) -------
 fresh; make_local
 rm -rf "${HOME:?}/Work/my-brain"; git init -q -b main "$HOME/Work/my-brain"

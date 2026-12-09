@@ -76,7 +76,8 @@ _brain_copy_new() { ( set -o noclobber; cat -- "$1" >"$2" ) 2>/dev/null; }
 # BRAIN_ADDED and BRAIN_SKIPPED. Call under the brain lock.
 brain_scaffold() {
     local tdir src rel dest base
-    base="$(brain_root)" || return 1
+    base="${1:-}"
+    [ -n "$base" ] || base="$(brain_root)" || return 1
     tdir="$(_brain_template_dir)"
     BRAIN_ADDED=0
     BRAIN_SKIPPED=0
