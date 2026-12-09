@@ -52,8 +52,12 @@ source "$SOA_ROOT/lib/selftest.sh" || exit 1
 soa_load_libs || exit 1
 ui_init
 
+# A sign-in set that is named but not there stops every start, in one line that
+# stays on screen: the other sign-ins are never used in its place. Only help
+# and the version still answer.
 if [ "${1:-}" = second-opinion ]; then
     shift
+    signin_set_require || exit 2
     SOA_BRAIN_STRICT=1 brains_settle || exit 1
     soa_opinion_main "$@"
     exit $?
@@ -61,6 +65,7 @@ fi
 
 if [ "${1:-}" = msg ] && declare -F soa_msg_main >/dev/null; then
     shift
+    signin_set_require || exit 2
     SOA_BRAIN_STRICT=1 brains_settle || exit 1
     soa_msg_main "$@"
     exit $?
@@ -84,6 +89,8 @@ while [ "$#" -gt 0 ]; do
         *) printf 'Unknown option: %s\n\n' "$arg" >&2; soa_usage >&2; exit 2 ;;
     esac
 done
+
+signin_set_require || exit 2
 
 if [ "$no_update" = 0 ] && [ -z "${SOA_UPDATED_FROM:-}" ]; then
     old_version="$(soa_version)"

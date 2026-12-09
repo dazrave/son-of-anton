@@ -125,4 +125,18 @@ t_case 'brain folder check refuses a dangling link leading out'
 ln -s "$T_TMP/outside/missing" "$b/memory"
 brain_subdir_check memory/x >/dev/null; assert_rc $? 2
 
+# ---- run_limited reaping: only a group whose leader we started is stopped ---------------
+if command -v setsid >/dev/null 2>&1; then
+    # A stranger that happens to be a group leader now: our command ends at once,
+    # but the number it ran under is not that stranger's, so nothing may touch it.
+    t_case 'reap: a live process is never signalled just because its number came up'
+    ( setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$T_TMP/stranger.pid" )
+    t_wait_for test -s "$T_TMP/stranger.pid"
+    stranger="$(cat "$T_TMP/stranger.pid")"
+    _kill_group_if_gone "$stranger" 2>/dev/null
+    kill -0 "$stranger" 2>/dev/null && t_ok || t_bad 'the stranger was stopped'
+    kill "$stranger" 2>/dev/null
+fi
+
+
 t_finish

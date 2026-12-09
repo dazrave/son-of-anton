@@ -26,8 +26,8 @@
 
 KEYS_ENV=()
 
-keys_file() { printf '%s/keys\n' "$(config_dir)"; }
-routes_file() { printf '%s/routes\n' "$(config_dir)"; }
+keys_file() { printf '%s/keys\n' "$(signin_files_dir)"; }
+routes_file() { printf '%s/routes\n' "$(signin_files_dir)"; }
 
 # NAME is an environment variable name: upper-case letters, digits, "_".
 keys_name_ok() { [[ "$1" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]]; }
@@ -157,6 +157,7 @@ keys_set() { _keys_quiet _keys_set "$@"; }
 # anything is saved, so a bad paste can never replace a good key.
 _keys_set() {
     local name="$1" shape="${2:-}" value='' extra='' more=0
+    signin_set_require || return 1
     keys_name_ok "$name" || { printf 'That is not a valid name for a saved key.\n' >&2; return 1; }
     printf '  Paste or type your key on one line. It will not be shown.\n  > ' >&2
     IFS= read -rs value || [ -n "$value" ] || { printf '\n' >&2; return 1; }
@@ -189,6 +190,7 @@ _keys_set() {
 # keys_remove NAME: status 1 when there was no such key.
 keys_remove() { _keys_quiet _keys_remove "$@"; }
 _keys_remove() {
+    signin_set_require || return 1
     keys_name_ok "$1" || return 1
     _keys_get "$1" >/dev/null || return 1
     soa_with_lock config 10 _kv_write "$(keys_file)" "$1" ''
@@ -221,13 +223,63 @@ _keys_ambient_vars() {
     fi
 }
 
+# Every variable name AI declares as one of its own: its key, the variables
+# that could change its login, and its sign-in folder variables. NOT the names
+# a sign-in set clears inside the set (signin_clear): those are not "its own"
+# and must never be taken from another AI.
+_keys_own_vars() {
+    local fn
+    for fn in key_env ambient_key_env signin_vars; do
+        provider_has "$1" "$fn" && provider_call "$1" "$fn" 2>/dev/null
+    done
+    return 0
+}
+
+# Names that belong to the person and to several tools at once (cloud accounts,
+# proxies, GitHub): never another AI's, whatever a provider lists.
+_keys_shared_name() {
+    case "$1" in
+        GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_*|CLOUDSDK_*|AWS_*|AZURE_*|GH_TOKEN|GITHUB_TOKEN) return 0 ;;
+        *PROXY*|*proxy*) return 0 ;;
+    esac
+    return 1
+}
+
+# _keys_foreign_vars AI: the names that belong to OTHER AIs only (a name AI
+# also declares itself, such as a key two AIs of one company share, is kept).
+# An AI process must never receive another AI's key or sign-in folder: a second
+# opinion is started by the main AI, so it begins with the main AI's variables.
+_keys_foreign_vars() {
+    local id name
+    local -A own=()
+    while IFS= read -r name; do [ -z "$name" ] || own[$name]=1; done < <(_keys_own_vars "$1")
+    for id in "${PROVIDER_IDS[@]}"; do
+        [ "$id" = "$1" ] && continue
+        while IFS= read -r name; do
+            [ -n "$name" ] && keys_name_ok "$name" && [ -z "${own[$name]+x}" ] && ! _keys_shared_name "$name" && printf '%s\n' "$name"
+        done < <(_keys_own_vars "$id")
+    done | sort -u
+}
+
+# keys_scrub_foreign AI: remove the other AIs' variables from THIS process.
+# For a process that exists only to start AI (`soa second-opinion`), so its
+# sign-in checks and the AI it starts never see them. Only inside a sign-in set.
+keys_scrub_foreign() {
+    local name
+    [ -n "$(signin_set_current)" ] || return 0
+    provider_known "$1" || return 0
+    while IFS= read -r name; do unset -v "$name"; done < <(_keys_foreign_vars "$1")
+    return 0
+}
+
 # keys_run_with AI CMD [ARG...]: runs CMD and returns its status. The route
 # chosen for the AI decides what its process sees:
 #  - key: its saved key (or the key variable it already has), and none of the
 #    AI's other key variables;
 #  - account: none of the AI's key variables (a stray one in the person's shell
 #    cannot switch billing);
-#  - existing, or no route chosen: the environment untouched.
+#  - existing, or no route chosen: the environment untouched (inside a sign-in
+#    set the other AIs' key and sign-in folder variables are removed).
 # Nothing is exported in the caller's shell and nothing is printed. The export
 # is a builtin, so a key is never in a process listing.
 keys_run_with() { _keys_quiet _keys_run_with "$@"; }
@@ -244,6 +296,14 @@ _keys_run_with() {
             case "$keep" in *" $var "*) continue ;; esac
             drop+=("$var")
         done < <(_keys_ambient_vars "$ai")
+    fi
+    # Only inside a sign-in set (the person asked for separation): another AI's
+    # key and sign-in folder never go on. With no set nothing is removed from the
+    # person's own environment.
+    if [ -n "$(signin_set_current)" ]; then
+        while IFS= read -r var; do
+            [ -n "$var" ] && drop+=("$var")
+        done < <(_keys_foreign_vars "$ai")
     fi
     (
         if [ "${#drop[@]}" -gt 0 ]; then
@@ -273,6 +333,7 @@ _routes_get() {
 
 routes_set() { _keys_quiet _routes_set "$@"; }
 _routes_set() {
+    signin_set_require || return 1
     _routes_ai_ok "$1" && _routes_route_ok "$2" || return 1
     soa_with_lock config 10 _kv_write "$(routes_file)" "$1" "$2"
 }
@@ -280,6 +341,7 @@ _routes_set() {
 # routes_clear AI: forget the choice (back to "none chosen").
 routes_clear() { _keys_quiet _routes_clear "$@"; }
 _routes_clear() {
+    signin_set_require || return 1
     _routes_ai_ok "$1" || return 1
     soa_with_lock config 10 _kv_write "$(routes_file)" "$1" ''
 }

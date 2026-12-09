@@ -250,7 +250,9 @@ prov_claude_new_chat_id() { new_uuid; }
 
 # Folder where Claude keeps chats for DIR: every non-alphanumeric becomes "-".
 _claude_chat_dir() {
-    printf '%s/projects/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${1//[^A-Za-z0-9]/-}"
+    local h
+    h="$(signin_value claude CLAUDE_CONFIG_DIR 2>/dev/null)" && [ -n "$h" ] || h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    printf '%s/projects/%s\n' "$h" "${1//[^A-Za-z0-9]/-}"
 }
 
 _claude_chat_title() {
@@ -287,3 +289,14 @@ prov_claude_chat_since() { prov_claude_list_chats "$1" | only_chat_since "$2"; }
 
 # Phone remote: Claude Code can be followed from the Claude app.
 prov_claude_remote_args() { SOA_ARGS=("--remote-control=$1"); }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Claude Code keeps its sign-in, settings and chats in this folder (docs/SIGNIN-SETS.md).
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_claude_signin_vars() { printf '%s\n' CLAUDE_CONFIG_DIR; }
+prov_claude_signin_env() { abs_path_ok "${1:-}" && printf 'CLAUDE_CONFIG_DIR=%s\n' "$1"; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+# What the launcher can honestly say about this AI in a set (see signin_ai_status):
+# first word separate | unproven | notsep, then one plain line.
+prov_claude_signin_status() { printf 'unproven Anthropic documents a separate sign-in for each Claude folder, but this was not tried on this computer. A Console sign-in without a saved key is shared by the tool, so use a saved key for that.\n'; }
+prov_claude_signin_clear() { prov_claude_ambient_key_env; printf '%s\n' ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID; }

@@ -250,17 +250,29 @@ prov_codex_careful_note() {
 # -c mcp_servers.<id>.enabled=false. (`-c mcp_servers={}` does not work and
 # `--disable mcp` is refused.) Run in the working folder, because Codex can
 # also read add-ons from a folder's own settings.
-_codex_mcp_json() { cd "$1" 2>/dev/null || return 1; codex mcp list --json 2>/dev/null; }
+# In a non-default sign-in set the add-ons are the set's own, so it is read with
+# the set's folder (this runs in its own subshell, so the export goes no further).
+_codex_mcp_json() {
+    local h
+    cd "$1" 2>/dev/null || return 1
+    h="$(signin_value codex CODEX_HOME 2>/dev/null)" && [ -n "$h" ] && export CODEX_HOME="$h"
+    codex mcp list --json 2>/dev/null
+}
 
 # _codex_mcp_off_args CWD -> SOA_MCP_ARGS. Status 1 (with a plain message)
 # when the list cannot be read or holds a name that is not safe to pass on.
 _codex_mcp_off_args() {
-    local json ids id
+    local json ids id tmp
     SOA_MCP_ARGS=()
-    if command -v jq >/dev/null 2>&1 && json="$(run_limited 20 _codex_mcp_json "$1")"; then
+    # Run in this shell (not inside $(...)), so a signal is acted on at once.
+    tmp="$(mktemp "${SOA_PROBE_DIR:-${TMPDIR:-/tmp}}/opinion-probe.XXXXXX")" || tmp=''
+    if [ -n "$tmp" ] && command -v jq >/dev/null 2>&1 && run_limited "${SOA_PROBE_LIMIT:-20}" _codex_mcp_json "$1" >"$tmp"; then
+        json="$(cat "$tmp")"
+        rm -f "$tmp"
         ids="$(printf '%s' "$json" | jq -r 'if type == "array" and all(.[]; (.name | type) == "string" and (.name | length > 0 and (contains("\n") | not)))
             then .[].name else error("not a list") end' 2>/dev/null)" || json=''
     else
+        [ -z "$tmp" ] || rm -f "$tmp"
         json=''
     fi
     if [ -z "$json" ]; then
@@ -306,7 +318,11 @@ prov_codex_command() {
 # Codex chooses its own id; the launcher finds it afterwards (chat_since).
 prov_codex_new_chat_id() { printf '\n'; }
 
-_codex_sessions_dir() { printf '%s/sessions\n' "${CODEX_HOME:-$HOME/.codex}"; }
+_codex_sessions_dir() {
+    local h
+    h="$(signin_value codex CODEX_HOME 2>/dev/null)" && [ -n "$h" ] || h="${CODEX_HOME:-$HOME/.codex}"
+    printf '%s/sessions\n' "$h"
+}
 
 # Id of a session file started in WANT, or in WANT2 (the same folder with its
 # links resolved; the tool may record either), empty if another folder or no id.
@@ -340,3 +356,42 @@ prov_codex_list_chats() {
 }
 
 prov_codex_chat_since() { prov_codex_list_chats "$1" | only_chat_since "$2"; }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Codex keeps its sign-in file, settings and chats in this folder.
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_codex_signin_vars() { printf '%s\n' CODEX_HOME; }
+prov_codex_signin_env() { abs_path_ok "${1:-}" && printf 'CODEX_HOME=%s\n' "$1"; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+# Written once, when the set's Codex folder is made: Codex's documented setting
+# that keeps the sign-in in a file inside the folder (never the system keyring,
+# which other sets would share). A file the person already has is never touched.
+prov_codex_signin_prepare() {
+    local dir="${1:-}" tmp
+    abs_path_ok "$dir" && [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    [ ! -e "$dir/config.toml" ] && [ ! -L "$dir/config.toml" ] || return 0
+    tmp="$(umask 077; mktemp "$dir/.config.toml.XXXXXX")" || return 1
+    if printf 'cli_auth_credentials_store = "file"\n' >"$tmp" && mv -n -- "$tmp" "$dir/config.toml"; then rm -f "$tmp"; return 0; fi
+    rm -f "$tmp"
+    return 1
+}
+# The credential-store line counts only at the top of the file, before any
+# [table] header (under [profiles.x] or another table it is something else).
+_codex_store_value() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    awk '
+        /^[[:space:]]*\[/ { exit }
+        /^[[:space:]]*cli_auth_credentials_store[[:space:]]*=/ {
+            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v); gsub(/"/, "", v); gsub(/\047/, "", v); print v; exit }
+    ' "$1" 2>/dev/null
+}
+prov_codex_signin_status() {
+    local v
+    v="$(_codex_store_value "${1:-}/config.toml")"
+    case "$v" in
+        file) printf 'separate Its sign-in is kept in a file inside this set (the setting is in that folder, as Codex documents it).\n' ;;
+        keyring) printf "notsep This set's Codex settings say keyring, so its sign-in is shared with the other sets.\n" ;;
+        *) printf "unproven This set's Codex settings do not force file storage, so Codex may keep the sign-in in the system keyring, shared with the other sets.\n" ;;
+    esac
+}
+prov_codex_signin_clear() { prov_codex_ambient_key_env; printf '%s\n' OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL; }
