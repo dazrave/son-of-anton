@@ -205,6 +205,7 @@ Set-Content -LiteralPath $fileAsBase -Value 'x'
 $elevArgs = Get-ElevatedSwitchOnArguments $stub $fileAsBase $elevLogs
 $elevBad = Invoke-FreshEnvironment '0'
 "elevated-unusable-base-code=" + $elevBad
+"elevated-unusable-base-wsl-not-called=" + (-not (Test-Path -LiteralPath $log) -or -not (@(Get-Content -LiteralPath $log) -contains 'wsl[--install][--no-distribution]'))
 "elevated-unusable-base-keeps-a-log=" + (@(Get-ChildItem -LiteralPath $elevLogs -Filter 'switch-on-*.log' -ErrorAction SilentlyContinue).Count -eq 1)
 # a wsl.exe that is not there gives code 91
 Remove-Item -LiteralPath $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
@@ -226,7 +227,6 @@ $unmarkedCode = Invoke-FreshEnvironment '0'
 Remove-Item -LiteralPath $unmarked, $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
 # the plain words for each code
 foreach ($c in 90, 91, 92, 99, 1) { "failure-text-$c=" + (Get-SwitchOnFailureText $c) }
-"elevated-unusable-base-wsl-not-called=" + (-not (Test-Path -LiteralPath $log) -or -not (@(Get-Content -LiteralPath $log) -contains 'wsl[--install][--no-distribution]'))
 Remove-Item -LiteralPath $elevBase, $fileAsBase, $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
 # in test mode nothing can be elevated, whatever else is set
 "elevated-refused-in-test-mode=" + [string](Msg { Start-Program $stub 'x' 'elevated' })
@@ -239,7 +239,7 @@ $script:TestFeatureStates = @{ 'VirtualMachinePlatform' = 2; 'Microsoft-Windows-
 $script:TestFeatureStates = @{ 'VirtualMachinePlatform' = 1; 'Microsoft-Windows-Subsystem-Linux' = 1 }
 "no-vmp-both-on-ready=" + (Test-WslReady)
 $script:TestFeatureStates = @{ 'VirtualMachinePlatform' = 1; 'Microsoft-Windows-Subsystem-Linux' = 2 }
-"no-vmp-subsystem-off-ready=" + (Test-WslReady)
+"wsl-feature-off-vmp-on-ready=" + (Test-WslReady) + " (the optional Windows Subsystem for Linux feature is not asked)"
 $script:TestFeatureStates = @{}
 "no-vmp-cannot-tell-ready=" + (Test-WslReady) + " (cannot tell keeps the old answer)"
 $script:TestFeatureStates = @{ 'VirtualMachinePlatform' = 2; 'Microsoft-Windows-Subsystem-Linux' = 1 }
@@ -287,14 +287,22 @@ Save-SwitchOnProcess $pr
 $script:boot = 'cim:2026-09-01T10:00:00.0000000Z'
 "switch-on-running-other-boot=" + (Test-SwitchOnRunning) + " record-dropped=" + (-not (Get-Saved)['switch-on-process'])
 $script:boot = 'cim:2026-01-01T10:00:00.0000000Z'
-# a start time that cannot be read: trusted only by process name, and only for an hour
+# a note made when the start time was not known: trusted only by process name, and only for an hour,
+# whether or not Windows would say the start time now (both are driven here, not left to chance)
+$origStartTime = ${function:Get-ProcessStartTime}
+function Get-ProcessStartTime($Process) { return $null }
 $fresh = (Get-Date).ToUniversalTime().Ticks
+Save-SwitchOnProcess $pr
+"switch-on-start-time-unreadable-note-says=" + [bool]((Get-Saved)['switch-on-process'] -match '^\d+\|\d+\|0\|')
 Save-Value 'switch-on-process' ("{0}|{1}|0|{2}|{3}" -f $pr.Id, $fresh, $fresh, $script:boot)
 $script:SwitchOnProcessName = 'wsl'
 "switch-on-unreadable-start-same-name-recent=" + (Test-SwitchOnRunning)
 $script:SwitchOnProcessName = 'powershell'
 "switch-on-unreadable-start-other-name=" + (Test-SwitchOnRunning)
+${function:Get-ProcessStartTime} = $origStartTime
+"switch-on-note-without-start-time-readable-now-other-name=" + (Test-SwitchOnRunning)
 $script:SwitchOnProcessName = 'wsl'
+"switch-on-note-without-start-time-readable-now-same-name=" + (Test-SwitchOnRunning)
 $old = (Get-Date).ToUniversalTime().AddMinutes(-61).Ticks
 Save-Value 'switch-on-process' ("{0}|{1}|0|{2}|{3}" -f $pr.Id, $fresh, $old, $script:boot)
 $script:said = @()
@@ -312,7 +320,39 @@ Save-Value 'switch-on-process' 'garbage'
 Save-Value 'switch-on-process' ''
 
 # ---- the uptime fallback does not wrap: 100 days at 10 MHz, and bad input ----
-""uptime-large-value-ms=" + (ConvertTo-UptimeMs ([int64]86400000000000) 10000000)
+"uptime-large-value-ms=" + (ConvertTo-UptimeMs ([int64]86400000000000) 10000000)
 "uptime-100-days-ms=" + ((ConvertTo-UptimeMs ([int64]8640000000000000) 10000000) -eq 864000000000)
 "uptime-bad-input=" + (ConvertTo-UptimeMs 5 0) + " " + (ConvertTo-UptimeMs -5 10)
 "uptime-real-positive=" + ((Get-UptimeMs) -gt 0)
+
+# ---- an empty download is told in plain words (code 93); a failed switch-on leaves nothing that blocks a re-run ----
+$script:elevBase2 = Join-Path $Dir 'elev-base2'; $script:elevLogs2 = Join-Path $Dir 'elev-logs2'
+New-Item -ItemType Directory -Force -Path $script:elevBase2 | Out-Null
+$elevArgs = Get-ElevatedSwitchOnArguments $stub $script:elevBase2 $script:elevLogs2
+$env:SOA_STUB_TEMP_WRITE = 'wsl.msi='
+"empty-msi-code=" + (Invoke-FreshEnvironment '1')
+$kept = @(Get-ChildItem -LiteralPath $script:elevLogs2 -Filter 'switch-on-*.log' -ErrorAction SilentlyContinue)
+"empty-msi-log-says=" + [bool]($kept.Count -eq 1 -and (Get-Content -LiteralPath $kept[0].FullName -Raw) -like '*download came back empty*')
+Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=MSI (s) Note: return value 1619'
+"error-1619-code=" + (Invoke-FreshEnvironment '1')
+Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=some other failure, error 1603'
+"other-failure-keeps-its-code=" + (Invoke-FreshEnvironment '1603')
+Remove-Item Env:SOA_STUB_TEMP_WRITE
+Remove-Item -LiteralPath $script:elevBase2, $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+"failure-text-93=" + (Get-SwitchOnFailureText 93)
+# a failed switch-on, then a re-run: no note of a running switch-on, no restart marker, so it asks again
+New-State
+$script:elev = 0; $script:retCode = 93
+function Start-ElevatedWsl { $script:elev++; return $script:retCode }
+$env:SOA_STUB_MODE = 'not-installed'
+"failed-switch-on-first-run=" + (Run-Feature).Substring(0, 50) + " elevated=" + $script:elev
+$left = Get-Saved
+"failed-switch-on-leaves-no-markers=" + (-not $left['switch-on-process'] -and -not $left['feature-on'] -and -not $left['restart-after'])
+"failed-switch-on-no-note-of-running=" + (-not (Test-SwitchOnRunning))
+"failed-switch-on-second-run-asks-again=" + (Run-Feature).Substring(0, 50) + " elevated=" + $script:elev
+$script:retCode = 0
+"failed-switch-on-then-good-run=" + (Run-Feature) + " elevated=" + $script:elev
+Remove-Item Env:SOA_STUB_MODE
+New-State

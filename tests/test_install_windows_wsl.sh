@@ -101,6 +101,14 @@ assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnArguments/,/^}/p' "$PS
 assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" "'elevated'"
 assert_not_contains "$CODE" 'Invoke-WithSafeTemp { Start-ElevatedWsl }'
 assert_not_contains "$CODE" 'function New-PrivateTempFolder { New-Item'
+t_case 'only Virtual Machine Platform decides readiness; the optional Windows Subsystem for Linux feature is not asked (a healthy modern install has it off)'
+assert_not_contains "$CODE" "'Microsoft-Windows-Subsystem-Linux'"
+assert_contains "$(sed -n '/^function Test-WslFeaturesOn/,/^}/p' "$PS1")" "'VirtualMachinePlatform'"
+t_case 'the Ubuntu step says a "Welcome to WSL" window may open and can be closed'
+assert_contains "$(sed -n '/^function Invoke-UbuntuInstall/,/^}/p' "$PS1")" "A 'Welcome to WSL' window may open. You can close it; setup carries on here."
+t_case 'an empty download has its own exit code and plain words'
+assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")" '$code = 93'
+assert_contains "$(sed -n '/^function Get-SwitchOnFailureText/,/^}/p' "$PS1")" 'Windows could not download WSL just now (the download came back empty).'
 t_case 'Start-Program refuses the elevated mode whenever test mode is on'
 assert_contains "$SP_BODY" "-eq 'elevated' -and \$script:StubFolder"
 t_case 'files dropped on Setup-Windows.bat set no parameter: no positional binding in the script, nothing passed on by the batch file'
@@ -301,9 +309,12 @@ assert_contains "$vm" 'failure-text-92=Switching on WSL did not work, and setup 
 t_case 'the elevated step that cannot make its folder safely gives code 90 and never calls wsl.exe; in test mode nothing can be elevated'
 assert_contains "$vm" 'elevated-unusable-base-code=90'; assert_contains "$vm" 'elevated-unusable-base-wsl-not-called=True'
 assert_contains "$vm" 'elevated-refused-in-test-mode=TEST MODE: refusing to elevate anything.'
+t_case 'only Virtual Machine Platform decides readiness; the optional Windows Subsystem for Linux feature is not asked (a healthy modern install has it off)'
+assert_not_contains "$CODE" "'Microsoft-Windows-Subsystem-Linux'"
+assert_contains "$(sed -n '/^function Test-WslFeaturesOn/,/^}/p' "$PS1")" "'VirtualMachinePlatform'"
 t_case 'WSL package present with Virtual Machine Platform off: not ready, the switch-on is offered, at most once in two boots, never a loop'
 assert_contains "$vm" 'no-vmp-wsl-answers=True list=True'; assert_contains "$vm" 'no-vmp-ready=False'; assert_contains "$vm" 'no-vmp-both-on-ready=True'
-assert_contains "$vm" 'no-vmp-subsystem-off-ready=False'; assert_contains "$vm" 'no-vmp-cannot-tell-ready=True'
+assert_contains "$vm" 'wsl-feature-off-vmp-on-ready=True'; assert_contains "$vm" 'no-vmp-cannot-tell-ready=True'
 assert_contains "$vm" 'no-vmp-run-1-same-boot=restart elevated=1'
 assert_contains "$vm" 'no-vmp-run-2-same-boot=STOP: Windows still needs a restart to finish switching on WSL. Please restart, then run this again. elevated=1'
 assert_contains "$vm" 'no-vmp-after-restart=continued elevated=1'; assert_contains "$vm" 'no-vmp-after-restart-again=continued elevated=1'
@@ -314,9 +325,20 @@ assert_contains "$vm" 'still-working-line-said=True'; assert_contains "$vm" 'sti
 assert_contains "$vm" 'switch-on-limit-minutes=60'; assert_contains "$vm" 'switch-on-running-nothing-saved=False'; assert_contains "$vm" 'switch-on-running-same-process-alive=True'
 assert_contains "$vm" 'switch-on-running-run-says=STOP: Windows is still switching WSL on: wait for it to finish, then run this again. elevated=0'
 assert_contains "$vm" 'switch-on-running-other-start-time-not-ours=False record-dropped=True'; assert_contains "$vm" 'switch-on-running-other-boot=False record-dropped=True'
+assert_contains "$vm" 'switch-on-start-time-unreadable-note-says=True'
 assert_contains "$vm" 'switch-on-unreadable-start-same-name-recent=True'; assert_contains "$vm" 'switch-on-unreadable-start-other-name=False'
+assert_contains "$vm" 'switch-on-note-without-start-time-readable-now-other-name=False'; assert_contains "$vm" 'switch-on-note-without-start-time-readable-now-same-name=True'
 assert_contains "$vm" 'switch-on-unreadable-start-old-record=False dropped=True said=True'
 assert_contains "$vm" 'switch-on-running-other-start-time-not-ours=False'; assert_contains "$vm" 'switch-on-running-after-exit=False'; assert_contains "$vm" 'switch-on-running-garbage-value=False'
+t_case 'an empty download (an installer of 0 bytes, or error 1619) has its own code and plain words; any other failure keeps its code'
+assert_contains "$vm" 'empty-msi-code=93'; assert_contains "$vm" 'empty-msi-log-says=True'; assert_contains "$vm" 'error-1619-code=93'; assert_contains "$vm" 'other-failure-keeps-its-code=1603'
+assert_contains "$vm" 'failure-text-93=Windows could not download WSL just now (the download came back empty). Check the internet connection, restart the computer, then run Setup again. What Windows said is kept in the newest switch-on file in '
+t_case 'after a failed switch-on a re-run leaves no stale note or restart marker, asks again, and a good run then asks for the restart'
+assert_contains "$vm" 'failed-switch-on-first-run=STOP: Windows could not download WSL just now (the elevated=1'; assert_contains "$vm" 'failed-switch-on-leaves-no-markers=True'
+assert_contains "$vm" 'failed-switch-on-no-note-of-running=True'; assert_contains "$vm" 'failed-switch-on-second-run-asks-again=STOP: Windows could not download WSL just now (the elevated=2'
+assert_contains "$vm" 'failed-switch-on-then-good-run=restart elevated=3'
+t_case 'the Ubuntu step says a "Welcome to WSL" window may open and can be closed'
+assert_contains "$(sed -n '/^function Invoke-UbuntuInstall/,/^}/p' "$PS1")" "A 'Welcome to WSL' window may open. You can close it; setup carries on here."
 [ "$T_FAIL" -gt "$vm_fail0" ] && { echo '--- full output of the vm harness (a check above failed) ---'; printf '%s\n' "$vm"; echo '--- end ---'; }
 be="$(runps batexit.ps1 -Bat "$winwork\\Setup-Windows.bat")"
 t_case 'Setup-Windows.bat exits with the installer exit code (0, 1, 7), and says "Setup stopped" only for a non-zero one'

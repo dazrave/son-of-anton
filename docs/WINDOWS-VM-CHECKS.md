@@ -17,20 +17,29 @@ Do these first, in this order, in the project folder. All of them use stand-in p
 `wsl.exe`, Windows Terminal or a permission prompt) and are safe to run on the VM. Stop and send the output to
 the builder if any step does not end as described.
 
-1. Does every PowerShell file parse? (also the fixed text the elevated step runs)
+1. Does every PowerShell file parse? (also the fixed text the elevated step runs; needs nothing installed)
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\windows\parse-all.ps1`
    All passed: one `parse-ok=FILE` line per file (including `parse-ok=elevated-script`), the last line
    `parse-all: checked N, failed 0`, and `echo %errorlevel%` says 0. A failure prints `FILE:LINE: message`.
-2. The checks that only read files (Git Bash, or WSL on a machine that has it):
-   `bash tests/test_install_windows_wsl.sh`
+2. The test scripts are bash scripts, so they need Git Bash. A fresh VM does not have it, and the VM must not
+   download it. The cheaper way (nothing to port) is an offline install: copy the Git for Windows 64-bit
+   installer (`Git-<version>-64-bit.exe`, fetched beforehand on another machine) into the VM, then in an
+   administrator Command Prompt:
+   `Git-<version>-64-bit.exe /VERYSILENT /NORESTART /NOCANCEL /SP- /COMPONENTS="icons,ext\reg\shellhere,assoc,assoc_sh"`
+   Bash ends up at `C:\Program Files\Git\bin\bash.exe`. (A PowerShell-only way would mean rewriting every
+   assertion, so it is not offered.) Then run the scripts from the project folder, for example
+   `"C:\Program Files\Git\bin\bash.exe" -lc "cd /c/path/to/project && bash tests/test_install_windows_wsl.sh"`.
    All passed: the last line is `test_install_windows_wsl.sh: N passed, 0 failed`, with a note that the
    PowerShell checks were skipped.
-3. The same with the PowerShell checks switched on (Git Bash: `SOA_TEST_WINDOWS=1 bash tests/test_install_windows_wsl.sh`;
-   do NOT set `SOA_TEST_REAL_WSL`):
+3. The same with the PowerShell checks switched on (do NOT set `SOA_TEST_REAL_WSL`):
+   `"C:\Program Files\Git\bin\bash.exe" -lc "cd /c/path/to/project && SOA_TEST_WINDOWS=1 bash tests/test_install_windows_wsl.sh"`
    All passed: a line `windows checks: ran N, passed P, failed 0, skipped S` and the last line
    `... passed, 0 failed`. A "skipped" count is fine; a failed check prints the whole output of its harness.
-4. The older checks: `SOA_TEST_WINDOWS=1 bash tests/test_install_windows.sh`. All passed: the last line says
+4. The older checks: the same command with `tests/test_install_windows.sh`. All passed: the last line says
    `0 failed`.
+5. If Git cannot be put on the VM, run the harness scripts by hand in the order the test script runs them
+   (`make-stubs.ps1`, `probe.ps1`, then the others) and compare each `key=value` line with the matching
+   `assert_contains` text in `tests/test_install_windows_wsl.sh`.
 
 ## The minimum list that proves the three original problems fixed
 
@@ -226,3 +235,15 @@ Run on a clean Windows 11 VM with WSL off, in this order. **P** means a person m
     to finish" and start nothing. Once the step has finished, a run carries on normally. If it
     runs past 60 minutes, setup says the step may still be running; write down whether the
     elevated process could be stopped.
+
+## Not yet proved on a real PC
+
+For the release notes, as untested:
+
+- A standard user whose name has a space, approved by a different administrator at the permission prompt.
+- Fast Startup keeping the old boot time (a shutdown and power-on that Windows treats as no restart): the
+  setup would then say "Windows has not restarted" and ask for a Restart; this was not reproduced.
+- The private temporary folder for the Ubuntu step. On run 2 the profile had a space but the line "Using a
+  private temporary folder for this step" did not appear. The step only acts when the running session's
+  `TEMP` or `TMP` itself contains a space; Windows often sets `TEMP` to the short form (`JOSCAF~1`), which has
+  none, so it was most likely not needed. Next run: record `echo %TEMP% %TMP%` in the session before setup.

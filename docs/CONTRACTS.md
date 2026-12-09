@@ -841,11 +841,12 @@ Acceptance cases:
 
     | WSL ready? | marker | what happens |
     |---|---|---|
-    | yes (answers, both Windows features on or not known) | none | `[ok]`, carry on |
+    | yes (answers, Virtual Machine Platform on or not known) | none | `[ok]`, carry on |
+    | yes (answers; the optional feature Windows Subsystem for Linux is off, Virtual Machine Platform on) | any | `[ok]`, ready: a healthy modern WSL install has that optional feature off, so it is never asked |
     | yes (same) | any | `[ok]`, marker cleared, carry on |
-    | no: `wsl.exe` answers (`--status` or `-l -q` exits 0) but Virtual Machine Platform or Windows Subsystem for Linux is known to be off (`Win32_OptionalFeature` `InstallState` not 1) | none | counts as not ready: ask to switch on, as in the "no, none" row |
-    | no: same, features off | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>` (the Ubuntu step reports the real error) |
-    | no: same, features off | `after:B`, a later boot | marker cleared; stop with the "did not switch WSL on" message; the next run asks again (so at most once in two boots) |
+    | no: `wsl.exe` answers (`--status` or `-l -q` exits 0) but Virtual Machine Platform is known to be off (`Win32_OptionalFeature` `InstallState` not 1) | none | counts as not ready: ask to switch on, as in the "no, none" row |
+    | no: same, Virtual Machine Platform off | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>` (the Ubuntu step reports the real error) |
+    | no: same, Virtual Machine Platform off | `after:B`, a later boot | marker cleared; stop with the "did not switch WSL on" message; the next run asks again (so at most once in two boots) |
     | yes (answers) but the feature query fails or gives no answer | any | "cannot tell" is treated as before: ready, no loop |
     | any | a switch-on process saved in the state file is still running | stop: "Windows is still switching WSL on: wait for it to finish"; nothing is started |
     | no | none | ask to switch on (UAC); on success ALWAYS save marker = this boot, save the restart marker and ask for a restart, whatever `wsl --status` says afterwards (it exits 0 while a restart is still pending); Ubuntu is never tried in that boot; a failed or cancelled prompt saves nothing and stops |
@@ -941,13 +942,13 @@ Acceptance cases:
     nothing; the record also holds the boot stamp and the time it was saved, so a
     record from another start of Windows is dropped, and when the start time of the
     elevated process cannot be read the record is trusted for 60 minutes and then
-    dropped with a plain line. (h) The elevated script waits for `wsl.exe` itself
+    dropped with a plain line. (h) Only Virtual Machine Platform is asked for readiness; the optional feature Windows Subsystem for Linux is never consulted. The elevated script waits for `wsl.exe` itself
     (not for its children). On a failure it keeps what Windows said in
     `%ProgramData%\SonOfAnton-logs\switch-on-<time>.log` (a folder the elevated side
     makes in one call for SYSTEM and administrators only; if it already exists it must
     be protected, not a link and owned by administrators or SYSTEM) and exits with its
     own code: wsl.exe's, 90 (no safe working folder), 91 (wsl.exe not found or not
-    started), 92 (the record could not be kept), 99 (wsl.exe itself gave 90 to 92).
+    started), 92 (the record could not be kept), 93 (the download came back empty: an installer file of 0 bytes, or error 1619; setup says Windows could not download WSL just now and to check the internet, restart and run Setup again), 99 (wsl.exe itself gave 90 to 93). A failed switch-on saves no marker and no note of a running step, so a re-run asks again. A "Welcome to WSL" window that Windows opens at the first start of Ubuntu is not fought: one plain line before the Ubuntu step says it may open and can be closed.
     Setup prints plain words for each and where an administrator can read the file; a
     good run keeps nothing. Test-only values (another wsl.exe, base folder or log
     folder) are ignored by a really elevated script unless the wsl.exe folder holds

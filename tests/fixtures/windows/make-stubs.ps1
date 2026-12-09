@@ -58,6 +58,13 @@ public static class P {
         var er3 = Console.OpenStandardError(); er3.Write(b3, 0, b3.Length); er3.Flush(); return -1;
       }
     }
+    // SOA_STUB_TEMP_WRITE "name=text": writes that file into TEMP (like the installer's log or a downloaded installer)
+    string tw = Environment.GetEnvironmentVariable("SOA_STUB_TEMP_WRITE");
+    if (!string.IsNullOrEmpty(tw) && tw.IndexOf('=') > 0) {
+      string tdir = Environment.GetEnvironmentVariable("TEMP");
+      int eq = tw.IndexOf('=');
+      if (!string.IsNullOrEmpty(tdir) && Directory.Exists(tdir)) File.WriteAllText(Path.Combine(tdir, tw.Substring(0, eq)), tw.Substring(eq + 1), new UTF8Encoding(false));
+    }
     string outFile = Environment.GetEnvironmentVariable("SOA_STUB_OUT");
     if (!string.IsNullOrEmpty(outFile) && File.Exists(outFile)) {
       var o = Console.OpenStandardOutput(); var b = File.ReadAllBytes(outFile); o.Write(b, 0, b.Length); o.Flush();

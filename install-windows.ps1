@@ -349,12 +349,12 @@ function Get-OptionalFeatureState([string]$Name) {
     } catch { }
     return $null
 }
-# $false only when one of the two Windows features is known to be off.
+# $false only when Virtual Machine Platform is known to be off. The optional feature "Windows
+# Subsystem for Linux" is NOT asked: a healthy modern WSL install (the one "wsl --install
+# --no-distribution" puts in) has it switched off and runs WSL 2 without it.
 function Test-WslFeaturesOn {
-    foreach ($name in @('VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux')) {
-        $state = Get-OptionalFeatureState $name
-        if ($null -ne $state -and $state -ne 1) { return $false }
-    }
+    $state = Get-OptionalFeatureState 'VirtualMachinePlatform'
+    if ($null -ne $state -and $state -ne 1) { return $false }
     return $true
 }
 # wsl.exe answering is not enough: with the WSL package installed and Virtual Machine
@@ -504,11 +504,17 @@ function Wait-ForOurProcess($Process, [int]$LimitMs, [string]$What) {
 # The elevated step we started is remembered (its process number and when it started), so a
 # later run can tell it is still going and start nothing new.
 $script:SwitchOnProcessName = 'powershell'
+# When the process started (UTC), or $null when Windows will not say (a normal process often
+# may not read an elevated one's start time). A test replaces this to drive both cases.
+function Get-ProcessStartTime($Process) {
+    try { return $Process.StartTime.ToUniversalTime() } catch { return $null }
+}
 $script:SwitchOnRecordLimitMs = 60 * 60 * 1000
 function Save-SwitchOnProcess($Process) {
     $now = (Get-Date).ToUniversalTime().Ticks
     $started = $now; $known = 0
-    try { $started = $Process.StartTime.ToUniversalTime().Ticks; $known = 1 } catch { }
+    $startTime = Get-ProcessStartTime $Process
+    if ($startTime) { $started = $startTime.Ticks; $known = 1 }
     $boot = Get-BootStamp
     Save-Value 'switch-on-process' ("{0}|{1}|{2}|{3}|{4}" -f $Process.Id, $started, $known, $now, $boot)
 }
@@ -524,16 +530,15 @@ function Test-SwitchOnRunning {
     if ($boot -and (Compare-BootStamp $boot (Get-BootStamp)) -eq 'different') { Save-Value 'switch-on-process' ''; return $false }
     $proc = $null
     try { $proc = Get-Process -Id $id -ErrorAction Stop } catch { Save-Value 'switch-on-process' ''; return $false }
-    $alive = $false
-    try {
-        if ($proc.HasExited) { Save-Value 'switch-on-process' ''; return $false }
-        $start = $proc.StartTime.ToUniversalTime()
+    try { if ($proc.HasExited) { Save-Value 'switch-on-process' ''; return $false } } catch { }
+    $start = Get-ProcessStartTime $proc
+    if ($start -and $known) {
         $then = (New-Object DateTime $ticks, 'Utc')
-        $alive = ([Math]::Abs(($start - $then).TotalSeconds) -lt 5)
-        if (-not $alive) { Save-Value 'switch-on-process' '' }
-        return $alive
-    } catch { }
-    # the start time cannot be read
+        if ([Math]::Abs(($start - $then).TotalSeconds) -lt 5) { return $true }
+        Save-Value 'switch-on-process' ''
+        return $false
+    }
+    # the start time was not known when the note was made, or cannot be read now
     $ageMs = ((Get-Date).ToUniversalTime() - (New-Object DateTime $savedAt, 'Utc')).TotalMilliseconds
     if ($ageMs -gt $script:SwitchOnRecordLimitMs) {
         Say 'An old note about WSL being switched on was dropped: it is more than an hour old.'
@@ -626,7 +631,8 @@ function Get-ElevatedSwitchOnScript {
 $ErrorActionPreference = 'Stop'
 # exit codes: wsl.exe's own (0 and 3010 mean it worked); 90 = no safe working folder;
 # 91 = wsl.exe not found or not started; 92 = it failed and the record could not be kept;
-# 99 = wsl.exe itself exited with 90 to 92
+# 93 = the download came back empty (an installer of 0 bytes, or error 1619);
+# 99 = wsl.exe itself exited with 90 to 93
 $code = 90
 $reason = ''
 $folder = $null
@@ -675,7 +681,15 @@ try {
     if ($code -eq 0 -or $code -eq 3010) { $failed = $false }
     else {
         $reason = "wsl.exe exited with code $code"
-        if ($code -ge 90 -and $code -le 92) { $code = 99 }
+        if ($code -ge 90 -and $code -le 93) { $code = 99 }
+        # an empty download: an installer file of 0 bytes, or the installer's own error 1619
+        $empty = $false
+        try {
+            if (@(Get-ChildItem -LiteralPath $folder -Filter '*.msi' -Force | Where-Object { $_.Length -eq 0 }).Count -gt 0) { $empty = $true }
+            $wslLog = Join-Path $folder 'wsl-install-logs.txt'
+            if ((Test-Path -LiteralPath $wslLog -PathType Leaf) -and ((Get-Content -LiteralPath $wslLog -Raw) -match '\b1619\b')) { $empty = $true }
+        } catch { }
+        if ($empty) { $code = 93; $reason = $reason + ' (the download came back empty: the installer file has 0 bytes, or error 1619)' }
     }
 } catch {
     $reason = $_.Exception.Message
@@ -723,6 +737,7 @@ function Get-SwitchOnFailureText($Code) {
     if ($Code -eq 90) { return "Windows would not let setup make a safe working folder for this step, so nothing was switched on.$where" }
     if ($Code -eq 91) { return "Setup could not start wsl.exe to switch WSL on.$where" }
     if ($Code -eq 92) { return "Switching on WSL did not work, and setup could not keep the record of what Windows said. Try the steps at https://aka.ms/wsl, then run this again." }
+    if ($Code -eq 93) { return "Windows could not download WSL just now (the download came back empty). Check the internet connection, restart the computer, then run Setup again. What Windows said is kept in the newest switch-on file in $(Get-SwitchOnLogFolder)." }
     if ($Code -eq 99) { return "Switching on WSL did not work (wsl.exe gave an unusual code).$where Try the steps at https://aka.ms/wsl, then run this again." }
     return "Switching on WSL did not work (wsl.exe exited with code $Code).$where Try the steps at https://aka.ms/wsl, then run this again."
 }
@@ -782,7 +797,7 @@ function Resolve-FeatureMarker([string]$Value) {
     }
     if ($after -and $verdict -eq 'different') {
         Save-Value 'feature-on' ''
-        Stop-Setup 'Windows did not switch WSL on, even after a restart. Two things to check. First, open "Turn Windows features on or off", tick "Virtual Machine Platform" and "Windows Subsystem for Linux", and restart. Second, virtualization may be switched off in your computer''s own start-up settings (BIOS or UEFI): look for a setting called Virtualization, Intel VT-x or AMD-V and switch it on. Then run this again.'
+        Stop-Setup 'Windows did not switch WSL on, even after a restart. Two things to check. First, open "Turn Windows features on or off", tick "Virtual Machine Platform", and restart. Second, virtualization may be switched off in your computer''s own start-up settings (BIOS or UEFI): look for a setting called Virtualization, Intel VT-x or AMD-V and switch it on. Then run this again.'
     }
     if (-not $after) { Save-Value 'feature-on' ('after:' + $(if ($now) { $now } else { 'unreadable' })) }
     Warn 'WSL was switched on earlier, but it does not report itself ready yet. That is normal before Ubuntu is installed.'
@@ -828,6 +843,7 @@ function Stop-IfRestartStillPending {
 function Invoke-UbuntuInstall {
     if (Test-DistroInstalled) { Ok "$Distro is already installed."; return }
     Say "Installing $Distro (a free Linux, about 1 GB). This can take a few minutes."
+    Say "A 'Welcome to WSL' window may open. You can close it; setup carries on here."
     if ($DryRun) { Dry "wsl.exe --install -d $Distro --no-launch"; Dry "wsl.exe -d $Distro --exec true   (first start, as you)"; return }
     $code = Invoke-WithSafeTemp { Invoke-Native $script:WslProgram @('--install', '-d', $Distro, '--no-launch') }
     if ($code -ne 0) { Stop-IfRestartStillPending; Stop-Setup "Installing $Distro did not work (code $code). If WSL needs a restart, restart your PC. If WSL was turned off or removed since, run this again with -Reset. Otherwise run this again, or see https://aka.ms/wsl." }
