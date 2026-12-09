@@ -318,4 +318,16 @@ t_case 'the health check command is documented and real'
 assert_contains "$text" 'install.sh --check'
 grep -q -- '--check' "$SOA_ROOT/install.sh" && t_ok || t_bad 'install.sh has no --check'
 
+# ---- 0.1 README: sign-in sets, kept copies and the Windows limits ------------------
+t_case 'the sign-in set limit is worded exactly as agreed'
+assert_contains "$text" 'Without a sign-in set, programs you start from the launcher get your terminal settings exactly as you have them, including keys you exported yourself. Only keys the launcher saved are kept to their own AI. Inside a sign-in set, the other AIs'"'"' own keys and sign-in folders are kept out.'
+t_case 'the "Nothing was saved" message is explained as normal, with the exact words the code prints'
+grep -q 'Read it again, make your change again' "$SOA_ROOT/lib/brain-guard.sh" && assert_contains "$text" 'Read it again, make your change again.' && assert_contains "$text" 'It is normal and safe'
+t_case 'the Known limits section lists the Windows cases not yet proved on a real PC'
+for phrase in 'standard user' 'Fast Startup' 'private temporary folder' 'An empty download of WSL' 'retry when Ubuntu first starts' 'one-line Windows download'; do
+    assert_contains "$text" "$phrase"
+done
+t_case 'the sign-in sets doc points at the section that exists in CONTRACTS'
+grep -q '^## 24\. Sign-in sets' "$SOA_ROOT/docs/CONTRACTS.md" && ! grep -q 'CONTRACTS.md 22\.1' "$SOA_ROOT/docs/SIGNIN-SETS.md" && t_ok || t_bad 'stale section number'
+
 t_finish
