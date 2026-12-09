@@ -32,4 +32,4 @@ t_case 'codex: chat_since fills in the id through a linked brain path'
 assert_eq "$(provider_call codex chat_since "$(brain_dir)" 1)" "$id"
 t_case 'control: the real path always worked'
 assert_contains "$(provider_call claude list_chats "$real")" "$id"
-t_cleanup
+t_finish

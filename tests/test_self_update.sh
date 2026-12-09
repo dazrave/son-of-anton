@@ -168,6 +168,8 @@ STUB_UPDATE_HOLD="$T_TMP/release" tools_update_background
 : >"$T_TMP/release"
 t_case 'and the background update then finishes on its own'
 t_wait_for grep -q 'is up to date' "$(state_dir)/tools-update.log" && t_ok || t_bad 'never finished'
+# The detached update may still be on its second AI: wait for all of it before the file ends.
+t_wait_background 30
 
 # The fetch always has a limit: 0, empty or hostile text means the default.
 : >"$T_TMP/to"

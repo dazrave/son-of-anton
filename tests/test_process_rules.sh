@@ -83,4 +83,4 @@ t_case 'the same Gemini program outside the brain does not block it'
 spawn_node /home/u/.local/bin/gemini
 ( cd "$T_TMP" && ai_active_in "$T_TMP/elsewhere" ) && t_bad 'blocked' || t_ok
 reap
-t_cleanup
+t_finish

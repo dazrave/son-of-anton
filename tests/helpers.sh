@@ -102,7 +102,117 @@ _t_rm_sandbox() {
     return 0
 }
 
-t_cleanup() { _t_rm_sandbox "${T_TMP:-}"; }
+# _t_descendants PID: the pids of everything PID started, children first
+# found, then their own children. Only the process tree of this test file is
+# looked at; nothing is matched by name.
+_t_descendants() {
+    local root="$1" f line rest pid ppid changed=1 fields=()
+    local -A parent=() inset=()
+    for f in /proc/[0-9]*/stat; do
+        pid="${f#/proc/}"; pid="${pid%/stat}"
+        { line="$(<"$f")"; } 2>/dev/null || continue
+        rest="${line##*) }"
+        read -ra fields <<<"$rest"
+        parent[$pid]="${fields[1]}"
+    done
+    inset[$root]=1
+    while [ "$changed" -eq 1 ]; do
+        changed=0
+        for pid in "${!parent[@]}"; do
+            ppid="${parent[$pid]}"
+            if [ -z "${inset[$pid]:-}" ] && [ -n "${inset[$ppid]:-}" ]; then inset[$pid]=1; changed=1; fi
+        done
+    done
+    # Not the root itself, and not the subshell that is running this listing.
+    for pid in "${!inset[@]}"; do [ "$pid" = "$root" ] || [ "$pid" = "$BASHPID" ] || printf '%s\n' "$pid"; done
+}
+
+# The shell the runner started owns the token sweep: it records its own pid the
+# first time helpers.sh is loaded (the runner clears the variable for each file).
+# A nested shell, even a detached one, inherits another owner and never sweeps.
+if [ -n "${SOA_TEST_MARK:-}" ] && [ -z "${SOA_TEST_MARK_OWNER:-}" ]; then
+    SOA_TEST_MARK_OWNER=$$
+    export SOA_TEST_MARK_OWNER
+fi
+
+# _t_marked: the pids of every process of this user that carries this test
+# file's token (SOA_TEST_MARK, put in its environment by the runner), including
+# forked subshells whose parent has gone. Nothing without the exact token.
+_t_marked() {
+    local p pid e
+    [ -n "${SOA_TEST_MARK:-}" ] || return 0
+    # Only the shell the runner started (the owner) sweeps by token.
+    [ "${SOA_TEST_MARK_OWNER:-}" = "$$" ] || return 0
+    for p in /proc/[0-9]*; do
+        pid="${p#/proc/}"
+        [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
+        [ -O "$p" ] || continue
+        { while IFS= read -r -d '' e; do
+            [ "$e" = "SOA_TEST_MARK=$SOA_TEST_MARK" ] && { printf '%s\n' "$pid"; break; }
+        done <"$p/environ"; } 2>/dev/null
+    done
+}
+
+# t_wait_background [SECONDS]: wait (default 30 s) until everything this test
+# file started, background jobs and detached helpers alike, has finished on its
+# own. A test that starts background work calls this before it ends; if
+# something is still running it is a failure, not a leftover.
+t_wait_background() {
+    local limit="${1:-30}" start=$SECONDS
+    while [ -n "$(_t_descendants "$$")" ]; do
+        if [ $((SECONDS - start)) -ge "$limit" ]; then
+            t_bad "background work still running after ${limit}s: $(_t_descendants "$$" | tr '\n' ' ')"
+            return 1
+        fi
+        sleep 0.1
+    done
+    return 0
+}
+
+# _t_reap_jobs: stop and reap every process this test file started and that is
+# still running (its background jobs and whatever they started), before
+# anything is removed. TERM first, KILL for what is left after a short wait.
+# The pids come from the file's own process tree, never from a name pattern.
+_t_starttime() {
+    local line f
+    { line="$(<"/proc/$1/stat")"; } 2>/dev/null || return 1
+    read -ra f <<<"${line##*) }"
+    printf '%s' "${f[19]:-}"
+}
+
+# _t_reap_jobs [sweep]: with "sweep" (the end of the file) it also looks for
+# processes carrying the file's token; a mid-file t_cleanup does not, which keeps
+# the many cleanups of a long file cheap.
+_t_reap_jobs() {
+    local p tries _t_pids=() _t_live=()
+    local -A _t_seen=() _t_start=()
+    # Never from a shell someone is typing in (a test file sourced by hand).
+    [[ $- == *i* ]] && return 0
+    while IFS= read -r p; do
+        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && [ -z "${_t_seen[$p]:-}" ] && { _t_seen[$p]=1; _t_pids+=("$p"); }
+    done < <(_t_descendants "$$")
+    while IFS= read -r p; do
+        [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && [ -z "${_t_seen[$p]:-}" ] && { _t_seen[$p]=1; _t_pids+=("$p"); }
+    done < <([ "${1:-}" = sweep ] && _t_marked)
+    [ "${#_t_pids[@]}" -gt 0 ] || return 0
+    for p in "${_t_pids[@]}"; do _t_start[$p]="$(_t_starttime "$p")"; done
+    kill -TERM "${_t_pids[@]}" 2>/dev/null
+    for tries in 1 2 3 4 5 6 7 8 9 10; do
+        _t_live=()
+        for p in "${_t_pids[@]}"; do kill -0 "$p" 2>/dev/null && _t_live+=("$p"); done
+        [ "${#_t_live[@]}" -eq 0 ] && break
+        sleep 0.1
+    done
+    # KILL only a process that is still the same one (same start time).
+    for p in "${_t_live[@]}"; do
+        [ "$(_t_starttime "$p")" = "${_t_start[$p]}" ] && kill -KILL "$p" 2>/dev/null
+    done
+    wait 2>/dev/null
+    return 0
+}
+
+# A forked subshell never cleans up (it would stop the test's own jobs and remove its sandbox).
+t_cleanup() { [ "$BASHPID" = "$_T_OWNER_PID" ] || return 0; _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
 
 # Every sandbox this test file made goes when the file ends, however it ends.
 # Only the test's own shell removes sandboxes: a background subshell that is
@@ -111,7 +221,10 @@ t_cleanup() { _t_rm_sandbox "${T_TMP:-}"; }
 _T_OWNER_PID=$$
 _t_cleanup_all() {
     local d
+    # A forked subshell never cleans up, and never sweeps (the sweep would stop the
+    # test's own background jobs); SOA_TEST_MARK_OWNER keeps nested shells out of _t_marked.
     [ "$BASHPID" = "$_T_OWNER_PID" ] || return 0
+    _t_reap_jobs sweep
     for d in "${T_SANDBOXES[@]}"; do _t_rm_sandbox "$d"; done
 }
 trap _t_cleanup_all EXIT
@@ -354,7 +467,9 @@ t_run_keys() {
 t_stub_log() { cat "$STUB_LOG"; }
 
 t_finish() {
-    t_cleanup
+    # The token sweep is left to the exit clean-up (_t_cleanup_all), which runs right after.
+    _t_reap_jobs
+    _t_rm_sandbox "${T_TMP:-}"
     printf '%s: %d passed, %d failed\n' "${0##*/}" "$T_PASS" "$T_FAIL"
     [ "$T_FAIL" -eq 0 ]
 }

@@ -6,12 +6,14 @@
 - One file: `bash tests/test_menu.sh`, or `bash tests/run.sh menu` (any part of the name).
 - A share of the files, as GitHub does: `bash tests/run.sh --shard 2/4`. The
   syntax and shellcheck steps run in share 1 only. `--list` prints the files a
-  run would use. The shares are balanced by line count plus known run times (`SLOW_SECONDS` in `run.sh`; the runner prints "took N s" for files over 20 s). `--no-static` skips the syntax and shellcheck steps.
+  run would use (it honours the name pattern). The shares are balanced by line count plus known run times (`SLOW_SECONDS` in `run.sh`; the runner prints "took N s" for files over 20 s). `--no-static` skips the syntax and shellcheck steps.
 - Look at a failure afterwards: `bash tests/run.sh --keep ...` keeps the run
   folder and its sandboxes and prints where they are. Delete it yourself.
 
 Every run makes one folder under `$TMPDIR` (or `/tmp`) named `soa-run.*`, puts
-every sandbox inside it and removes it when the run ends, however it ends.
+every sandbox inside it and removes it when the run ends or is stopped with TERM, INT or HUP
+(the signal is passed on to the running test file first). A run that is killed with KILL cannot clean up.
+Each test file runs with the run folder as its working folder, not the checkout.
 
 ## Rules for a test file
 
@@ -51,7 +53,45 @@ and fails the run, naming the file, if any of these changed:
 - in the real home of whoever started the run: `~/.config/son-of-anton`,
   `~/.local/state/son-of-anton`, `~/.local/share/son-of-anton`,
   `~/.cache/son-of-anton`, `~/.local/bin/soa`, a listing of `~/.local/bin`, and
-  the global git config file (size and time).
+  the global git config file (size and time); the same folders under
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
+  `SOA_CONFIG_DIR` and `SOA_STATE_DIR` when your shell sets them;
+- the checkout's `.git`, in two levels. Always compared: this worktree's `HEAD` and
+  its checked-out branch's value, its own git folder (`config.worktree`, `info/`
+  except `info/refs`, a rebase, merge, cherry-pick, revert or bisect left in progress)
+  the `hooks/` folder (names, modes, content hashes), `core.hooksPath`, `objects/info/alternates`
+  and whether `main` or `master` still exists (too dangerous to skip, so they are checked
+  even with other worktrees). Compared only when the
+  repository has exactly one worktree (a plain clone, the hosted runner): the shared
+  `config`, `info/` (never `info/refs`, which `git gc` rewrites),
+  the names of branches, tags, notes and `refs/bisect` or `refs/original` refs, the stash
+  and the worktree list. When other worktrees share the repository (as on a machine with
+  one worktree per builder) the shared part is not compared at all, and the run prints
+  one line saying so; a test that makes a branch or edits the shared config would be missed
+  there (accepted: neighbours doing ordinary git work must not turn every local run red).
+  Left out everywhere because it changes on its own: the index, `FETCH_HEAD`, `ORIG_HEAD`,
+  `logs/`, `objects/`, `packed-refs`, `refs/remotes` and lock files.
+
+Every test file is started with a token in its environment that is unique to the run
+and the file. After each file the runner looks for processes of yours that carry that exact
+token (so forked subshells are found too), or whose environment holds the path of one of
+this run's sandboxes (the path must be followed by `/` or end the value), or whose working
+folder is inside one. It waits up to 5 s for such a process to go, then fails the file,
+names what is left, and stops it. A leftover that holds the file's output open does not hang
+the run: the runner stops waiting a few seconds after the file itself has exited. On a
+system without `/proc` the check is off and the run says so.
+Only the shell the runner started sweeps by token: it records its own pid in
+`SOA_TEST_MARK_OWNER` when `helpers.sh` is loaded, and a nested shell (even a detached one)
+inherits another owner, so its `t_finish` never stops the file that started it. A mid-file
+`t_cleanup` skips the token scan (cheap); `t_finish` and the exit trap do it.
+
+A test file must end with `t_finish`. The runner fails a file whose output has no
+`name: N passed, M failed` line (exit 0 or not), or has a `not ok` line, or a `FAIL` line;
+`tests/test_finish_called.sh` names any file that sources `helpers.sh` without calling
+`t_finish` (a short exception list inside it, with reasons).
+The helpers stop and reap a file's own background jobs before removing its sandbox, and a test that
+starts background work waits for it with `t_wait_background` (which only sees children of the
+test shell; work started by a program the test ran is caught by the token instead).
 
 Links are followed: it records a link and what it points at (type, size, mode,
 time and, for a regular file up to 64 MB, a content hash; above that only size,
@@ -63,7 +103,10 @@ files, and the run folder is spelled by its physical path from the moment it is 
 or changes is a failure. Do not edit the checkout while a run is going: that
 trips the first check. The places can be moved with `SOA_GUARD_HOME`,
 `SOA_GUARD_CHECKOUT`, `SOA_GUARD_STUBS` and `SOA_GUARD_GITCONFIG`, which is how
-`test_runner.sh` tests the guard against decoys.
+`test_runner.sh` tests the guard against decoys. The runner refuses to start when any of these is set
+unless `SOA_GUARD_OVERRIDE_OK=1` is set too (an old export in your shell would otherwise point the guard
+at the wrong place), and then prints one line per watched place. It also refuses to start when `HOME` is
+empty or not a folder.
 
 ## What these safety checks are for
 
