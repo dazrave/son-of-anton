@@ -9,7 +9,7 @@ ui_init
 fake="$T_TMP/fakebin"; sys="$T_TMP/sysbin"
 mkdir -p "$fake" "$sys" "$HOME/.local/bin"
 for tool in bash mkdir chmod ln cp dirname readlink basename; do t_wrap_tool "$(command -v "$tool")" "$fake" "$tool"; done
-printf '#!/bin/sh\nexit 0\n' | t_stub_in "$fake" node
+printf '#!/bin/sh\necho v22.0.0\n' | t_stub_in "$fake" node
 t_stub_in "$fake" npm <<EOS
 #!/bin/bash
 printf '%s\n' "\$*" >>"$T_TMP/npm.log"
