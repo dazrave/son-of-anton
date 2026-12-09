@@ -15,7 +15,7 @@ _helper_brief() {
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/helper.md" "HELPER_NAME=$1" "HELPER_JOB=$3" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
         "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" \
-        "AI_NAME=$(provider_call "$2" label)" "TODAY=$(date +%Y-%m-%d)"
+        "AI_NAME=$(provider_call "$2" label)" "TODAY=$(date +%Y-%m-%d)" "SCRATCH=$(_brief_scratch)"
 }
 
 # Which AI to use: the helper's preferred one when it is ready here, else ask.

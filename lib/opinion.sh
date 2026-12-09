@@ -172,6 +172,9 @@ _opinion_on_signal() {
     _stop_watcher "${SOA_LIMITED_WATCHER:-}"
     [ -z "${SOA_LIMITED_PID:-}" ] || _kill_group "$SOA_LIMITED_PID"
     _opinion_cleanup
+    # The locks are held by keeper processes (soa_with_lock): let go now, so
+    # they are free the moment this ends, not up to a second later.
+    declare -F soa_locks_let_go >/dev/null && soa_locks_let_go
     exit "$1"
 }
 

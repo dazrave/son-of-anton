@@ -84,14 +84,14 @@ _brains_switch_and_say() {
 _brains_only_starter_files() {
     local dir="$1" tdir f
     local -A starter=()
-    [ "$(git -C "$dir" rev-list --count HEAD 2>/dev/null)" = 1 ] || return 1
+    [ "$(brain_git -C "$dir" rev-list --count HEAD 2>/dev/null)" = 1 ] || return 1
     tdir="$(_brain_template_dir)"
     [ -d "$tdir" ] || return 1
     while IFS= read -r -d '' f; do starter["${f#"$tdir"/}"]=1; done < <(find "$tdir" -type f -print0)
     while IFS= read -r f; do
         [ -n "${starter[$f]:-}" ] || return 1
-        cmp -s <(git -C "$dir" cat-file blob "HEAD:$f" 2>/dev/null) "$tdir/$f" || return 1
-    done < <(git -C "$dir" ls-tree -r --name-only HEAD 2>/dev/null)
+        cmp -s <(brain_git -C "$dir" cat-file blob "HEAD:$f" 2>/dev/null) "$tdir/$f" || return 1
+    done < <(brain_git -C "$dir" ls-tree -r --name-only HEAD 2>/dev/null)
     return 0
 }
 
@@ -100,8 +100,8 @@ _brains_finish_online() {
     local dir="$1" name="$2" trusted=''
     # The one first version that holds only the launcher's own starter files
     # needs no extra warning (the private scan still runs), as when just made.
-    _brains_only_starter_files "$dir" && trusted="$(git -C "$dir" rev-parse --verify -q HEAD)"
-    if [ -n "$(git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir" "$trusted"; return 0; fi
+    _brains_only_starter_files "$dir" && trusted="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
+    if [ -n "$(brain_git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir" "$trusted"; return 0; fi
     if ! _gh_signed_in; then
         ui_note 'To keep a copy on GitHub later: Settings, Brain, Make a private copy on GitHub.'
         return 0
@@ -239,6 +239,7 @@ _brains_add_undo() {
 # on the list, so there is nothing to take back; just stop honestly.
 _brains_add_abort() {
     trap - INT TERM HUP
+    declare -F soa_locks_let_go >/dev/null && soa_locks_let_go
     SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     exit "$1"
 }

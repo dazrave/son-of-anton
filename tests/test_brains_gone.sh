@@ -68,9 +68,12 @@ a_scaffold()   { brain_scaffold; }
 a_project()    { _proj_tsv_write x y; }
 a_conf()       { brain_conf_get MESSAGES_DIR; }
 a_handoff()    { brain_subdir_check handoff; }
+a_soa_save()   { soa_save_main 'what changed'; }
+a_soa_join()   { soa_save_main --join; }
+a_soa_stop()   { soa_save_main --join --stop; }
 set_up_pre() { :; }
 
-for action in name tone git_here git_all check online save chat history msg opinion opinion_prep tidy scaffold project conf handoff; do
+for action in name tone git_here git_all check online save chat history msg opinion opinion_prep tidy scaffold project conf handoff soa_save soa_join soa_stop; do
     for where in "$proj" "$plain"; do
         set_up
         cd "$where" || exit 1
@@ -90,7 +93,7 @@ for action in name tone git_here git_all check online save chat history msg opin
 done
 
 # The ones a person sees say one plain line.
-for action in name tone git_here check online save chat; do
+for action in name tone git_here check online save chat soa_save soa_join soa_stop; do
     set_up; cd "$proj" || exit 1
     out="$("a_$action" 2>&1 | strip)"
     cd "$T_TMP" || exit 1

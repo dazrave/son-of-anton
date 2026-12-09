@@ -399,7 +399,7 @@ project_brief() {
     _projects_root || return 2
     _project_part "$slug" || return 1
     part="$PB_PART"
-    common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
+    common="$(brief_render "$SOA_ROOT/briefs/common.md" "SCRATCH=$(_brief_scratch)")" || return 1
     declare -F talk_block_load >/dev/null && talk_block_load
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/project.md" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \

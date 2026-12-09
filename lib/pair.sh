@@ -15,7 +15,7 @@ _pair_second_available() {
 # pair_brief MAIN SECOND [SLUG]: the opening brief for the main AI.
 pair_brief() {
     local main="$1" second="$2" slug="${3:-}" name=brain part common flag='' TALK_BLOCK='' NAME_BLOCK=''
-    common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
+    common="$(brief_render "$SOA_ROOT/briefs/common.md" "SCRATCH=$(_brief_scratch)")" || return 1
     part='No project was chosen. You work in the brain only.'
     if [ -n "$slug" ]; then
         _projects_root && _project_part "$slug" || return 1

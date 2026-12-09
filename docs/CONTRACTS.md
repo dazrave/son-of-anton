@@ -389,9 +389,10 @@ State folder: `${SOA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/son-of-anton}`
 | Function | Does |
 |---|---|
 | `state_dir` | path. |
-| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME` (`flock`, or a lock folder where `flock` is missing). Status of `CMD`, or 75 if still busy after the wait. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). **Lock order: `second` first, then `brain`; never hold `brain` while an AI runs and never take `second` while holding `brain`.** |
+| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME`. Status of `CMD`, or 75 if still busy after the wait. **Nothing `CMD` starts inherits the lock** (A22, review 1 D5, review 2 D7): with `flock`, the lock is held by a small keeper process (`flock -o`, which ignores Ctrl+C and lets go within a second if the shell that took it dies; its pid is in `SOA_LOCK_KEEPERS` while `CMD` runs), never by the shell, so a git credential cache or a background tidy-up cannot keep it. Where `flock` is missing the lock is a link `NAME.lock.d` whose text is the holder's pid and start time (`ps -o lstart=`); a waiter takes it over when that holder is gone or the pid now belongs to another process, and only one waiter can take over a given holder (a `mkdir` named after it, and the link is removed only if it still names that holder) (review 1 D4). A real folder there (an older version's lock) is waited for as before. The deliberate shared test-folder lock in `lib/scratch.sh` is taken with its own handle and is not affected. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). **Lock order: `second` first, then `brain`; never hold `brain` while an AI runs and never take `second` while holding `brain`.** |
+| `soa_locks_let_go` | lets go at once of every lock THIS shell holds through `soa_with_lock` (its own keepers, newest first; `SOA_LOCK_KEEPERS` and `SOA_LOCK_FDS` are then empty); other shells' locks are never touched. For a signal handler that is about to exit (second opinion, adding a brain), so a caller looking straight after finds the lock free instead of up to a second later. Bounded: about 2 s in all, however many keepers (one budget of 20 reads of 0.1 s on their pipes); past that it carries on to the exit regardless, so a handler never hangs. The normal release at the end of `soa_with_lock` has its own, longer bound (100 reads, about 10 s), so on a slow machine it returns only once the lock is really free and the next caller is not told "busy" by mistake, yet still never hangs. Always 0. |
 | `chat_register PID DIR AI` / `chat_unregister PID` / `chat_reap` | records of chats this launcher started (`running/<pid>` = `DIR<TAB>AI`). `session_run` does this for you. |
-| `ai_active_in DIR` | status 0 if a recorded live chat, or any process named in `SOA_AI_PROCESS_NAMES`, has its working folder at or below `DIR`. Lane 2b must not pull a brain while this is true. |
+| `ai_active_in DIR` | status 0 if a recorded live chat, or any process named in `SOA_AI_PROCESS_NAMES`, has its working folder at or below `DIR`. The silent start-up update never changes a brain while this is true; a save the person or an AI asked for may (section 23). |
 | `path_inside PATH ROOT` | equal or below (not just a shared prefix). |
 | `run_limited SECONDS CMD [ARGS...]` | like `timeout` but works for shell functions; the command runs in its own process group with no keyboard; on time-out the whole group gets TERM, then KILL after 2 s, and is reaped. 124 when time ran out. |
 | `resolve_path PATH` | absolute path with links resolved, even when the end does not exist yet. |
@@ -759,22 +760,55 @@ Acceptance cases:
 8. Not now: local brain in `PROJECTS_HOME/<name>`.
 9. A linked brain missing folders: lists them, adds only the missing ones
    after a yes.
-10. Launch update: uses the branch's configured upstream; no remote, no
-    commits, or detached HEAD = nothing done, nothing alarming said.
-11. Fast-forward only, with `--no-overwrite-ignore`, under `soa_with_lock
-    brain` **held across the `ai_active_in` check and the pull**, 20 s
-    network limit, offline silent.
-12. No pull while `ai_active_in "$(brain_dir)"` is true (tested with a
-    recorded chat and with a process named `claude`).
-13. Plain warnings for: behind, half-finished merge or rebase, notes not
-    saved, notes not sent to GitHub. Never commits on its own.
+10. Launch update: only when the branch has a configured upstream; no
+    remote, no commits, or detached HEAD = nothing done, nothing alarming
+    said. The newest save is read from the CHECKED address and branch (the
+    one a send would use, `brain_join_target`), never from the remote's name.
+11. The download (objects only, no ref, no `FETCH_HEAD`, 20 s limit, offline
+    silent) happens before the lock; then under `soa_with_lock brain`,
+    **held across the `ai_active_in` check and the change**, the brain is
+    brought together with it (`brain_join_locked`, section 23): fast-forward,
+    or a real join when both sides are new.
+12. Nothing is changed while `ai_active_in "$(brain_dir)"` is true (tested
+    with a recorded chat and with a process named `claude`).
+13. Plain lines for: brought up to date (fast-forward, or "N update(s) from
+    GitHub joined with M of yours"), behind, the same note changed in two
+    places, a join waiting in a chat, a half-finished merge or rebase from
+    another tool, notes not saved, notes not sent to GitHub. Never saves new
+    notes on its own (a join of two saved histories is not a save).
 14. Save my notes (A1): refuses, explaining, if anything outside the note
     folders is already staged; that staged change survives untouched
-    (tested).
+    (tested). It runs while an AI works in the brain (it only reads files,
+    and a join never overwrites a file with unsaved changes); after a join
+    with an AI at work it says "If it has one of these notes open, ask it to
+    read them again."
 15. Shows the exact files; skips git-ignored files and files matching the
     secret patterns below; commits only those paths with
     `git commit --only -- <paths>`.
 16. Shows where it will be sent and how many commits, asks before pushing.
+    After saving and before sending it brings the brain together with the
+    online copy when that moved (section 23); "the same note was changed in
+    two places" stops it with the person-facing lines. The send runs
+    WITHOUT the brain lock (an exact, already-made commit; review 2 D9); the
+    lock is taken again briefly to record the result: the tracking ref, the
+    upstream, and the place the person approved (`brain_place_remember`).
+    Refused because GitHub moved on: "GitHub got newer notes while you were
+    deciding, so nothing was sent. Choose Save my notes now again: it will
+    bring them together and then send." Back at "Which GitHub copy should the
+    notes go to?" says nothing more and returns 1 (review 2 D8). A join made
+    just now is listed as "Brought together just now with the notes on
+    GitHub:" and is reviewed only against the parent already at the
+    destination (what it adds there), not against the other side's notes.
+17a. Every git call in a brain goes through `brain_git` (`lib/brain-git.sh`):
+    `core.hooksPath=/dev/null`, `submodule.recurse=false`,
+    `fetch.recurseSubmodules=false`, `push.recurseSubmodules=no` (and
+    `--no-recurse-submodules` on fetch and push), `gc.auto=0`,
+    `maintenance.auto=false`, no signing, no editor, `core.fsmonitor=false`,
+    `rerere.enabled=false`, `merge.autoStash=false`, `GIT_TERMINAL_PROMPT=0`,
+    `GIT_NO_REPLACE_OBJECTS=1`. `msg_git` calls it. A static test checks that
+    `lib/brain*.sh`, `lib/setup-github.sh`, `lib/talk.sh`, `lib/name.sh` and
+    `lib/msg-store.sh` call git only through a wrapper (a line marked
+    `not-a-brain-git` is a global setting, never a brain).
 17. Never `reset --hard`, `stash`, `clean`, or a forced push (grep test).
 18. GitHub step: `gh auth login` web flow then `gh auth setup-git`;
     skippable; `setup_git_name_step` sets `git config --global user.name`
@@ -787,6 +821,41 @@ and `sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|eyJ[A-Za-z0-9_-]
 placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
 `REDACTED`, `TODO` or a path do not count. Also skip file names `.env*`,
 `*.pem`, `*.key`, `id_rsa*`, `*credentials*`.
+
+#### Skills in the brain template (grill-me)
+
+- `template/brain/skills/grill-me.md` is the one source of the text (under 60
+  lines, names no save command; it points at the house rules in `AGENTS.md`).
+  `skills/grill-me.NOTICE.md` credits the idea (mattpocock/skills, MIT); the
+  text is our own.
+- Wrappers hold no copy, only "read `skills/grill-me.md`":
+  `.claude/skills/grill-me/SKILL.md` (Claude Code, `/grill-me`),
+  `.agents/skills/grill-me/SKILL.md` (Antigravity `/grill-me`; Codex `$grill-me`),
+  `.grok/skills/grill-me/SKILL.md` (Grok, `/grill-me`),
+  `.gemini/commands/grill-me.toml` (Gemini CLI, `/grill-me`).
+- `AGENTS.md` carries a "Skills" line, so any AI can use the phrase "grill me".
+- `skills` is a fixed folder name (not a `brain.conf` key). It joins the saved
+  set through `brain_conf_get SKILLS_DIR`, with the same inside-the-brain and
+  not-a-link-out checks as the keyed folders.
+- Existing brains: `brain_check_folders` (link step and Brain > Check my
+  folders) first fetches and fast-forwards the brain, then lists missing
+  folders and starter files together with ONE yes/no (a no is remembered for
+  this run). The files are a fixed list: `skills/*`, the four wrapper folders
+  and `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`. A file already in
+  `HEAD` or `@{u}`, or present in any form (file, folder, link, dangling link),
+  is never added. It never overwrites; an edited `AGENTS.md` keeps its text and
+  gets a printed hint instead. Files it adds are not committed yet (held).
+- Saving the files it adds: by explicit path through `_brain_commit_files`,
+  after dropping any path the person's ignore settings keep out; any failure
+  unstages exactly those paths (`_brain_unstage_offer` refuses no paths, the
+  brain folder, and any path outside it). Starter files left on disk unsaved
+  by a skipped save are offered again by the next check when they are
+  untracked, in no save, not ignored and byte-identical to the shipped
+  version. When a starter file changes in a later version, that finder must
+  accept the blob id of any shipped version, and that list is kept with the
+  files.
+- Tests: `tests/test_skill_grill.sh`, `tests/test_skill_offer.sh`,
+  `tests/test_skill_save.sh`, `tests/test_skill_commit.sh`.
 
 ### Lane 2c: projects and pair up
 
@@ -1148,7 +1217,8 @@ when `helpers_menu` exists, `lib/brain.sh` knows the `MESSAGES_DIR` default
 (`messages`; it is deliberately not in `SOA_BRAIN_KEYS`, so Save my notes
 never treats the messages folder as notes), `template/brain/brain.conf`, and
 the one "Save and push your notes after each piece of work" line in
-`briefs/common.md` and `briefs/solo.md`.
+`briefs/common.md` and `briefs/solo.md` (since A22 the "Save your notes with
+`soa save`" lines, section 23).
 
 Files in the messages folder (names are small letters, digits and dashes,
 at most 40 characters; `all` is a name): a message
@@ -1171,8 +1241,8 @@ they were (`tests/msg_world.sh: snap` checks this around every command).
 
 `msg_push COMMIT PARENT normal|tidy` (in `lib/msg-store.sh`) is the only place
 this lane runs `git push`, and it does not use `_brain_push_checked` or
-`_brain_push_exact` (those refuse while an AI works in the brain; messages
-must work then). Every time it: finds the one concrete address again
+`_brain_push_send` (messages have their own, stricter checks of what a save
+may hold). Every time it: finds the one concrete address again
 (`_brain_dest_choose` then `_brain_dest_resolve`; several saved links is a
 refusal, it never asks a question); requires that COMMIT has exactly one
 parent, PARENT; compares COMMIT with PARENT (`diff-tree -r --no-renames --raw
@@ -1264,8 +1334,14 @@ Shared writer (`lib/brain-values.sh`):
   on the brain folder resolved once, rewrite only the first line of each key
   (new keys are added at the end, in the order given; a `?` key with an empty
   value is only written where its line already exists) through a temporary
-  file beside `brain.conf` and one `mv`, commit only `brain.conf` with hooks
-  off, put the file back if the commit fails. Refuses a linked, not ordinary or
+  file beside `brain.conf` and one `mv`. The save holds ONLY the key change
+  (A22, review 2 D4): it is built from the last saved `brain.conf` plus the
+  change, in a private temporary index inside the brain's git folder, and
+  HEAD moves to it only if HEAD is still what it was; a staged version of
+  `brain.conf` gets the same change (and stays staged), otherwise the index
+  entry becomes the new saved version; any other unsaved edit in the
+  working file stays there, unsaved. The saved version passes the private
+  text check, or nothing changes. If the save fails nothing is changed. Refuses a linked, not ordinary or
   unwritable `brain.conf`, a bad key (`[A-Z][A-Z0-9_]*`), a repeated key and a
   value holding a byte 0x00 to 0x1F or 0x7F (checked as bytes under `LC_ALL=C`, so
   every computer agrees; nothing else is refused). 0 saved or already so, 1 refused (a plain
@@ -1303,7 +1379,7 @@ Where the name shows (every line below calls `soa_name`, or `$SOA_NAME_CUSTOM` f
 `tests/test_name_places.sh` lists them): the title under the brain name and
 the opening reveal; "X never deletes any of these" (`lib/tidy.sh`); "Close X
 and open it again", "that X did not install" and "the one X manages"
-(`lib/node.sh`); "open X again to download them" (twice, `lib/brain-send.sh`);
+(`lib/node.sh`);
 "X cannot give it that access" (`lib/helpers-menu.sh`); "X did not make it"
 and "start X from a shortcut" (`lib/setup-shortcut.sh`); "X is ready. Open it
 in a terminal window" (`bin/soa`).
@@ -1496,19 +1572,376 @@ GitHub sign-in, careful mode, phone remote, tidy settings, `DEFAULT_AI` and
 `PROJECTS_HOME`. History (`history.tsv`) is per brain already: "Carry on", "Last
 time" and "Older chats" show only the brain the window is in.
 
-**Sharing a brain between two people (investigated, not changed).** Two computers
-that link the same GitHub brain: see `tests/test_brains_share.sh`, which pins what
-the existing saving code shows. (a) Only the other computer saved: opening the
+**Sharing a brain between two people.** Two computers that link the same
+GitHub brain: see `tests/test_brains_share.sh`, which pins what the launcher
+shows since A22 (section 23). (a) Only the other computer saved: opening the
 launcher brings their notes in ("Brain brought up to date (N new update(s) from
-GitHub)."); a Save my notes now before reopening saves here and then refuses to
-send ("The place you send to has newer notes than this computer, so nothing was
-sent. Close your AIs, open Son of Anton again to download them, then save
-again."). (b) Both saved different notes, and (c) both changed the same note: the
-launcher never merges, so both end up with "GitHub has newer notes, but I could
-not add them safely. Your files are untouched. Ask your AI to help." and "N saved
-update(s) have not been sent to GitHub yet."; Save my notes now then refuses to
-send with the "newer notes" line, whose advice (reopen the launcher) does not
-help in (b) and (c).
+GitHub)."); a Save my notes now before reopening saves here, brings theirs in
+("Brain brought up to date: N update(s) from GitHub joined with M of yours.")
+and sends both when the person says yes. (b) Both saved different notes:
+opening the launcher joins them the same way and counts what is not sent yet;
+Save my notes now asks before sending. (c) Both changed the same note: the
+note is named ("The same note was changed here and on GitHub:"), nothing here
+is changed, nothing is sent, and the person is asked to start a chat and say
+"bring my notes together" (`soa save --join`).
+
+## 23. Bringing notes together and `soa save` (A22)
+
+Files: `lib/brain-git.sh` (`brain_git`), `lib/brain-join.sh` (the join),
+`lib/brain-join-chat.sh` (`soa save --join`), `lib/brain-cmd.sh` (`soa save`),
+all in `SOA_LANE_LIBS`; `bin/soa` dispatches `soa save ...` early, like `soa
+msg` (no update check, no menu, no AI update, nothing read from the keyboard).
+Tests: `tests/brain_world.sh` (online copy plus computers A, B and C, each with
+its own settings and state folder; a small `git` stub that runs the real one
+after a signal or a pause), `tests/test_brain_join.sh`,
+`tests/test_brain_soa_save.sh`, `tests/test_brain_git_wrapper.sh`,
+`tests/test_brain_conf_keys.sh`, `tests/test_state_locks.sh`.
+
+**The join** (`brain_join_target`, `brain_join_fetch`, `brain_join_locked`):
+the newest save at the checked address and branch is fetched first, without
+the lock (objects only). Then under lock `brain`:
+- a join the launcher started and a hard kill cut short (marker
+  `soa-join-auto` in the git folder, holding the commit before and the online
+  save) is recovered first (see "Recovery after a hard kill" in 23a; the
+  line comes from `brain_join_recovered_line`, the only place it is worded).
+- a join a chat started (marker `soa-join-chat`) is left alone: status 6;
+  any other half-finished merge or rebase: status 7.
+- same, or only this computer is ahead: nothing. Online only ahead:
+  fast-forward (`--ff-only --no-overwrite-ignore`). Both new: `git merge
+  --no-ff --no-edit --no-verify --no-overwrite-ignore --no-gpg-sign
+  --no-rerere-autoupdate -m "Bring together notes from two places"`.
+- refused before anything is done (status 3, nothing changed) when something
+  is staged, or when GitHub changed a file that has unsaved changes here
+  (they are named).
+- if the same note was changed in both places: `merge --abort` at once, then
+  it is PROVED nothing changed (HEAD, the index entries, every changed or new
+  file and its content, compared before and after); status 4 with up to five
+  names. If the proof fails: status 5, "Something went wrong while bringing
+  your notes together...", never "nothing was changed".
+- git runs in its own process group, so Ctrl+C at the keyboard reaches only
+  the launcher, which waits for git, puts back a clash, and only then stops
+  (status 130/143 from the signal). A completed join is kept whole. A hard
+  kill leaves the marker for the next run.
+- afterwards the tracking ref (when the remote's address is the checked one)
+  points at the online save, so ahead/behind is right at the next start.
+
+When a join may run while an AI works in the brain: the start-up update
+never (it warns "An AI is working in your brain, so I have not downloaded the
+latest notes yet."); Save my notes and `soa save` may (git never overwrites a
+file with unsaved changes, and the pre-check refuses first). `soa save` tells
+the AI to read open notes again; Save my notes tells the person to ask it to.
+
+Person-facing lines (start-up and Save my notes): "Brain brought up to date
+(N new update(s) from GitHub)."; "Brain brought up to date: N update(s) from
+GitHub joined with M of yours."; the same note changed: "The same note was
+changed here and on GitHub:", the names, "Nothing was lost and nothing here
+was changed.", "Start a chat and say: bring my notes together."; a chat's
+join waiting: "Your notes are part way through being brought together in a
+chat, so nothing was downloaded." and "Start a chat and say: finish bringing
+my notes together. Or say: stop bringing my notes together."; unsaved notes
+in the way: "GitHub has newer versions of notes you have not saved yet, so I
+did not bring them in:", the names, "Your files are untouched. Save your
+notes (Settings, Save my notes now), then they can be brought together."
+
+**The approved place.** `brain_place_remember DIR LOCAL_BRANCH ADDRESS BRANCH`
+keeps one line per brain in `<brain_state_home>/send-places.tsv` (outside the brain; see 23a).
+It is written only after a send the person said yes to on screen (Save my
+notes, Make a private copy on GitHub). `brain_place_confirmed DIR` is true only
+when the destination worked out now (no question asked: one followed remote,
+one concrete address, no rewrite rule, no sign-in in it) is exactly that line.
+An existing brain has no line until the person's next approved send.
+
+**`soa save "what changed"`** works on the configured brain (one marked place,
+`_bsave_brain`, for a chat's own brain later). Steps, through the same code as
+Save my notes: under the lock (bounded wait `SOA_SAVE_LOCK_WAIT`, default 20
+s) finish a chat's join if one is waiting; refuse staged changes outside the
+note folders; the private-text check on everything that would be saved,
+BEFORE anything is saved (any hit: nothing saved, status 4); save the note
+folders with the description (one line, control characters removed, at most
+100 characters, passed as one argument, never a flag or a format; empty =
+"Save notes YYYY-MM-DD"); then, only if the place is approved: fetch, bring
+together, review what would travel (private text: status 4; anything outside
+the note folders other than `brain.conf`: kept for the person), send exactly
+HEAD without force and without the lock, record under the lock; a refusal
+because GitHub moved on starts again (3 rounds). Safe from several chats at
+once (each step under the lock).
+
+| Status | Outcome | Line (standard output for 0, standard error otherwise) |
+|---|---|---|
+| 0 | saved and sent | `Saved N note file(s). Sent K save(s) to ADDRESS.` |
+| 0 | saved, kept here: no approved place | `Saved N note file(s). Kept on this computer: the person has not yet approved where this brain is sent from this computer. They can do that once in Settings, Save my notes now.` |
+| 0 | saved, kept here: not linked | `... Kept on this computer: this brain is not linked to GitHub, so it stays on this computer.` |
+| 0 | saved, kept here: offline | `... Kept on this computer: GitHub could not be reached just now. It will go with the next save.` |
+| 0 | saved, kept here: more than notes waiting | `... Kept on this computer: some saves waiting to go hold more than notes, so the person needs to check them in Settings, Save my notes now.` |
+| 0 | nothing to save | `Nothing new to save. Everything is already on GitHub.` (or `Nothing new to save. Sent K save(s) to ...` / `... Kept on this computer: ...`) |
+| 0 | after a join | the line above plus ` Brought in N update(s) from GitHub first: read any note you have open again before you change it.` |
+| 0 | a chat's join finished | `Notes brought together and saved. Sent ...` (or `Notes brought together, and N note file(s) saved. ...`) |
+| 1 | could not do it | a plain reason, for example `This brain is not ready for saving yet...`, or unsaved non-note files in the way of what GitHub changed |
+| 2 | used wrongly | the usage |
+| 4 | refused: private text | `Nothing was saved, because something private-looking was found:`, then `  PATH: KIND` (KIND: something that looks like a password or key / an access key or token / a file name that usually holds passwords or keys / too big to check; never the text), then `Tell the person. Do not try to get around this check.` (when the private text is in an earlier save waiting to go: `Saved N note file(s) on this computer, but nothing was sent: something waiting to go looks private:`) |
+| 5 | refused: same note changed in two places | `Saved N note file(s) on this computer. Not sent: the same note was changed in two places:`, the names, `Nothing was lost and nothing here was changed. To bring them together, run: soa save --join` |
+| 6 | notes are marked, waiting for edits | from `--join`: `The same note was changed in two places. These notes are now marked:`, the names, how the markers look, `Edit each note so that both sets of changes are kept, and take those marker lines out. Ask the person before leaving anything out.`, `Then run: soa save "brought notes together"`, `To give up and put everything back as it was: soa save --join --stop`; from `soa save` while a marker line (`<<<<<<<`, `>>>>>>>` or `|||||||` at a line start) is left: `Nothing was saved: these notes still have the marker lines in them:` |
+| 75 | busy | `The brain is busy (something else is saving it). Nothing was saved. Run soa save again in a moment.` (or, after saving: `Saved N note file(s) on this computer. Not sent: the brain is busy ...`) |
+
+**`soa save --join`**: needs one checked address; fetches; under the lock:
+nothing to do (`Nothing to bring together: the notes here already hold
+everything on GitHub.`, 0), a plain fast-forward (0), or the join with marker
+`soa-join-chat` (commit before, online save, then the notes in question). No
+clash: the join is finished at once (`Brought together with no notes to edit
+by hand. Run soa save "brought notes together" to send them.`, 0). Clash: the
+notes are left marked (6). Refused, changing nothing, when unsaved changes are
+in the way (1, "Save your notes first") or something is staged. Finishing
+(`soa save`): every note in question (from the marker and from git) must have
+no marker line, passes the private-text check, is staged (added, or removed
+if the AI deleted it), and the join is saved with the fixed message; then the
+normal steps go on. **`soa save --join --stop`**: only a join with the chat
+marker is stopped (see 23a for the lines and their proof). A join started by
+another tool is never finished or stopped (1).
+
+**Briefs and the brain template** say exactly this (`briefs/common.md`,
+`solo.md`, `helper.md`, and `project.md`/`pair.md` through `{{COMMON}}`;
+`template/brain/AGENTS.md` rule 4 and "Bringing notes together";
+`template/brain/README.md`): save with `soa save "what changed"` after each
+piece of work; never run `git commit`, `git push` or `git pull` in the brain;
+if private text is found, tell the person and do not work around it; read
+open notes again after updates were brought in; "bring my notes together" =
+`soa save --join`, edit, `soa save "brought notes together"`; "finish
+bringing my notes together" = `soa save --join` to list what is still marked;
+"stop bringing my notes together" = `soa save --join --stop`. Existing brains
+keep their own `AGENTS.md` (scaffolding only adds missing files, never
+overwrites); the briefs say that where older house rules ask for "Save my
+notes now", `soa save` is that same checked save.
+
+**Test folder lines** (`{{SCRATCH}}` in `solo.md`, `common.md`, `helper.md`,
+from `scratch_brief_text` through `_brief_scratch` in `lib/chats.sh`): where a
+test folder can be made, the AI is told to check `printenv SOA_SCRATCH` first,
+and if it is empty to ask the person before making test copies anywhere and
+never to build a path from an empty `SOA_SCRATCH`; where none can be made
+(no `flock` or `/proc`, as on a Mac) the brief says there is no test folder
+(review 2 D3). Never "set for this chat", never "it is cleared later" as an
+invitation to delete it.
+
+### 23a. Round 2: nothing is thrown away without a copy (A22)
+
+Principle: nothing a person or an AI wrote is discarded without a copy kept,
+and "nothing was lost / nothing here was changed" is only said right after it
+was proved (the before and after snapshot, `_bjoin_snap`).
+
+**Kept folder** (`lib/brain-guard.sh`, `brain_keep_copy DIR REL...`):
+`<brain_state_home>/kept/<YYYYmmdd-HHMMSS[-N]>/<same relative path>`, every
+folder made with mode 700, outside the brain. `brain_state_home DIR` is
+`<config>/brains/<id>/` when DIR is this window's listed brain (the id the
+brain list uses, so a brain taken off the list takes its kept copies and send
+places with it to `brains/.removed-<id>-<date>/`), else `<state>/brain/<brain
+key>/` (no list yet, or a folder that is not this window's brain). `<brain key>` is the brain
+folder's name (letters, digits, `.`, `_`, `-`, at most 40) plus `-` and the
+`cksum` of its full path. Nothing in the launcher deletes a kept folder; the
+Tidy screen may list them later. If a copy cannot be made, the action that
+needed it changes nothing and says so.
+
+**`soa save --join --stop`**: before anything is put back, every file the
+stop would change (the join's own changes, the notes in question and the
+names kept beside them) whose content is not one of the saved versions is
+copied to a kept folder; then those files are put back to the commit before
+(one by one, so an auto-joined note edited during the join no longer jams
+it) and the join is ended. The put-back is then checked: HEAD is the commit
+before, no join is open, and every path it put back is exactly as in that
+save (index and disk); otherwise `It could not be put back as it was. Tell
+the person.` (1). Lines, in this order: `Copies of the notes edited since soa
+save --join are kept in <folder>` (only when there were any), then
+`Stopped. Everything is back as it was before soa save --join.` ONLY when the
+fingerprint of the whole brain (`_bjoin_print`, the one the automatic join
+uses) taken just before `soa save --join` ran git (`soa-join-before` in the
+git folder) matches now; otherwise `Stopped. The notes in question are back
+as they were in the last save.` A Ctrl+C during `soa save --join` says
+`Stopped. Everything is back as it was.` only on the same proof, else
+`Stopped part way, and I could not prove that everything is back as it was.
+Tell the person.` Copy failed:
+`Nothing was stopped: a copy of the edited notes could not be kept. Tell the
+person.` (status 1, nothing changed).
+
+**Recovery after a hard kill** (`brain_join_recover`): the launcher's marker
+`soa-join-auto` holds the commit before, the online save and, once git has
+stopped with notes in question, a fingerprint (`_bjoin_snap | cksum`). At the
+next run, on every route (start-up, Save my notes, `soa save`, `--join`,
+`--stop`): if MERGE_HEAD is that online save, HEAD is that commit, and the
+fingerprint matches, the join is undone: `An earlier try at bringing your
+notes together was cut short. I put everything back as it was.` In every
+other case where it is that join nothing is undone: it becomes a join
+waiting in a chat (`bjoin_finish_open`, below): anything edited since: `An
+earlier try at bringing your notes together was cut short, and notes were
+changed since, so I left them as they are.`; the kill came while git was
+still running, so no fingerprint was written: `An earlier try at bringing
+your notes together was cut short. I could not tell whether notes were
+changed since, so I left them as they are.` Never "Nothing was lost". All
+three lines come from `brain_join_recovered_line` (BRAIN_JOIN_RECOVERED 1,
+open, unsure), used by the start-up, Save my notes and `soa save`. A
+marker that does not match the open join (another tool's) is removed and the
+join is left alone (status 7, "Another tool left a change...").
+
+**How notes are joined.** Before every join (fast-forward included) the
+launcher writes the brain's `info/attributes` in the git folder, its own
+file, rewritten each time (it outranks any `.gitattributes` from GitHub):
+```
+# Written by the launcher before notes are brought together, and written
+# again each time. It outranks .gitattributes files that arrive from GitHub.
+* merge=text conflict-marker-size=7 -working-tree-encoding
+```
+If the file there is the person's own (a plain file with other text), it is
+first copied, once per brain (`<brain_state_home>/attributes-kept` records
+it), to `<brain_state_home>/kept/<time>-attributes/attributes`, and the join
+says: `Your own .git/info/attributes file was replaced by the launcher's. A
+copy of yours is kept in <folder>` (start-up and Save my notes: a note line;
+`soa save`: after the result; `soa save --join`: first).
+`merge=text`: notes join line by line, never `union`, `ours`, `binary` or a
+custom program chosen by online content. `conflict-marker-size=7`: the
+marker lines are the ones the instructions describe. `-working-tree-encoding`:
+no re-encoding. Filters (a large-file store) are left as the brain sets them.
+
+**Kinds of "same note changed in two places"** (`lib/brain-join-both.sh`;
+a "root" is the note's own name, even where git put a side under `NAME~...`;
+the kind comes from the two saved versions, never from the working file):
+text (both plain files, no NUL byte in the first 8000 bytes): marker lines,
+for the AI. Every other kind KEEPS BOTH, never choosing: this computer's
+version stays under its name, GitHub's goes beside it as `NAME (from GitHub,
+YYYY-MM-DD).EXT` (`, 2`, `, 3` added inside the brackets when taken). The
+`soa save --join` lines (after `Some notes could not be joined line by line,
+so both versions were kept:`):
+- not text: `NAME: changed in both places, and it cannot be joined line by line. This computer's version stays as NAME, and GitHub's version is now BESIDE`
+- removed on GitHub, changed here: `NAME: removed on GitHub but changed here. It stays here as it is.`
+- removed here, changed on GitHub: `NAME: removed here but changed on GitHub. GitHub's version is now BESIDE`
+- a note on one side, a folder on the other: `NAME: a note on one side and a folder on the other. This computer's version stays as NAME, and GitHub's version is now BESIDE`
+- a different kind of file (a link): `NAME: a different kind of file on each side. This computer's version stays as NAME, and GitHub's version is now BESIDE`
+With no text notes left: `Nothing needs editing by hand. Run soa save "brought notes together" to save and send them.` (0); `soa save` then finishes normally.
+
+**One way to settle an open join** (`bjoin_finish_open DIR HEAD TIP`, used by
+`soa save --join`, by the recovery of a cut-short automatic join, and by
+`soa save` when it finds a chat's join whose marker has no list yet, which
+is what a kill during `soa save --join` leaves): it keeps both for every note
+in question that is not text, then writes the chat's marker (commit before,
+online save, every name including the files beside) in one step. It is safe
+to run again after a kill at any point: before changing anything it writes a
+plan (`soa-join-plan` in the git folder: the two saves, then `KIND<TAB>ROOT<TAB>BESIDE`
+per note), and a later run for the same saves works from the plan and from
+the index and disk, writing the same names (never a second file beside).
+A step of the plan that is cut short (the kind of clash, or the name of the
+file beside) stops the join before the plan is written; an empty or unknown
+answer is never read as "removed online". The stop is the usual one, put
+back as before only when proved.
+Copies of edited files go to a kept folder first. git's aside copies of a
+note in question (`NAME~HEAD`, `NAME~MERGE_HEAD`, `NAME~<save>`, in the
+index or the folder) are named in the plan (`aside` lines) when it is
+written, before any step that can make them; every run of the plan copies
+an edited one to the kept folder and then removes them, so no save ever
+takes one for a note. A file beside that is
+listed in the marker, still in the index and missing from disk is written
+back from the index before `soa save` saves anything, so no later step ever
+saves its removal.
+The start-up and menu `rc 4` lines name the roots.
+
+**Joined line by line**: notes changed on both sides that git joined with no
+clash are named (menu: `ui_note`, `soa save`: standard output after the
+result): `These notes were changed in both places and joined automatically:`,
+the names, `Read them again.`
+
+**Identical new files**: an untracked file here that is byte for byte the
+file arriving from GitHub is not "in the way": it is taken out of git's way
+just before the join and put back (from the saved copy) if the join did not
+write it. Different content still stops, naming the files.
+
+**Stale copies, status 7** (`_bsave_stale_check`): each chat has an id,
+`SOA_CHAT_ID` (exported by `_session_child`: the chat's recorded process
+number, the name of its `running/` record) and remembers the newest save it
+started with or last saved (`<state>/seen/<id>`: commit, tab, brain folder).
+The remembered save moves to the chat's OWN save right after it is made,
+before any join that same `soa save` does: what the join brings in counts as
+unseen until the chat saves those notes again. On `soa save`, each note this
+save changes that saves made since then changed is checked (base: the note
+at the remembered save, empty if it did not exist then; theirs: the brain
+now; mine: the chat's file), `_bguard_reflects`. The check never edits the
+chat's file and never joins two saves of this computer:
+- (a) mine already reflects every change since base, compared as line
+  multisets (a last line with no newline and a carriage return count as
+  part of the line): every line theirs ADDED is in mine at least as often as
+  in theirs, and every line theirs REMOVED is in mine at most as often as in
+  theirs. The file is saved exactly as written. A note with a NUL byte
+  passes only when mine is theirs exactly. Accepted limit: lines are
+  compared as a multiset, so where theirs only reordered lines an
+  out-of-date copy passes and undoes the reorder (no text is lost, only the
+  order).
+- an unknown base is never "not stale": when the remembered save is gone or
+  is no longer in the history (a save amended or rewritten and sent with
+  force), every planned note whose file differs from the saved one is case
+  (b), with the cause `Nothing was saved: the saved history was rewritten
+  since you last read these notes:`. A note identical to the saved one is
+  simply nothing to save.
+- (b) otherwise: nothing is saved, status 7, in this order: the chat's
+  version is copied to a kept folder and the copy checked; then the note is
+  set to theirs exactly (written to a new file beside it and renamed over
+  it, or removed if theirs has none); then the remembered save moves to
+  now. Between the copy and the first change a pending notice is written
+  (`<brain_state_home>/pending/<chat id>`: the kept folder, then the note
+  names, each ending in a NUL), and it is removed only after the message
+  below is printed. If a kill comes in between, the next `soa save` or start
+  of that chat prints `Your earlier save was stopped part way. Your version
+  of these notes is kept in <folder>:` and the names first, then removes it.
+  At the start of every save (any chat's `soa save`, Save my notes), for
+  every chat's pending notice (`brain_pending_finish`): a listed note whose
+  file is byte for byte that notice's kept copy and differs from the saved
+  version has the cut-short step finished (set to the saved version, as
+  above); a note written since is left to the usual rules. The notice itself
+  is shown and removed only by its own chat. Chat ids are process numbers,
+  so a later unrelated chat that reuses the number may show an old notice
+  once (its text is still true). The chat's next save, after it reads the note again and makes its
+  change again, is case (a), so a removal or a correction goes through on
+  the second try. The heading names the cause, per note, from where the
+  saves that touched it came: `Nothing was saved: another chat (or Save my
+  notes) on this computer changed these notes since you last read them:`
+  (saves the launcher made here, `<brain_state_home>/saved-here`, the newest
+  500), `Nothing was saved: these notes were updated from GitHub since you
+  last read them:` (saves reached from the online copy), `Nothing was saved:
+  these notes were changed by another save since you last read them:`
+  (anything else). Then the names, `Nothing is lost: your version of each is
+  kept in <folder>` (always, when a file was kept), `Read it again, make
+  your change again, then run soa save again.`
+Status 7 is never an error to retry around: the chat re-reads the named
+notes and makes its change again. With no `SOA_CHAT_ID` (or no record for
+it) the check is skipped. When the planned files hold nothing that differs
+from the last save, `soa save` has nothing to save (0, `Nothing new to
+save.`), never "could not be saved".
+
+**Sent N save(s)** counts what GitHub did not have yet (`git push
+--porcelain`: `=` means another chat already sent it, 0).
+
+**Leftovers** (`brain_tidy_leftovers`, under the lock at the start of every
+join, save and settings change): `.brain.conf.XXXXXX` in the brain,
+`soa-conf.XXXXXX` and `info/attributes.soa.N` in the git folder, and
+`<state>/seen/N.tmp.N` and `<brain_state_home>/pending/N.tmp.N`; only names of exactly those shapes, and only ones
+older than a minute (a younger one may be being written right now by a
+writer without the brain lock, such as a chat starting).
+
+**ssh** never asks: network calls through `brain_git` (fetch, push,
+ls-remote, clone) run with `GIT_SSH_COMMAND='ssh -o BatchMode=yes'` unless the
+person set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`.
+
+**Numbers from the environment** (`soa_num VALUE MIN MAX DEFAULT` in
+`lib/state.sh`): checked with a pattern before any arithmetic, else the
+default. `soa_net_secs MULT` (`SOA_NET_TIMEOUT`, 1 to 3600, default 20),
+`_bsave_wait` (`SOA_SAVE_LOCK_WAIT`, 0 to 3600, default 20); the lock and
+`run_limited` check their own arguments too.
+
+**For the next integration (not built): working out "the brain".** These
+read `brain_dir()` themselves and must all follow `SOA_BRAIN` together:
+`_bsave_brain` (`lib/brain-cmd.sh`, now `brain_root`; a gone brain gives `brain_gone_say` and changes nothing), `brain_dir` (`lib/config.sh`),
+`brain_conf_get` and `_brain_conf_raw` (`lib/brain.sh`), `brain_subdir_check`
+(`lib/state.sh`), `brain_canonical` (`lib/sessions.sh`, used by name and tone
+saves), `brain_update_at_launch` and `brain_save_notes` (`lib/brain.sh`),
+`_bvalues_put_locked` (`lib/brain-values.sh`), `_brain_make_in_locked`
+(`lib/setup-github.sh`), `brain_seen_start` and `brain_state_home` (`lib/brain-guard.sh`). `soa save` settles strictly (`SOA_BRAIN_STRICT=1 brains_settle || exit 1`) in `bin/soa` before any brain use. Per brain
+already: `send-places.tsv` and the kept folder (both under `brain_state_home`,
+one per brain id), both join markers and `info/attributes` (in that brain's git
+folder). Shared by all brains: lock `brain` (one queue) and
+`<state>/seen/<chat id>` (one record per chat, naming its brain).
 
 ## 24. Sign-in sets (lane 2j, A20: `lib/signin-sets.sh`, `docs/SIGNIN-SETS.md`)
 

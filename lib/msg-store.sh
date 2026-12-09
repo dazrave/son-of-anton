@@ -17,12 +17,13 @@
 # folder inside it). Set by msg_sync: MSG_TIP. By msg_load: MSG_FILE (name
 # -> blob), MSG_IDS (sorted message ids), MSG_REC ("id|kind|who" -> blob).
 
-# Every git call in this lane goes through here: replacement objects are off,
-# so what is checked is exactly what is sent, and git never stops to ask for a
-# password.
+# Every git call in this lane goes through here, and so through the brain's
+# one git wrapper (lib/brain-git.sh): replacement objects are off, so what is
+# checked is exactly what is sent; git never stops to ask for a password; no
+# hook, submodule or background tidy-up runs.
 msg_git() {
     local -x GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
-    git "$@"
+    brain_git "$@"
 }
 
 msg_err() { printf '%s\n' "$1" >&2; }
@@ -70,7 +71,7 @@ _msg_have_commit() { msg_git -C "$MSG_DIR" cat-file -e "$1^{commit}" >/dev/null 
 # the answers were not clear.
 _msg_remote_tip() {
     local want="refs/heads/$BRAIN_DEST_BRANCH" out line id name found=0 tip=''
-    out="$(run_limited "${SOA_NET_TIMEOUT:-20}" msg_git -C "$MSG_DIR" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
+    out="$(run_limited "$(soa_net_secs 1)" msg_git -C "$MSG_DIR" ls-remote --heads -- "$BRAIN_DEST_RAW" "$want" 2>/dev/null)" || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         id="${line%%[[:space:]]*}"
@@ -91,7 +92,7 @@ _msg_remote_tip() {
 _msg_fetch_tip() {
     local tip="$1"
     _msg_have_commit "$tip" && return 0
-    run_limited "${SOA_NET_TIMEOUT:-20}" msg_git -C "$MSG_DIR" fetch --quiet --no-write-fetch-head --no-tags --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
+    run_limited "$(soa_net_secs 1)" msg_git -C "$MSG_DIR" fetch --quiet --no-write-fetch-head --no-tags --refmap= -- "$BRAIN_DEST_RAW" "refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1
     _msg_have_commit "$tip"
 }
 
@@ -436,7 +437,7 @@ msg_push() {
     fi
     # The address is given as a one-off remote with no fetch rule, so newer git
     # has no remote-tracking name (origin/main) to move when this goes through.
-    run_limited $((${SOA_NET_TIMEOUT:-20} * 3)) msg_git -C "$MSG_DIR" -c core.hooksPath=/dev/null -c push.followTags=false \
+    run_limited "$(soa_net_secs 3)" msg_git -C "$MSG_DIR" -c core.hooksPath=/dev/null -c push.followTags=false \
         -c "remote.$MSG_PUSH_REMOTE.url=$BRAIN_DEST_RAW" \
         push --quiet --no-verify --no-follow-tags --no-recurse-submodules -- \
         "$MSG_PUSH_REMOTE" "$commit:refs/heads/$BRAIN_DEST_BRANCH" >/dev/null 2>&1 || return 3

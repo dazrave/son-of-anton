@@ -206,6 +206,8 @@ _session_child() {
         ui_warn 'Your brain is being updated just now. Please try again in a moment.'
         exit 75
     fi
+    # The chat's id (its recorded process number) and the newest save it starts with.
+    declare -F brain_seen_start >/dev/null && brain_seen_start "$BASHPID"
     cd "$SOA_CMD_CWD" || exit 1
     # This chat's own test folder (set up here, in the chat's own process).
     declare -F scratch_enter >/dev/null && scratch_enter "$ai" "$SOA_CMD_CWD"

@@ -79,7 +79,7 @@ soa_channel() {
 _selfupdate_move_to_stable() {
     local upstream="$1" stable old oldbranch
     [ "$(soa_channel)" = stable ] && [ "$upstream" = origin/main ] || return 0
-    _su_limited "$SOA_NET_TIMEOUT" git -C "$SOA_ROOT" fetch --quiet origin '+refs/heads/stable:refs/remotes/origin/stable' >/dev/null 2>&1 || return 0
+    _su_limited "$(soa_num "${SOA_NET_TIMEOUT:-}" 1 3600 20)" git -C "$SOA_ROOT" fetch --quiet origin '+refs/heads/stable:refs/remotes/origin/stable' >/dev/null 2>&1 || return 0
     stable="$(_git_root rev-parse --verify --quiet 'refs/remotes/origin/stable^{commit}')" || return 0
     [ "$stable" = "$(cat "$(_selfupdate_bad_file)" 2>/dev/null)" ] && return 0
     if [ -n "$(_git_root status --porcelain --untracked-files=no)" ]; then
@@ -127,7 +127,7 @@ _selfupdate_locked() {
         return 0
     fi
     upstream="$(_git_root rev-parse --abbrev-ref '@{u}' 2>/dev/null)" || return 0
-    _su_limited "$SOA_NET_TIMEOUT" git -C "$SOA_ROOT" fetch --quiet >/dev/null 2>&1 || return 0
+    _su_limited "$(soa_num "${SOA_NET_TIMEOUT:-}" 1 3600 20)" git -C "$SOA_ROOT" fetch --quiet >/dev/null 2>&1 || return 0
     _selfupdate_move_to_stable "$upstream"
     rc=$?
     if [ "$rc" -eq "$SOA_UPDATE_RESTART" ]; then SOA_UPDATE_STATE=updated; return "$rc"; fi

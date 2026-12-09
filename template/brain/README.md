@@ -5,8 +5,19 @@ add to as they work.
 
 Nothing is saved automatically. When you choose "Save my notes now" in Son of
 Anton, your new notes are kept, with the date, in this folder on this computer.
-Sending them to GitHub is a second, separate step that you are asked about each
-time. Once they are on GitHub they can follow you between computers.
+It then asks before sending them to GitHub. Once they are on GitHub they can
+follow you between computers.
+
+Your AIs save with the command `soa save` after each piece of work. It does the
+same checks as Save my notes now: only the note folders, nothing that looks
+like a password or key. It sends only to the place you said yes to in Save my
+notes now on this computer; until you have done that once, it keeps the notes
+on this computer.
+
+If your notes changed in two places (another computer, or a message from an
+app), the launcher brings them together by itself. If the same note was changed
+in both places it changes nothing, tells you, and asks you to start a chat and
+say "bring my notes together".
 
 Folders:
 
@@ -20,6 +31,11 @@ Folders:
 
 `AGENTS.md` holds the house rules every AI follows here. `CLAUDE.md` and
 `GEMINI.md` simply point to it, so each tool reads the same rules.
+
+Say "grill me" and your AI will question you about a plan, one choice at a
+time, before it does any work. In Claude, Gemini, Grok and Antigravity you can
+also type /grill-me. In Codex, type $grill-me. The page it follows is
+`skills/grill-me.md`, and the `skills` folder is saved with your notes.
 
 Folder names can be changed in `brain.conf`. Only the folders listed there are
 saved and shared.

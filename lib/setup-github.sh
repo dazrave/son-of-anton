@@ -28,7 +28,7 @@ _gh_user() {
 
 _git_guess_name() {
     local name
-    name="$(git config user.name 2>/dev/null)"
+    name="$(git config user.name 2>/dev/null)"  # not-a-brain-git
     [ -z "$name" ] && name="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f5 | cut -d, -f1)"
     [ -z "$name" ] && name="$(id -un 2>/dev/null)"
     printf '%s\n' "$name"
@@ -44,7 +44,7 @@ _git_ask_global() {
     local key="$1" question="$2" def="$3"
     ui_ask "$question" "$def" || return 1
     _git_text_ok "$UI_ANSWER" || { ui_warn 'Please type something.'; return 1; }
-    git config --global "$key" "$UI_ANSWER" || { ui_warn 'I could not save that.'; return 1; }
+    git config --global "$key" "$UI_ANSWER" || { ui_warn 'I could not save that.'; return 1; }  # not-a-brain-git
     return 0
 }
 
@@ -57,7 +57,7 @@ _git_email_for() {
 # Sets the global git name (and email) only when missing.
 setup_git_name_step() {
     local cur email
-    cur="$(git config --global user.name 2>/dev/null)"
+    cur="$(git config --global user.name 2>/dev/null)"  # not-a-brain-git
     if [ -z "$cur" ]; then
         ui_say 'Your saved notes carry a name, so you can tell who wrote what.'
         ui_note 'This name is also used by any other code project on this computer that is saved with git.'
@@ -70,7 +70,7 @@ setup_git_name_step() {
         cur="$UI_ANSWER"
     fi
     ui_tick "Saved notes will carry the name: $cur"
-    email="$(git config --global user.email 2>/dev/null)"
+    email="$(git config --global user.email 2>/dev/null)"  # not-a-brain-git
     if [ -z "$email" ]; then
         ui_note 'Saved notes also carry an email address. Any address will do; it is never checked.'
         _git_ask_global user.email 'Email address for your saved notes?' "$(_git_email_for "$cur")" || return 0
@@ -82,27 +82,27 @@ setup_git_name_step() {
 # Ask for a name and store it where WHERE says (a folder, or "" = everywhere).
 _git_ask_name_for() {
     local where="$1" cur
-    if [ -n "$where" ]; then cur="$(git -C "$where" config user.name 2>/dev/null)"
+    if [ -n "$where" ]; then cur="$(brain_git -C "$where" config user.name 2>/dev/null)"
     else
-        cur="$(git config --global user.name 2>/dev/null)"
+        cur="$(git config --global user.name 2>/dev/null)"  # not-a-brain-git
         ui_note 'This changes the name for every code project on this computer that is saved with git.'
     fi
     ui_ask 'What name should go on your saved notes?' "${cur:-$(_git_guess_name)}" || return 1
     _git_text_ok "$UI_ANSWER" || { ui_warn 'Please type something.'; return 1; }
-    if [ -n "$where" ]; then git -C "$where" config user.name "$UI_ANSWER"
-    else git config --global user.name "$UI_ANSWER"; fi || { ui_warn 'I could not save that.'; return 1; }
+    if [ -n "$where" ]; then brain_git -C "$where" config user.name "$UI_ANSWER"
+    else git config --global user.name "$UI_ANSWER"; fi || { ui_warn 'I could not save that.'; return 1; }  # not-a-brain-git
     ui_tick "Saved notes will carry the name: $UI_ANSWER"
 }
 
 # After an everywhere change: a name set only for this brain still wins.
 _git_offer_drop_brain_name() {
     local dir="$1" own
-    own="$(git -C "$dir" config --local user.name 2>/dev/null)"
+    own="$(brain_git -C "$dir" config --local user.name 2>/dev/null)"
     [ -n "$own" ] || return 0
     ui_warn "This brain has its own name ($own), so your saved notes still carry that one."
     if ui_confirm 'Remove the brain-only name so it uses the new one?' y; then
-        git -C "$dir" config --local --unset user.name \
-            && ui_tick "This brain now uses the name: $(git config --global user.name)"
+        brain_git -C "$dir" config --local --unset user.name \
+            && ui_tick "This brain now uses the name: $(git config --global user.name)"  # not-a-brain-git
     else
         ui_note 'The brain keeps its own name.'
     fi
@@ -435,9 +435,9 @@ _brain_clone() {
     if [[ "$src" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && _gh_have && _gh_signed_in; then
         run_limited 300 env GIT_TERMINAL_PROMPT=0 gh repo clone "$src" "$target" -- --quiet >/dev/null 2>&1
     elif [[ "$src" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "https://github.com/$src.git" "$target" >/dev/null 2>&1
+        run_limited 300 brain_git clone --quiet -- "https://github.com/$src.git" "$target" >/dev/null 2>&1
     else
-        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "$src" "$target" >/dev/null 2>&1
+        run_limited 300 brain_git clone --quiet -- "$src" "$target" >/dev/null 2>&1
     fi
     rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -483,7 +483,7 @@ _brain_paste_address() {
 
 # Start a git history in a folder that has none.
 _brain_init_repo() {
-    git init -q -- "$1" >/dev/null 2>&1 && git -C "$1" symbolic-ref HEAD refs/heads/main >/dev/null 2>&1
+    brain_git init -q -- "$1" >/dev/null 2>&1 && brain_git -C "$1" symbolic-ref HEAD refs/heads/main >/dev/null 2>&1
 }
 
 _brain_use_folder() {
@@ -542,8 +542,8 @@ _brain_make_in_locked() {
 _brain_save_first() {
     local dir="$1"
     [ "$BRAIN_SKIPPED" -gt 0 ] && ui_warn "$BRAIN_SKIPPED starter file(s) could not be added."
-    if git -C "$dir" --literal-pathspecs add -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1 \
-        && git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m 'Start my brain' -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1; then
+    if brain_git -C "$dir" --literal-pathspecs add -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1 \
+        && brain_git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m 'Start my brain' -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1; then
         ui_tick 'Saved the first version on this computer.'
     else
         ui_warn 'I made the folders but could not save the first version. Check your name in Settings, GitHub sign-in.'
@@ -573,7 +573,7 @@ _brain_say_made_copy() {
 # same review-and-approve flow as Save my notes. Private is not approved.
 _brain_create_online() {
     local dir="$1" name="$2" trusted="${3:-}"
-    git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || {
+    brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || {
         ui_warn 'Nothing is saved in your brain yet. Use Save my notes now first, then try again.'
         return 1
     }
@@ -603,14 +603,14 @@ _brain_offer_github() {
         return 0
     fi
     ui_confirm 'Keep a private copy of this brain on GitHub?' y || return 0
-    _brain_create_online "$dir" "$name" "$(git -C "$dir" rev-parse --verify -q HEAD)"
+    _brain_create_online "$dir" "$name" "$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
     return 0
 }
 
 # A GitHub address is already set up: say whether the notes are really there.
 _brain_copy_status() {
     local dir="$1" trusted="${2:-}" sha
-    sha="$(git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'A GitHub address is set up, but nothing is saved in your brain yet.'; return 1; }
+    sha="$(brain_git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'A GitHub address is set up, but nothing is saved in your brain yet.'; return 1; }
     if ! _brain_dest_resolve "$dir"; then _brain_explain_no_dest; return 1; fi
     _brain_dest_state "$dir" "$sha"
     if [ "$BRAIN_DEST_STATE" = same ]; then ui_tick "Everything is already at $BRAIN_DEST_URL"; return 0; fi
@@ -628,7 +628,7 @@ brain_make_online_copy() {
         ui_warn 'Your brain is not ready for saving yet. Link or make one first.'
         return 1
     fi
-    if [ -n "$(git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir"; return $?; fi
+    if [ -n "$(brain_git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir"; return $?; fi
     if ! _gh_signed_in; then
         ui_confirm 'You need to sign in to GitHub first. Sign in now?' y || return 1
         _gh_sign_in || return 1

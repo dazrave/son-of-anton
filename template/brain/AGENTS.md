@@ -16,7 +16,8 @@ given here as examples:
 - `PROJECTS_DIR` (default `projects`) one page per project
 - `MEMORY_DIR` (default `memory`) short facts to always remember
 
-Never write notes anywhere else: only these folders are saved and shared.
+Never write notes anywhere else: only these folders, and the `skills` folder
+(its name is fixed), are saved and shared.
 
 A folder setting must be a plain folder inside this brain: no full path
 (nothing starting with `/`), no `..`, and no link that points outside the
@@ -32,8 +33,36 @@ The rules:
    folder. Update that page; do not start a second page for the same project.
 3. **Never store secrets.** No passwords, keys, tokens or private codes in
    any note. Write where a secret is kept, never the secret itself.
-4. **Save notes before finishing.** Nothing is saved automatically. Before you
-   end a session, tell the owner to choose "Save my notes now" in Son of
-   Anton. That saves today's notes on this computer and then offers to send
-   them to GitHub.
+4. **Save notes with `soa save`.** Nothing is saved automatically. After each
+   piece of work (not only at the end), run `soa save "what changed"`. It
+   checks for passwords and keys, saves only the folders above, brings in
+   anything new from GitHub and sends to the place the owner approved. Never
+   run `git commit`, `git push` or `git pull` in this brain yourself. If it
+   says something private-looking was found, tell the owner and do not try
+   to get around it. If it says notes were changed (from GitHub, or by
+   another chat) since you last read them, nothing was saved: read them
+   again (your version is kept where it says), make your change again, and
+   run `soa save` again. Status 7 means exactly this: re-read the named
+   notes and redo the change; it is never an error to retry around. The
+   owner can also choose "Save my notes now" in the launcher, which does the
+   same and asks before sending.
 5. **Say what you changed.** Finish each session with a plain summary.
+
+**Bringing notes together.** If `soa save` says the same note was changed in
+two places, or the owner says "bring my notes together", run
+`soa save --join`. It marks each note in question: the two versions sit
+between a line starting `<<<<<<<` and a line starting `>>>>>>>`, split by a
+line of `=======`. Edit each one so that both sets of changes are kept (never
+leave either side out without asking the owner), take the marker lines out,
+then run `soa save "brought notes together"`. "Finish bringing my notes
+together" means the same: `soa save --join` shows which notes are still
+marked. "Stop bringing my notes together" means `soa save --join --stop`,
+which puts everything back as it was and keeps a copy of any note edited
+since, outside the brain (it says where). A note that cannot carry marker
+lines (not text, removed on one side, a note on one side and a folder on
+the other) is never chosen for you: both versions are kept, GitHub's beside
+it as "NAME (from GitHub, DATE)".
+
+**Skills.** When the person says "grill me" or types /grill-me (in Codex,
+$grill-me), follow `skills/grill-me.md`. Other pages in `skills/` work the same
+way: the person says the page's name to use it.

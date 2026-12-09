@@ -108,7 +108,7 @@ assert_eq "$hits_static" ''
 # a brain settles STRICTLY before it does. A new command not in the table fails.
 # (This reads bin/soa as text: it cannot see what the command does after the
 # settle, only that the settle line comes before the first call of the command.)
-declare -A early=([second-opinion]=soa_opinion_main [msg]=soa_msg_main)
+declare -A early=([second-opinion]=soa_opinion_main [msg]=soa_msg_main [save]=soa_save_main)
 cmds="$(grep -oE '^if \[ "\$\{1:-\}" = [a-z-]+ \]' "$SOA_ROOT/bin/soa" | sed 's/.*= //; s/ \]//' | sort | tr '\n' ' ')"
 t_case 'static: every early-exit command in bin/soa is named in this test table'
 assert_eq "$cmds" "$(printf '%s\n' "${!early[@]}" | sort | tr '\n' ' ')"

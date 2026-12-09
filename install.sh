@@ -483,27 +483,90 @@ dir_is_empty() {
 
 state_dir() { printf '%s\n' "${SOA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/son-of-anton}"; }
 
-# Hold the same "install" lock the launcher's updater uses (flock, or a
-# lock folder where flock is missing). Dry runs take no lock.
+# _soa_proc_start PID: when that process started, as one line, or nothing.
+# Field 22 of /proc/PID/stat where /proc exists (read after the last ")"),
+# else ps -o lstart= with runs of spaces squeezed to one and the ends trimmed.
+# keep identical to _soa_proc_start in lib/state.sh
+_soa_proc_start() {
+    local out stat IFS=' '
+    local -a parts
+    case "$1" in '' | *[!0-9]*) return 0 ;; esac
+    if { read -r stat <"/proc/$1/stat"; } 2>/dev/null; then
+        read -r -a parts <<<"${stat##*) }"
+        if [ -n "${parts[19]:-}" ]; then printf '%s' "${parts[19]}"; return 0; fi
+    fi
+    out="$(ps -o lstart= -p "$1" 2>/dev/null)" || out=''
+    read -r -a parts <<<"$out"
+    printf '%s' "${parts[*]}"
+    return 0
+}
+
+# Is the holder named by $1 ("PID START") certainly gone? Unclear = alive.
+install_lock_gone() {
+    local pid="${1%% *}" start now
+    start="${1#"$pid"}"
+    start="${start# }"
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    if [ -n "$start" ]; then
+        now="$(_soa_proc_start "$pid")"
+        if [ -n "$now" ]; then [ "$now" != "$start" ]; return; fi
+    fi
+    ! kill -0 "$pid" 2>/dev/null
+}
+
+# Take LOCK ($1) over from the gone holder $2: one waiter at a time per holder
+# (a folder made with one mkdir), and the link is removed only if it still
+# names that holder. 0 = try to take it again.
+install_lock_take_over() {
+    local lock="$1" owner="$2" mark
+    install_lock_gone "$owner" || return 1
+    mark="$lock.gone-$(printf '%s' "$owner" | cksum | cut -d' ' -f1)"
+    if ! mkdir "$mark" 2>/dev/null; then
+        # A waiter killed half way leaves its folder behind: after a minute it is cleared.
+        [ -n "$(find "$mark" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$mark" 2>/dev/null && return 0
+        return 1
+    fi
+    [ "$(readlink "$lock" 2>/dev/null)" = "$owner" ] && rm -f "$lock"
+    rmdir "$mark" 2>/dev/null
+    return 0
+}
+
+# Hold the same "install" lock the launcher's updater uses (flock, or a link
+# naming its holder where flock is missing: the design of lib/state.sh, which
+# cannot be loaded here). Dry runs take no lock. Runs on bash 3.2.
 with_install_lock() {
-    local dir wait="${SOA_INSTALL_LOCK_WAIT:-30}" rc tries
+    local dir wait_s="${SOA_INSTALL_LOCK_WAIT:-30}" rc tries me owner lock takeovers=0 self="${BASHPID:-$$}"
     if [ "$DRY" = 1 ]; then "$@"; return $?; fi
+    case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
+    [ "${#wait_s}" -le 6 ] || wait_s=30
+    wait_s=$((10#$wait_s))
     dir="$(state_dir)/locks"
     mkdir -p "$dir" || return 1
     if have flock; then
         exec 9>>"$dir/install.lock" || return 1
-        if ! flock -w "$wait" 9; then exec 9>&-; return 75; fi
-        "$@"; rc=$?
+        if [ "$wait_s" = 0 ]; then flock -n 9; else flock -w "$wait_s" 9; fi || { exec 9>&-; return 75; }
+        "$@" 9>&-
+        rc=$?
         exec 9>&-
         return "$rc"
     fi
-    tries=$((wait * 10))
-    until mkdir "$dir/install.lock.d" 2>/dev/null; do
+    lock="$dir/install.lock.d"
+    me="$self $(_soa_proc_start "$self")"
+    tries=$((wait_s * 10))
+    # A real folder here is a lock left by an older version: wait for it as before.
+    until { [ ! -d "$lock" ] || [ -L "$lock" ]; } && ln -sn "$me" "$lock" 2>/dev/null; do
+        if [ -L "$lock" ] && [ "$takeovers" -lt 5 ] && owner="$(readlink "$lock")" \
+            && install_lock_take_over "$lock" "$owner"; then
+            takeovers=$((takeovers + 1))
+            continue
+        fi
         [ "$tries" -le 0 ] && return 75
-        tries=$((tries - 1)); sleep 0.1
+        tries=$((tries - 1))
+        sleep 0.1
     done
-    "$@"; rc=$?
-    rmdir "$dir/install.lock.d" 2>/dev/null
+    "$@"
+    rc=$?
+    [ "$(readlink "$lock" 2>/dev/null)" = "$me" ] && rm -f "$lock"
     return "$rc"
 }
 
