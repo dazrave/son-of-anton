@@ -1552,7 +1552,12 @@ to run again after a kill at any point: before changing anything it writes a
 plan (`soa-join-plan` in the git folder: the two saves, then `KIND<TAB>ROOT<TAB>BESIDE`
 per note), and a later run for the same saves works from the plan and from
 the index and disk, writing the same names (never a second file beside).
-Copies of edited files go to a kept folder first. A file beside that is
+Copies of edited files go to a kept folder first. git's aside copies of a
+note in question (`NAME~HEAD`, `NAME~MERGE_HEAD`, `NAME~<save>`, in the
+index or the folder) are named in the plan (`aside` lines) when it is
+written, before any step that can make them; every run of the plan copies
+an edited one to the kept folder and then removes them, so no save ever
+takes one for a note. A file beside that is
 listed in the marker, still in the index and missing from disk is written
 back from the index before `soa save` saves anything, so no later step ever
 saves its removal.
@@ -1575,19 +1580,23 @@ started with or last saved (`<state>/seen/<id>`: commit, tab, brain folder).
 The remembered save moves to the chat's OWN save right after it is made,
 before any join that same `soa save` does: what the join brings in counts as
 unseen until the chat saves those notes again. On `soa save`, each note this
-save changes that saves made since then changed gets a three-way check (base:
-what the chat last saw; theirs: the brain now; mine: the chat's file),
-`_bguard_join_text`:
-- the file already holds every newer change: saved as it is;
-- the changes do not overlap: joined into the file and saved (0), and the
-  note is named after the result with the "joined automatically" lines; where
-  both sides only ADDED lines at the same place, a side whose added lines
-  already contain the other's is used, otherwise both are kept (the earlier
-  save's lines first);
-- a real overlap (both changed or removed the same lines, a removal, or not
-  text): nothing is saved, the chat's version goes to a kept folder, the note
-  is put back to the brain's version (never a mix), the remembered save moves
-  forward, status 7. The heading names the cause, per note, from where the
+save changes that saves made since then changed is checked (base: the note
+at the remembered save, empty if it did not exist then; theirs: the brain
+now; mine: the chat's file), `_bguard_reflects`. The check never edits the
+chat's file and never joins two saves of this computer:
+- (a) mine already reflects every change since base, compared as line
+  multisets (a last line with no newline and a carriage return count as
+  part of the line): every line theirs ADDED is in mine at least as often as
+  in theirs, and every line theirs REMOVED is in mine at most as often as in
+  theirs. The file is saved exactly as written. A note with a NUL byte
+  passes only when mine is theirs exactly.
+- (b) otherwise: nothing is saved, status 7, in this order: the chat's
+  version is copied to a kept folder and the copy checked; then the note is
+  set to theirs exactly (written to a new file beside it and renamed over
+  it, or removed if theirs has none); then the remembered save moves to
+  now. The chat's next save, after it reads the note again and makes its
+  change again, is case (a), so a removal or a correction goes through on
+  the second try. The heading names the cause, per note, from where the
   saves that touched it came: `Nothing was saved: another chat (or Save my
   notes) on this computer changed these notes since you last read them:`
   (saves the launcher made here, `<brain_state_home>/saved-here`, the newest
@@ -1595,9 +1604,13 @@ what the chat last saw; theirs: the brain now; mine: the chat's file),
   last read them:` (saves reached from the online copy), `Nothing was saved:
   these notes were changed by another save since you last read them:`
   (anything else). Then the names, `Nothing is lost: your version of each is
-  kept in <folder>` (always, when a file was kept), `Read them again, put
-  your change back in, then run soa save again.`
-With no `SOA_CHAT_ID` the check is skipped.
+  kept in <folder>` (always, when a file was kept), `Read it again, make
+  your change again, then run soa save again.`
+Status 7 is never an error to retry around: the chat re-reads the named
+notes and makes its change again. With no `SOA_CHAT_ID` (or no record for
+it) the check is skipped. When the planned files hold nothing that differs
+from the last save, `soa save` has nothing to save (0, `Nothing new to
+save.`), never "could not be saved".
 
 **Sent N save(s)** counts what GitHub did not have yet (`git push
 --porcelain`: `=` means another chat already sent it, 0).

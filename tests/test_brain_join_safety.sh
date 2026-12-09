@@ -256,7 +256,7 @@ ss 'stale'
 t_case '7: the stale copy is refused once (7)'
 assert_eq "$T_RC" 7
 assert_contains "$T_OUT" $'Nothing was saved: these notes were updated from GitHub since you last read them:\n  notes/topics/shared.md'
-assert_contains "$T_OUT" 'Read them again, put your change back in, then run soa save again.'
+assert_contains "$T_OUT" 'Read it again, make your change again, then run soa save again.'
 t_case '7: the chat'"'"'s copy is kept, and said so'
 assert_contains "$T_OUT" 'Nothing is lost: your version of each is kept in'
 assert_contains "$(cat "$(find "$(kept_root)" -name shared.md | tail -n 1)")" 'changed by chat one'

@@ -223,7 +223,7 @@ _bjoin_plan_file() { _bjoin_gitpath "$1" soa-join-plan; }
 # (bjoin_finish_open does) once the chat's marker holds the list.
 bjoin_settle() {
     local dir="$1" head="$2" tip="$3" plan day root kind beside h='' t='' line n p bh
-    local -a roots=() kinds=() besides=() edited=()
+    local -a roots=() kinds=() besides=() edited=() asides=()
     BJOIN_TEXT=() BJOIN_BOTH_LINES=() BJOIN_LIST=() BRAIN_KEPT_DIR=''
     plan="$(_bjoin_plan_file "$dir")" || return 1
     [ -f "$plan" ] && { IFS= read -r h; IFS= read -r t; } <"$plan"
@@ -232,6 +232,7 @@ bjoin_settle() {
         while IFS= read -r line; do
             n=$((n + 1)); [ "$n" -gt 2 ] || continue
             IFS=$'\t' read -r kind root beside <<<"$line"
+            if [ "$kind" = aside ]; then asides+=("$root"); continue; fi
             roots+=("$root") kinds+=("$kind") besides+=("$beside")
         done <"$plan"
     else
@@ -245,9 +246,16 @@ bjoin_settle() {
                 beside="$(_bjoin_beside "$dir" "$head" "$tip" "$root" "$day")"
             fi
             roots+=("$root") kinds+=("$kind") besides+=("$beside")
+            if [ "$kind" != text ]; then
+                while IFS= read -r -d '' p; do
+                    case "$p" in *$'\t'* | *$'\n'*) return 1 ;; esac
+                    asides+=("$p")
+                done < <(_bjoin_asides "$dir" "$head" "$tip" "$root")
+            fi
         done
         { printf '%s\n%s\n' "$head" "$tip"
           for ((n = 0; n < ${#roots[@]}; n++)); do printf '%s\t%s\t%s\n' "${kinds[n]}" "${roots[n]}" "${besides[n]}"; done
+          for p in "${asides[@]}"; do printf 'aside\t%s\t\n' "$p"; done
         } >"$plan.tmp" 2>/dev/null && mv -f -- "$plan.tmp" "$plan" || return 1
     fi
     # Copies first: anything under a note in question (or a file beside it)
@@ -263,7 +271,18 @@ bjoin_settle() {
             [ "$bh" = "$(brain_git -C "$dir" rev-parse -q --verify "$tip:$root" 2>/dev/null)" ] || edited+=("$beside")
         fi
     done
+    # git's aside copies (NAME~HEAD and the like) named in the plan: copied
+    # first when edited, then removed (from the index and the folder), so a
+    # later save can never take one for a note.
+    for p in "${asides[@]}"; do
+        [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] || continue
+        _bjoin_known_content "$dir" "$head" "$tip" "${p%'~'*}" "$p" || edited+=("$p")
+    done
     brain_keep_copy "$dir" "${edited[@]}" || return 1
+    for p in "${asides[@]}"; do
+        brain_git -C "$dir" --literal-pathspecs rm --cached -q --ignore-unmatch -- "$p" >/dev/null 2>&1 || return 1
+        if [ -f "$dir/$p" ] || [ -L "$dir/$p" ]; then rm -f -- "$dir/$p" 2>/dev/null || return 1; fi
+    done
     for ((n = 0; n < ${#roots[@]}; n++)); do
         root="${roots[n]}" kind="${kinds[n]}" beside="${besides[n]}"
         BJOIN_LIST+=("$root")
@@ -273,6 +292,33 @@ bjoin_settle() {
         BJOIN_BOTH_LINES+=("$(_bjoin_both_line "$kind" "$(_brain_show "$root")" "$(_brain_show "$beside")")")
     done
     return 0
+}
+
+# _bjoin_asides DIR HEAD TIP ROOT: git's aside copies of ROOT (where a note
+# and a folder clash git writes one side as ROOT~HEAD or ROOT~<save>), in the
+# index or in the folder, NUL-separated. Only those exact suffixes.
+_bjoin_asides() {
+    local dir="$1" head="$2" tip="$3" root="$4" p suf rec
+    local -A seen=()
+    while IFS= read -r -d '' rec; do
+        p="${rec#*$'\t'}"
+        case "$p" in "$root~"*) seen["$p"]=1 ;; esac
+    done < <(brain_git -C "$dir" ls-files -s -z 2>/dev/null)
+    for p in "$dir/$root~"*; do
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        seen["${p#"$dir/"}"]=1
+    done
+    for p in "${!seen[@]}"; do
+        suf="${p#"$root~"}"
+        case "$suf" in
+            HEAD | MERGE_HEAD) ;;
+            *)
+                [[ "$suf" =~ ^[0-9a-f]{7,64}$ ]] || continue
+                if [ "${tip#"$suf"}" = "$tip" ] && [ "${head#"$suf"}" = "$head" ]; then continue; fi
+                ;;
+        esac
+        printf '%s\0' "$p"
+    done
 }
 
 # Is the chat's join already settled (its marker holds the list, and no plan

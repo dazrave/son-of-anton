@@ -83,7 +83,7 @@ _bsave_refuse_private() {
 
 _bsave_save_locked() {
     local dir="$1" desc="$2" rc
-    BSAVE_SAVED=0 BSAVE_FINISHED=0 BSAVE_STALE_JOINED=()
+    BSAVE_SAVED=0 BSAVE_FINISHED=0
     brain_tidy_leftovers "$dir"
     brain_join_recover "$dir"
     _bsave_say_recovered
@@ -117,7 +117,9 @@ _bsave_save_locked() {
         brain_join_list _bsave_note '' "${BRAIN_GITLINKS[@]}"
         return 1
     fi
-    [ "$rc" -eq 0 ] || { _bsave_err 'The notes could not be saved just now.'; return 1; }
+    [ "$rc" -eq 0 ] || { _bsave_err 'The notes could not be saved: the files could not be made ready to save (one may be in use or unreadable). Tell the person.'; return 1; }
+    # Nothing left that differs from the last save: nothing to save (0).
+    _bsave_nothing_left "$dir" && return 0
     _brain_commit_files "$dir" "$desc" || { _bsave_err "$(_brain_commit_fail_text)"; return 1; }
     BSAVE_SAVED="${#BRAIN_SAVE_FILES[@]}"
     # This chat has seen its own save, and nothing the join after it brings
@@ -158,6 +160,14 @@ _bsave_review() {
         return 1
     done
     return 0
+}
+
+# Do the planned files hold nothing that differs from the last save (in the
+# index or on disk)? Then there is nothing to save.
+_bsave_nothing_left() {
+    local out
+    out="$(brain_git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_SAVE_FILES[@]}" 2>/dev/null)" || return 1
+    [ -z "$out" ]
 }
 
 _bsave_record_locked() { _brain_push_record "$@"; }
@@ -277,10 +287,9 @@ _bsave_run() {
     rc=$?
     _bsave_report "$rc"
     rc=$?
-    local -a both=("${BSAVE_STALE_JOINED[@]}" "${BSAVE_BOTH[@]}")
-    if [ "$rc" -eq 0 ] && [ "${#both[@]}" -gt 0 ]; then
+    if [ "$rc" -eq 0 ] && [ "${#BSAVE_BOTH[@]}" -gt 0 ]; then
         _bsave_out 'These notes were changed in both places and joined automatically:'
-        brain_join_list _bsave_out '  ' "${both[@]}"
+        brain_join_list _bsave_out '  ' "${BSAVE_BOTH[@]}"
         _bsave_out 'Read them again.'
     fi
     [ -z "${BSAVE_ATTRS:-}" ] || _bsave_out "$(BJOIN_ATTRS_KEPT="$BSAVE_ATTRS" bjoin_attrs_line)"

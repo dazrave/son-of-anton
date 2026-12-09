@@ -40,9 +40,9 @@ The rules:
    says something private-looking was found, tell the owner and do not try
    to get around it. If it says notes were changed (from GitHub, or by
    another chat) since you last read them, nothing was saved: read them
-   again (your version is kept where it says), put your change back in, and
-   run `soa save` again. If it names notes as joined automatically, read
-   them again before you change them. The
+   again (your version is kept where it says), make your change again, and
+   run `soa save` again. Status 7 means exactly this: re-read the named
+   notes and redo the change; it is never an error to retry around. The
    owner can also choose "Save my notes now" in the launcher, which does the
    same and asks before sending.
 5. **Say what you changed.** Finish each session with a plain summary.

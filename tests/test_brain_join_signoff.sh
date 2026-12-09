@@ -3,7 +3,11 @@
 # safety it has not just proved.
 #  N0 the recovery line is chosen in one place (an open join is never "put back")
 #  N1 a chat's seen point is its own save, before the join that save makes
-#  N2 two chats on one note: a three-way check, and the real cause named
+#  N2/N8/N9 the stale check: a file that holds every change since the chat's
+#     seen point is saved as written; anything else is 7 (copy kept, note set
+#     to the saved version, seen moved), and the retry after a re-read goes
+#     through. It never edits a chat's file or joins two saves of this computer.
+#  N11 git's aside copies (NAME~HEAD) are never saved after a kill
 #  N3 finishing a chat's join always keeps both versions, even after a kill
 #  N4 a kill before the fingerprint: "I could not tell"
 #  N5 "Stopped. Everything is back as it was" only when proved
@@ -72,7 +76,16 @@ assert_contains "$T_OUT" 'An earlier try at bringing your notes together was cut
 t_case 'N4: never that notes were changed'
 assert_not_contains "$T_OUT" 'and notes were changed since'
 
-# ---- N1: the chat's own save brings a line in; its old copy must not drop it -----
+# ---- the stale check (second sign-off ruling) ----------------------------------------
+# base = what the chat last saw, theirs = the brain now, mine = the chat's file.
+# (a) mine already has every line theirs added and none theirs removed: saved as
+#     written. (b) otherwise 7: the chat's file is copied, the note is set to theirs,
+#     the seen point moves, and the retry after a re-read goes through.
+chat() { local id="$1"; shift; T_OUT="$(SOA_CHAT_ID="$id" on a soa_save_main "$@" 2>&1)"; T_RC=$?; }
+two_chats() { new_world; confirm_place a; SOA_CHAT_ID=101 on a brain_seen_set "$BA"; SOA_CHAT_ID=202 on a brain_seen_set "$BA"; }
+head_note() { git -C "$BA" show "HEAD:$1" 2>/dev/null; }
+
+# N1 story: the chat's own save brings B's line in; it then writes its old copy back
 new_world
 confirm_place a
 export SOA_CHAT_ID=4242
@@ -84,79 +97,147 @@ t_case 'N1: the chat'"'"'s save brought B'"'"'s line in'
 assert_eq "$T_RC|$(head -n 1 "$BA/notes/topics/shared.md")" '0|B wrote this first'
 printf 'line one\nline two\nline three\nthe chat added this\n' >"$BA/notes/topics/shared.md"
 ss 'my old copy plus a line'
-t_case 'N1: the old copy written back never removes B'"'"'s line from the latest notes'
-assert_contains "$(git -C "$BA" show HEAD:notes/topics/shared.md)" 'B wrote this first'
+t_case 'N1: the old copy written back is refused (7): it lacks a line added since'
+assert_eq "$T_RC" 7
+assert_contains "$T_OUT" $'Nothing was saved: these notes were updated from GitHub since you last read them:\n  notes/topics/shared.md'
+t_case 'N1: B'"'"'s line is still in the note, here and online'
+assert_contains "$(cat "$BA/notes/topics/shared.md")" 'B wrote this first'
 assert_contains "$(online_file notes/topics/shared.md)" 'B wrote this first'
-t_case 'N1: and the chat'"'"'s line is saved too (the changes do not overlap: joined, exit 0)'
-assert_eq "$T_RC|$(online_file notes/topics/shared.md | tail -n 1)" '0|the chat added this'
-t_case 'N1: the note is named as joined automatically'
-assert_contains "$T_OUT" $'These notes were changed in both places and joined automatically:\n  notes/topics/shared.md\nRead them again.'
+t_case 'N1: the chat'"'"'s text is kept and the place named'
+k="$(find "$(kept_root)" -name shared.md | tail -n 1)"
+assert_contains "$(cat "$k" 2>/dev/null)" 'the chat added this'
+assert_contains "$T_OUT" "Nothing is lost: your version of each is kept in ${k%/notes/topics/shared.md}"
+printf 'the chat added this\n' >>"$BA/notes/topics/shared.md"
+ss 'redone'
+t_case 'N1: after reading again, the change goes through (0) with both lines'
+assert_eq "$T_RC|$(online_file notes/topics/shared.md | sed -n '1p;$p' | tr '\n' '|')" '0|B wrote this first|the chat added this|'
 unset SOA_CHAT_ID
 
-# ---- N2: two chats log to the same daily note ------------------------------------
-new_world
-confirm_place a
-SOA_CHAT_ID=101 on a brain_seen_set "$BA"
-SOA_CHAT_ID=202 on a brain_seen_set "$BA"
+# two chats log to the same daily note through the file on disk
+two_chats
 printf 'chat one, first\n' >>"$BA/notes/daily/a.md"
 printf 'chat two\n' >>"$BA/notes/daily/a.md"
-T_OUT="$(SOA_CHAT_ID=202 on a soa_save_main 'chat two' 2>&1)"; T_RC=$?
+chat 202 'chat two'
 t_case 'N2: chat two saves the shared daily note (0)'
 assert_eq "$T_RC" 0
 printf 'chat one, second\n' >>"$BA/notes/daily/a.md"
-T_OUT="$(SOA_CHAT_ID=101 on a soa_save_main 'chat one' 2>&1)"; T_RC=$?
-t_case 'N2: chat one'"'"'s note already holds the newer lines: it is saved (0), not refused'
-assert_eq "$T_RC" 0
-t_case 'N2: every line is in the latest notes'
-assert_eq "$(git -C "$BA" show HEAD:notes/daily/a.md | tr '\n' '|')" 'hello|chat one, first|chat two|chat one, second|'
-t_case 'N2: no "from GitHub" claim'
+chat 101 'chat one'
+t_case 'N2: chat one'"'"'s file already holds the newer lines: saved as written (0)'
+assert_eq "$T_RC|$(head_note notes/daily/a.md | tr '\n' '|')" '0|hello|chat one, first|chat two|chat one, second|'
+t_case 'N2: no "from GitHub" claim, no "joined automatically"'
 assert_not_contains "$T_OUT" 'from GitHub'
+assert_not_contains "$T_OUT" 'joined automatically'
 
-# two chats each add a different line at the same place (the end)
-new_world
-confirm_place a
-SOA_CHAT_ID=101 on a brain_seen_set "$BA"
-SOA_CHAT_ID=202 on a brain_seen_set "$BA"
-printf 'line one\nline two\nline three\nfrom chat two\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=202 on a soa_save_main 'two' 2>&1)"
-printf 'line one\nline two\nline three\nfrom chat one\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=101 on a soa_save_main 'one' 2>&1)"; T_RC=$?
-t_case 'N2: two lines added at the same place are both kept (0), the earlier save'"'"'s first'
-assert_eq "$T_RC|$(git -C "$BA" show HEAD:notes/topics/shared.md | tr '\n' '|')" '0|line one|line two|line three|from chat two|from chat one|'
-
-# each chat writes its own whole copy; the changes do not overlap
-new_world
-confirm_place a
-SOA_CHAT_ID=101 on a brain_seen_set "$BA"
-SOA_CHAT_ID=202 on a brain_seen_set "$BA"
-printf 'chat two on top\nline one\nline two\nline three\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=202 on a soa_save_main 'two' 2>&1)"
-printf 'line one\nline two\nline three\nchat one below\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=101 on a soa_save_main 'one' 2>&1)"; T_RC=$?
-t_case 'N2: whole copies that do not overlap are joined (0) and both lines saved'
-assert_eq "$T_RC|$(git -C "$BA" show HEAD:notes/topics/shared.md | tr '\n' '|')" '0|chat two on top|line one|line two|line three|chat one below|'
-t_case 'N2: and the note is named for reading again'
-assert_contains "$T_OUT" $'joined automatically:\n  notes/topics/shared.md\nRead them again.'
-
-# a real overlap: the same line changed by two chats
-new_world
-confirm_place a
-SOA_CHAT_ID=101 on a brain_seen_set "$BA"
-SOA_CHAT_ID=202 on a brain_seen_set "$BA"
-printf 'line one\nline two by chat two\nline three\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=202 on a soa_save_main 'two' 2>&1)"
-printf 'line one\nline two by chat one\nline three\n' >"$BA/notes/topics/shared.md"
-T_OUT="$(SOA_CHAT_ID=101 on a soa_save_main 'one' 2>&1)"; T_RC=$?
-t_case 'N2: a real overlap is refused (7) and names the real cause'
+# N8: chat two adds a line, the person asks chat one to remove it
+two_chats
+printf 'remove me\n' >>"$BA/notes/daily/a.md"
+chat 202 'added'
+printf 'hello\n' >"$BA/notes/daily/a.md"
+chat 101 'removed the line'
+t_case 'N8: the first try is refused (7), never "could not be saved"'
 assert_eq "$T_RC" 7
-assert_contains "$T_OUT" $'Nothing was saved: another chat (or Save my notes) on this computer changed these notes since you last read them:\n  notes/topics/shared.md'
-assert_not_contains "$T_OUT" 'from GitHub'
-t_case 'N2: the note holds the other side'"'"'s version, never a mix'
-assert_eq "$(cat "$BA/notes/topics/shared.md")" "$(git -C "$BA" show HEAD:notes/topics/shared.md)"
-t_case 'N2: the chat'"'"'s text is in the kept folder, and the folder is named'
-k="$(find "$(kept_root)" -name shared.md | tail -n 1)"
-assert_contains "$(cat "$k" 2>/dev/null)" 'line two by chat one'
-assert_contains "$T_OUT" "Nothing is lost: your version of each is kept in ${k%/notes/topics/shared.md}"
+assert_not_contains "$T_OUT" 'could not be saved'
+assert_contains "$T_OUT" $'Nothing was saved: another chat (or Save my notes) on this computer changed these notes since you last read them:\n  notes/daily/a.md'
+assert_contains "$T_OUT" 'Read it again, make your change again, then run soa save again.'
+t_case 'N8: the chat'"'"'s version is kept and named; the note is the saved one again'
+k="$(find "$(kept_root)" -path '*notes/daily/a.md' | tail -n 1)"
+assert_eq "$(cat "$k" 2>/dev/null)" 'hello'
+assert_contains "$T_OUT" "Nothing is lost: your version of each is kept in ${k%/notes/daily/a.md}"
+assert_eq "$(cat "$BA/notes/daily/a.md")" "$(head_note notes/daily/a.md)"
+printf 'hello\n' >"$BA/notes/daily/a.md"
+chat 101 'removed the line'
+t_case 'N8: the second try goes through (0): no loop'
+assert_eq "$T_RC" 0
+t_case 'N8: the line is gone here and online'
+assert_eq "$(head_note notes/daily/a.md)|$(online_file notes/daily/a.md)" 'hello|hello'
+
+# N9: a correction of a line another chat added
+two_chats
+printf 'meet at 3\n' >>"$BA/notes/daily/a.md"
+chat 202 'meeting'
+printf 'hello\nmeet at 4\n' >"$BA/notes/daily/a.md"
+chat 101 'corrected'
+t_case 'N9: a correction made without the newest version is refused once (7)'
+assert_eq "$T_RC" 7
+sed -i 's/meet at 3/meet at 4/' "$BA/notes/daily/a.md"
+chat 101 'corrected'
+t_case 'N9: after reading again: exactly one "meet at" line, the corrected one'
+assert_eq "$T_RC|$(head_note notes/daily/a.md | grep -c 'meet at')|$(head_note notes/daily/a.md | grep 'meet at')" '0|1|meet at 4'
+
+# a chat writes its whole stale copy (without the other chat's line)
+two_chats
+printf 'line one\nline two\nline three\nfrom chat two\n' >"$BA/notes/topics/shared.md"
+chat 202 'two'
+printf 'line one\nline two\nline three\nfrom chat one\n' >"$BA/notes/topics/shared.md"
+chat 101 'one'
+t_case 'stale copy: refused (7), the other chat'"'"'s line is still in the note'
+assert_eq "$T_RC|$(cat "$BA/notes/topics/shared.md" | tr '\n' '|')" '7|line one|line two|line three|from chat two|'
+t_case 'stale copy: the chat'"'"'s text is in the kept folder'
+assert_contains "$(cat "$(find "$(kept_root)" -name shared.md | tail -n 1)")" 'from chat one'
+printf 'from chat one\n' >>"$BA/notes/topics/shared.md"
+chat 101 'one'
+t_case 'stale copy: the retry succeeds with both lines'
+assert_eq "$T_RC|$(head_note notes/topics/shared.md | tr '\n' '|')" '0|line one|line two|line three|from chat two|from chat one|'
+
+# the other chat removed a line this chat still has
+two_chats
+printf 'line one\nline three\n' >"$BA/notes/topics/shared.md"
+chat 202 'removed two'
+printf 'line one\nline two\nline three\nmine\n' >"$BA/notes/topics/shared.md"
+chat 101 'mine'
+t_case 'removed since: a file that still has a line removed since is refused (7)'
+assert_eq "$T_RC|$(cat "$BA/notes/topics/shared.md" | tr '\n' '|')" '7|line one|line three|'
+
+# CRLF notes and a note with no newline at the end: the same rule
+two_chats
+printf 'one\r\ntwo\r\n' >"$BA/notes/topics/crlf.md"
+printf 'one\ntwo' >"$BA/notes/topics/nonl.md"
+chat 202 'start'
+SOA_CHAT_ID=101 on a brain_seen_set "$BA"
+printf 'three\r\n' >>"$BA/notes/topics/crlf.md"; printf '\nthree' >>"$BA/notes/topics/nonl.md"
+chat 202 'two adds'
+printf 'four\r\n' >>"$BA/notes/topics/crlf.md"; printf '\nfour' >>"$BA/notes/topics/nonl.md"
+chat 101 'one adds'
+t_case 'CRLF and no final newline: a file that holds the newer lines is saved byte for byte (0)'
+assert_eq "$T_RC|$(head_note notes/topics/crlf.md | od -An -c | tr -s ' ' | tr -d '\n')|$(head_note notes/topics/nonl.md | tr '\n' '|')" \
+    "0| o n e \\r \\n t w o \\r \\n t h r e e \\r \\n f o u r \\r \\n|one|two|three|four"
+printf 'one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n' >"$BA/notes/topics/crlf.md"
+chat 202 'five'
+printf 'one\r\ntwo\r\nthree\r\nfour\r\nsix\r\n' >"$BA/notes/topics/crlf.md"
+chat 101 'six'
+t_case 'CRLF: a stale copy is refused (7) like any other note'
+assert_eq "$T_RC" 7
+
+# a note that did not exist when the chat last saw the brain (base = empty)
+two_chats
+printf 'from two\n' >"$BA/notes/topics/new.md"
+chat 202 'new'
+printf 'from one only\n' >"$BA/notes/topics/new.md"
+chat 101 'new'
+t_case 'new note: a file without the other chat'"'"'s lines is refused (7)'
+assert_eq "$T_RC|$(cat "$BA/notes/topics/new.md")" '7|from two'
+printf 'from one\n' >>"$BA/notes/topics/new.md"
+chat 101 'new'
+t_case 'new note: the retry holding both goes through (0)'
+assert_eq "$T_RC|$(head_note notes/topics/new.md | tr '\n' '|')" '0|from two|from one|'
+
+# a chat with no seen record: the check has nothing to compare with
+two_chats
+rm -f "$T_TMP/state/a/seen/303"
+printf 'no record\n' >>"$BA/notes/daily/a.md"
+chat 303 'no record'
+t_case 'no seen record: saved (0), and the record is made'
+assert_eq "$T_RC|$(test -f "$T_TMP/state/a/seen/303" && echo made)" '0|made'
+
+# (d) nothing left to save is never "could not be saved"
+two_chats
+printf 'x\n' >>"$BA/notes/daily/a.md"
+chat 202 'x'
+chat 101 'nothing new'
+t_case 'nothing to save: 0 and the honest line, never "could not be saved"'
+assert_eq "$T_RC" 0
+assert_not_contains "$T_OUT" 'could not be saved'
+assert_contains "$T_OUT" 'Nothing new to save.'
 
 # ---- N3: a kill during soa save --join (binary clash), then soa save ---------------
 pic_world
@@ -204,6 +285,25 @@ ss 'finish'
 t_case 'N3: a file beside that went missing before the finish is written back and saved, never removed'
 assert_eq "$T_RC|$(git -C "$BA" show "HEAD:notes/topics/pic (from GitHub, $day).dat" | od -An -c | tr -d ' ')" '0|\0B2'
 assert_eq "$(git -C "$BA" log --diff-filter=D --format=%h -- "notes/topics/pic (from GitHub, $day).dat" | grep -c .)" 0
+
+# N11: a kill right after keep-both's first step (git's aside copy NAME~HEAD on disk)
+new_world
+confirm_place a
+git -C "$BB" rm -q notes/daily/a.md; mkdir -p "$BB/notes/daily/a.md"; printf 'part\n' >"$BB/notes/daily/a.md/part.md"
+git -C "$BB" add -A; git -C "$BB" commit -qm folder; git -C "$BB" push -q origin HEAD:main
+printf 'hello, file here\n' >"$BA/notes/daily/a.md"; git -C "$BA" commit -qam ch
+git_stub_on
+{ ( export STUB_GIT_ON=--ignore-unmatch STUB_GIT_DO="killafter $BASHPID"; on a soa_save_main --join >/dev/null 2>&1 ); } 2>/dev/null
+git_stub_off
+ss 'finish'
+t_case 'N11: after a kill in keep-both, soa save finishes (0)'
+assert_eq "$T_RC" 0
+t_case 'N11: no aside copy (NAME~...) is saved, here or online'
+assert_eq "$(git -C "$BA" ls-tree -r --name-only HEAD | grep -c '~')|$(git -C "$ORIGIN" ls-tree -r --name-only main | grep -c '~')" '0|0'
+t_case 'N11: and none is left on disk'
+assert_eq "$(find "$BA/notes" -name '*~*' | grep -c .)" 0
+t_case 'N11: both versions are saved'
+assert_eq "$(git -C "$BA" show HEAD:notes/daily/a.md)|$(git -C "$BA" show "HEAD:notes/daily/a (from GitHub, $day).md/part.md")" 'hello, file here|part'
 
 # ---- N5: "Stopped. Everything is back as it was" only when proved -------------------
 clash_world

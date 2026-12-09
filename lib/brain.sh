@@ -703,7 +703,7 @@ _brain_commit_files() {
 _brain_commit_fail_text() {
     if [ "$BRAIN_COMMIT_WHY" = who ]; then printf '%s' 'The notes could not be saved. Check the name and email in Settings.'
     elif [ -n "$BRAIN_COMMIT_ERR" ]; then printf 'The notes could not be saved: %s' "$BRAIN_COMMIT_ERR"
-    else printf '%s' 'The notes could not be saved just now.'; fi
+    else printf '%s' 'The notes could not be saved, and no reason was given. Tell the person.'; fi
 }
 
 # The folders with their own git that were left out, one plain line each.
