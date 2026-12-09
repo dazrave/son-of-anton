@@ -123,4 +123,4 @@ SOA_BRAIN_LOCK_WAIT=1 _chat_watch_start "" "$(state_dir)/start-flag.test2"
 W="$_CHAT_WATCHER"
 t_wait_for bash -c "! kill -0 $W 2>/dev/null" && t_ok || t_bad 'the watcher outlived its time limit'
 rm -f "$(state_dir)"/start-flag.test2
-t_cleanup
+t_finish
