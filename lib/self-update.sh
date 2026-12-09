@@ -185,6 +185,7 @@ soa_version() {
 # (no leading zeros), else "unknown".
 _version_clean() {
     local -a lines
+    # pipe-ok: process substitution, its status is never read
     mapfile -t lines < <(printf '%s\n' "$1" | head -c 64)
     if [ "${#lines[@]}" -eq 1 ] && [[ "${lines[0]}" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
         printf '%s\n' "${lines[0]}"
@@ -206,6 +207,7 @@ soa_version_number() {
 _version_number_at() {
     local mf=()
     [[ "$1" =~ ^[0-9a-f]{4,40}$ ]] || { printf 'unknown\n'; return 0; }
+    # pipe-ok: process substitution, its status is never read
     mapfile -t mf < <(_git_root show "$1:VERSION" 2>/dev/null | head -c 64)
     [ "${#mf[@]}" -eq 1 ] || { printf 'unknown\n'; return 0; }
     _version_clean "${mf[0]}"
@@ -291,6 +293,9 @@ tools_update_due() {
     [ "$age" -ge 72000 ]
 }
 
+# Kept for callers that want an update without the chat marker; the launcher
+# itself now uses _tools_update_each_marked (lib/chats.sh).
+# shellcheck disable=SC2329
 _tools_update_each() {
     local id label
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
@@ -308,7 +313,7 @@ _tools_update_each() {
 
 # Settings, Update now: update every installed AI, saying how each went.
 tools_update_now() {
-    soa_with_lock tools 5 _tools_update_each
+    soa_with_lock tools 5 _tools_update_each_marked
     [ $? -eq 75 ] && ui_note 'An update is already running.'
     return 0
 }
@@ -316,7 +321,12 @@ tools_update_now() {
 # Startup: if due, update quietly in the background. Never blocks.
 tools_update_background() {
     tools_update_due || return 0
-    ( soa_with_lock tools 0 _tools_update_each ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
+    # Each AI is marked while its files are being replaced (update_mark_set in
+    # lib/chats.sh), so a chat with that AI waits and any other AI starts at once.
+    # The update process marks itself before it replaces anything; stopping this
+    # process never removes a marker (a dead updater's marker is ignored).
+    ( trap 'exit 143' HUP INT TERM
+      soa_with_lock tools 0 _tools_update_each_marked ) </dev/null >>"$(state_dir)/tools-update.log" 2>&1 &
     disown 2>/dev/null || true
     return 0
 }

@@ -1,0 +1,86 @@
+name: installers
+
+# The Linux installer on real, bare distro containers (docker run on the
+# runner: the images stay bare, with no git, curl, sudo or node). Free on
+# GitHub's runners and cannot touch anything real.
+#
+# The installer is pointed at the checked-out code (SOA_REPO_URL), not at a
+# download from GitHub, so the same job works whether the repo is private or
+# public, and it tests the commit under review rather than whatever is on main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - install.sh
+      - 'lib/**'
+      - 'providers/**'
+      - 'bin/**'
+      - 'linux/**'
+      - VERSION
+      - 'ci/**'
+      - .github/workflows/installers.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the older run.
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: debian-12, image: 'debian:12', mode: sudo }
+          - { name: ubuntu-24.04, image: 'ubuntu:24.04', mode: sudo }
+          - { name: ubuntu-22.04, image: 'ubuntu:22.04', mode: sudo }
+          - { name: fedora-latest, image: 'fedora:latest', mode: sudo }
+          - { name: opensuse-tumbleweed, image: 'opensuse/tumbleweed', mode: sudo }
+          - { name: archlinux-latest, image: 'archlinux:latest', mode: sudo }
+          - { name: debian-12-nosudo, image: 'debian:12', mode: nosudo }
+          - { name: fedora-latest-nosudo, image: 'fedora:latest', mode: nosudo }
+          - { name: alpine-unsupported, image: 'alpine:latest', mode: unsupported }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The checkout is mounted into the containers: keep the job token out of its .git/config.
+          persist-credentials: false
+      - name: Run the installer in ${{ matrix.image }}
+        id: run
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          start=$(date +%s)
+          set +e
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/out:/out" \
+            "${{ matrix.image }}" sh -c '
+              if command -v bash >/dev/null 2>&1; then exec bash /src/ci/installer-container.sh "$1"; fi
+              apk add --no-cache bash >/dev/null 2>&1 && exec bash /src/ci/installer-container.sh "$1"
+              echo "no bash in this image"; exit 1' sh "${{ matrix.mode }}" 2>&1 | tee "$RUNNER_TEMP/out/container.log"
+          rc=${PIPESTATUS[0]}
+          echo "wall_seconds=$(( $(date +%s) - start ))" >> "$RUNNER_TEMP/out/result.txt"
+          {
+            echo "### ${{ matrix.name }} (${{ matrix.image }}, ${{ matrix.mode }})"
+            echo
+            echo '| result | check |'
+            echo '|---|---|'
+            grep -E '^(PASS|FAIL|INFO)' "$RUNNER_TEMP/out/result.txt" | sed 's/^\([A-Z]*\) \(.*\)$/| \1 | \2 |/'
+            echo
+            echo "wall time: $(( $(date +%s) - start ))s"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Upload the installer output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.name }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
