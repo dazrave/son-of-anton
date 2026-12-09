@@ -163,4 +163,4 @@ t0=$SECONDS
 soa_node_fits 20 && got=fits || got=no
 t_case 'a node that hangs is cut off after 10 seconds and counts as no version'
 [ "$got" = no ] && [ $((SECONDS - t0)) -le 14 ] && t_ok || t_bad "$got after $((SECONDS - t0)) s"
-t_cleanup
+t_finish

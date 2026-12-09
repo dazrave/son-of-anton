@@ -433,8 +433,9 @@ guard_dir_facts() {
 # guard_git_facts: the checkout's own git state, always compared strictly: the
 # HEAD of this worktree and the value of its checked-out branch, its own git
 # folder (config.worktree, info/ except info/refs, a rebase, merge, cherry-pick,
-# revert or bisect left in progress) and the hooks folder (names, modes and
-# content hashes). The shared state is in guard_git_shared.
+# revert or bisect left in progress), the hooks folder (names, modes and
+# content hashes), core.hooksPath, objects/info/alternates and whether main or
+# master still exists. The shared state is in guard_git_shared.
 guard_git_facts() {
     local common gitdir n rc
     if ! { gitdir="$(guard_git rev-parse --absolute-git-dir 2>/dev/null)" && common="$(guard_git rev-parse --git-common-dir 2>/dev/null)"; }; then
@@ -455,13 +456,23 @@ guard_git_facts() {
     for n in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG BISECT_START; do
         guard_exists "$gitdir/$n"; rc=$?
         [ "$rc" -eq 2 ] && { printf '!FAIL could not inspect %s/%s\n' "$gitdir" "$n"; return 1; }
-        [ "$rc" -eq 0 ] && printf '%s\n' "$n"
+        if [ "$rc" -eq 0 ]; then printf '%s\n' "$n"; fi
     done
     printf 'git hooks:\n'; guard_dir_facts "$common/hooks" || return 1
+    # Always checked, even with other worktrees: where hooks come from, where objects
+    # come from, and whether the default branch still exists (too dangerous to skip).
+    printf 'git core.hooksPath: '
+    guard_git config --get core.hooksPath 2>/dev/null || echo unset
+    printf 'git alternates: '
+    if [ -e "$common/objects/info/alternates" ]; then cksum <"$common/objects/info/alternates" || { printf '!FAIL could not inspect %s/objects/info/alternates\n' "$common"; return 1; }; else echo absent; fi
+    printf 'git default branches:\n'
+    for n in main master; do
+        if guard_git rev-parse -q --verify "refs/heads/$n" >/dev/null 2>&1; then printf '%s\n' "$n"; fi
+    done
 }
 
 # guard_git_shared: the state every worktree of the repository shares: config,
-# objects/info/alternates, info/ (not info/refs, which gc rewrites), the names of
+# info/ (not info/refs, which gc rewrites), the names of
 # branches, tags, notes, replace, bisect and original refs, the stash and the
 # worktree list. Only compared when the repository has exactly one worktree: with
 # neighbours doing ordinary git work (a branch, a tag, a worktree, an upstream, a
@@ -481,8 +492,6 @@ guard_git_shared() {
     stat -c '%a %s' -- "$common/config" | tr '\n' ' ' || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
     cksum <"$common/config" || { printf '!FAIL could not inspect %s/config\n' "$common"; return 1; }
     printf 'git info:\n'; guard_dir_facts "$common/info" refs || return 1
-    printf 'git alternates: '
-    if [ -e "$common/objects/info/alternates" ]; then cksum <"$common/objects/info/alternates" || return 1; else echo absent; fi
     printf 'git ref names:\n'
     guard_git for-each-ref --format='%(refname)' refs/heads refs/tags refs/stash refs/notes refs/replace refs/bisect refs/original 2>/dev/null || { printf '!FAIL git could not read the working checkout\n'; return 1; }
     printf 'git stash value: '
@@ -670,7 +679,7 @@ while IFS= read -r t; do
     # signal reaches the runner at once.
     mark_index=$((mark_index + 1))
     test_mark="$$.${EPOCHREALTIME:-$SECONDS}.$mark_index.$RANDOM$RANDOM"
-    exec {tfd}< <(cd "$RUN_DIR" || exit 99; SOA_TEST_MARK="$test_mark" default_signals bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
+    exec {tfd}< <(cd "$RUN_DIR" || exit 99; SOA_TEST_MARK="$test_mark" SOA_TEST_MARK_OWNER='' default_signals bash "$t" 2>&1 </dev/null; echo "__SOA_RC__=$?")
     test_pid=$!
     out=''
     rc_seen=''
@@ -705,6 +714,18 @@ while IFS= read -r t; do
     total_pass=$((total_pass + p))
     total_fail=$((total_fail + f))
     [ "$rc" -ne 0 ] && [ "$f" -eq 0 ] && { echo "  $(basename "$t") exited with $rc"; total_fail=$((total_fail + 1)); }
+    # A file is only trusted if it says how it ended: a summary line from t_finish, no
+    # FAIL or "not ok" line, whatever its exit status (a non-zero exit already fails). A file that never calls t_finish
+    # would otherwise exit 0 with failing checks.
+    if [ "$rc" -eq 0 ] && ! grep -qaE '^[^ ]+: [0-9]+ passed, [0-9]+ failed$' <<<"$out"; then
+        echo "FAIL guard: $(basename "$t") printed no summary line (it ended without calling t_finish), so its result cannot be trusted"
+        total_fail=$((total_fail + 1))
+    fi
+    notok="$(grep -acE '^not ok' <<<"$out")"
+    if [ "$notok" -gt 0 ]; then
+        echo "FAIL guard: $(basename "$t") printed $notok \"not ok\" line(s)"
+        total_fail=$((total_fail + 1))
+    fi
     # Blame only what is still alive after a bounded wait (up to 5 s, checked every
     # 0.1 s), so a child that is merely still exiting does not fail the file.
     left="$(runner_leftovers)"

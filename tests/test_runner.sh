@@ -67,6 +67,8 @@ fx_run() {
     (cd "$fx" && TMPDIR="${FX_TMPDIR:-$given}" SOA_GUARD_OVERRIDE_OK=1 SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="${FX_GIT:-$decoy_git}" \
         SOA_GUARD_CHECKOUT="${FX_CO:-$decoy_co}" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static "$@" 2>&1 </dev/null)
 }
+# fx_raw NAME BODY: a test file written exactly as given (no t_finish added).
+fx_raw() { printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/helpers.sh"\n%s\n' "$2" >"$fx/tests/test_$1.sh"; }
 fx_reset() { rm -f "$fx"/tests/test_*.sh; }
 left() { find "$given" -mindepth 1 | wc -l | tr -d ' '; }
 
@@ -124,7 +126,7 @@ fx_run >/dev/null
 assert_eq "$(stat -c '%Y %s' "$decoy_co/.git/index")" "$before"
 
 # ---- clean-up ------------------------------------------------------------------
-fx_reset; fx_test one ':'; fx_test two 'exit 0'; fx_test three 'exit 1'; fx_test four 't_sandbox; t_sandbox'
+fx_reset; fx_test one ':'; fx_test two ':'; fx_test three 'exit 1'; fx_test four 't_sandbox; t_sandbox'
 t_case 'clean-up: after a whole fixture suite nothing the project made remains in the given folder'
 fx_run >/dev/null
 assert_eq "$(left)" 0
@@ -452,9 +454,9 @@ out="$(fx_run)"; rc=$?
 git -C "$decoy_co" reset -q --hard HEAD~1
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_movebranch.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 
-t_case 'runner: a test file started by the runner has INT at its default (a child sent INT dies of it)'
+t_case 'runner: a test file started by the runner has INT at its default (a child sent INT dies of it), even when the runner itself starts with INT ignored'
 fx_reset; fx_test sigdefault 'bash -c "kill -INT \$\$; sleep 1; echo survived" >"$T_TMP/sig.out" 2>&1; if grep -q survived "$T_TMP/sig.out"; then echo "FAIL signals were ignored"; fi'
-out="$(fx_run)"; rc=$?
+out="$( trap '' INT; fx_run )"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'signals were ignored'* ]] && t_ok || t_bad "rc $rc: $out"
 
 # ---- what a test file leaves running --------------------------------------------------
@@ -483,6 +485,10 @@ t_case 'helpers: a nested test shell ending does not stop the test file that sta
 fx_reset; fx_test nested 'bash -c "source \"$TESTS_DIR/helpers.sh\"; t_sandbox; t_finish" >/dev/null 2>&1; echo after >"$T_TMP/after"'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'exited with'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'helpers: a detached nested test shell ending does not stop the test file that started it'
+fx_reset; fx_test detnested '( setsid bash -c "source \"$TESTS_DIR/helpers.sh\"; t_sandbox; sleep 1; t_finish" </dev/null >/dev/null 2>&1 & ); sleep 3; : >"$T_TMP/after"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" != *'exited with'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case 'guard: a child that is only still exiting is not blamed (bounded wait)'
 fx_reset; fx_test slowexit '( setsid sleep 2 </dev/null >/dev/null 2>&1 & ); kill -KILL $$'
 out="$(fx_run)"; rc=$?
@@ -503,9 +509,41 @@ else
     echo 'note: python3 is not installed, so the stderr case is skipped'; t_ok
 fi
 
+# ---- a test file must say how it ended --------------------------------------------------
+t_case 'runner: a test file that prints a FAIL line and exits 0 is reported as failed'
+fx_reset; fx_raw failprint 'echo "FAIL something broke"; echo "test_failprint.sh: 0 passed, 1 failed"; exit 0'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL something broke'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'runner: a test file that never calls t_finish is reported as failed, naming the file'
+fx_reset; fx_raw nofinish 't_sandbox; t_case x; t_ok; t_cleanup'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'test_nofinish.sh printed no summary line'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'runner: a test file that prints a not ok line is reported as failed'
+fx_reset; fx_raw notok 'echo "not ok 1 - broken"; echo "test_notok.sh: 1 passed, 0 failed"'
+out="$(fx_run)"; rc=$?
+[ "$rc" -ne 0 ] && [[ "$out" == *'test_notok.sh printed 1 "not ok"'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'runner: a test file that calls t_finish and passes is not blamed'
+fx_reset; fx_raw fine 't_sandbox; t_case x; t_ok; t_finish'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && t_ok || t_bad "rc $rc: $out"
+
+# ---- a merge or rebase a test file leaves in progress ------------------------------------
+t_case 'guard: a merge left in progress by a test file fails the run'
+git -C "$decoy_co" branch side && git -C "$decoy_co" checkout -q side && git -C "$decoy_co" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m side-only && git -C "$decoy_co" checkout -q -
+fx_reset; fx_test midmerge 'git -C "$DECOY_CO" -c user.name=t -c user.email=t@example.invalid merge -q --no-commit --no-ff side'
+out="$(fx_run)"; rc=$?
+git -C "$decoy_co" merge --abort 2>/dev/null; git -C "$decoy_co" branch -q -D side
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_midmerge.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: a rebase left in progress by a test file fails the run'
+fx_reset; fx_test midrebase 'mkdir "$DECOY_CO/.git/rebase-merge"'  # a stopped rebase that has not moved HEAD yet
+out="$(fx_run)"; rc=$?
+rmdir "$decoy_co/.git/rebase-merge" 2>/dev/null
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_midrebase.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+
 # ---- the checkout as a linked worktree, with neighbours doing ordinary git work ----------
 lw_main="$T_TMP/lw-main"; lw="$T_TMP/lw-co"; nb="$T_TMP/lw-nb"
 git init -q "$lw_main" && printf 'one\n' >"$lw_main/file.txt" && git -C "$lw_main" add -A && git -C "$lw_main" -c user.name=t -c user.email=t@example.invalid commit -q -m first
+git -C "$lw_main" branch -M other && git -C "$lw_main" branch main
 git -C "$lw_main" worktree add -q "$lw" -b lw-branch && git -C "$lw_main" worktree add -q "$nb" -b nb-branch
 export DECOY_LW="$lw" DECOY_NB="$nb" DECOY_LWMAIN="$lw_main"
 t_case 'guard: with the checkout a linked worktree, a neighbour making a branch, tag, worktree, upstream, stash and gc does not fail the run, and one line says so'
@@ -523,6 +561,21 @@ fx_reset; fx_test lwhook 'mkdir -p "$DECOY_LWMAIN/.git/hooks"; printf "#!/bin/sh
 out="$(FX_CO="$lw" fx_run)"; rc=$?
 rm -f "$lw_main/.git/hooks/post-commit"
 [ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_lwhook.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with the checkout a linked worktree, core.hooksPath set by a test file fails the run'
+fx_reset; fx_test hookspath 'git -C "$DECOY_LWMAIN" config core.hooksPath "$T_TMP/elsewhere"'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+git -C "$lw_main" config --unset core.hooksPath
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_hookspath.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with the checkout a linked worktree, objects/info/alternates written by a test file fails the run'
+fx_reset; fx_test alternates 'mkdir -p "$DECOY_LWMAIN/.git/objects/info"; echo /nowhere >"$DECOY_LWMAIN/.git/objects/info/alternates"'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+rm -f "$lw_main/.git/objects/info/alternates"
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_alternates.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
+t_case 'guard: with the checkout a linked worktree, deleting the default branch (main) fails the run'
+fx_reset; fx_test delmain 'git -C "$DECOY_LWMAIN" branch -q -D main'
+out="$(FX_CO="$lw" fx_run)"; rc=$?
+git -C "$lw_main" branch -q main 2>/dev/null
+[ "$rc" -ne 0 ] && [[ "$out" == *'FAIL guard: test_delmain.sh changed the working checkout'* ]] && t_ok || t_bad "rc $rc: $out"
 git -C "$lw_main" worktree remove --force "$lw" 2>/dev/null; git -C "$lw_main" worktree remove --force "$nb" 2>/dev/null
 
 t_case 'helpers: a test file that is killed stops its own background writers, and nothing is recreated later'

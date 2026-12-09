@@ -59,9 +59,11 @@ and fails the run, naming the file, if any of these changed:
 - the checkout's `.git`, in two levels. Always compared: this worktree's `HEAD` and
   its checked-out branch's value, its own git folder (`config.worktree`, `info/`
   except `info/refs`, a rebase, merge, cherry-pick, revert or bisect left in progress)
-  and the `hooks/` folder (names, modes, content hashes). Compared only when the
+  the `hooks/` folder (names, modes, content hashes), `core.hooksPath`, `objects/info/alternates`
+  and whether `main` or `master` still exists (too dangerous to skip, so they are checked
+  even with other worktrees). Compared only when the
   repository has exactly one worktree (a plain clone, the hosted runner): the shared
-  `config`, `info/` (never `info/refs`, which `git gc` rewrites), `objects/info/alternates`,
+  `config`, `info/` (never `info/refs`, which `git gc` rewrites),
   the names of branches, tags, notes and `refs/bisect` or `refs/original` refs, the stash
   and the worktree list. When other worktrees share the repository (as on a machine with
   one worktree per builder) the shared part is not compared at all, and the run prints
@@ -78,6 +80,15 @@ folder is inside one. It waits up to 5 s for such a process to go, then fails th
 names what is left, and stops it. A leftover that holds the file's output open does not hang
 the run: the runner stops waiting a few seconds after the file itself has exited. On a
 system without `/proc` the check is off and the run says so.
+Only the shell the runner started sweeps by token: it records its own pid in
+`SOA_TEST_MARK_OWNER` when `helpers.sh` is loaded, and a nested shell (even a detached one)
+inherits another owner, so its `t_finish` never stops the file that started it. A mid-file
+`t_cleanup` skips the token scan (cheap); `t_finish` and the exit trap do it.
+
+A test file must end with `t_finish`. The runner fails a file whose output has no
+`name: N passed, M failed` line (exit 0 or not), or has a `not ok` line, or a `FAIL` line;
+`tests/test_finish_called.sh` names any file that sources `helpers.sh` without calling
+`t_finish` (a short exception list inside it, with reasons).
 The helpers stop and reap a file's own background jobs before removing its sandbox, and a test that
 starts background work waits for it with `t_wait_background` (which only sees children of the
 test shell; work started by a program the test ran is caught by the token instead).

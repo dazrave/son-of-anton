@@ -127,14 +127,13 @@ _t_descendants() {
     for pid in "${!inset[@]}"; do [ "$pid" = "$root" ] || [ "$pid" = "$BASHPID" ] || printf '%s\n' "$pid"; done
 }
 
-# _t_parent_marked: this shell's parent process carries this file's token.
-_t_parent_marked() {
-    local e
-    { while IFS= read -r -d '' e; do
-        [ "$e" = "SOA_TEST_MARK=${SOA_TEST_MARK:-}" ] && return 0
-    done <"/proc/$PPID/environ"; } 2>/dev/null
-    return 1
-}
+# The shell the runner started owns the token sweep: it records its own pid the
+# first time helpers.sh is loaded (the runner clears the variable for each file).
+# A nested shell, even a detached one, inherits another owner and never sweeps.
+if [ -n "${SOA_TEST_MARK:-}" ] && [ -z "${SOA_TEST_MARK_OWNER:-}" ]; then
+    SOA_TEST_MARK_OWNER=$$
+    export SOA_TEST_MARK_OWNER
+fi
 
 # _t_marked: the pids of every process of this user that carries this test
 # file's token (SOA_TEST_MARK, put in its environment by the runner), including
@@ -142,10 +141,8 @@ _t_parent_marked() {
 _t_marked() {
     local p pid e
     [ -n "${SOA_TEST_MARK:-}" ] || return 0
-    # Only the test file the runner started sweeps by token. A helpers.sh loaded
-    # by a child of a test file (a nested test shell) has a parent that carries
-    # the token too; it must not stop its own ancestors and siblings.
-    _t_parent_marked && return 0
+    # Only the shell the runner started (the owner) sweeps by token.
+    [ "${SOA_TEST_MARK_OWNER:-}" = "$$" ] || return 0
     for p in /proc/[0-9]*; do
         pid="${p#/proc/}"
         [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
@@ -183,6 +180,9 @@ _t_starttime() {
     printf '%s' "${f[19]:-}"
 }
 
+# _t_reap_jobs [sweep]: with "sweep" (the end of the file) it also looks for
+# processes carrying the file's token; a mid-file t_cleanup does not, which keeps
+# the many cleanups of a long file cheap.
 _t_reap_jobs() {
     local p tries _t_pids=() _t_live=()
     local -A _t_seen=() _t_start=()
@@ -193,7 +193,7 @@ _t_reap_jobs() {
     done < <(_t_descendants "$$")
     while IFS= read -r p; do
         [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && [ -z "${_t_seen[$p]:-}" ] && { _t_seen[$p]=1; _t_pids+=("$p"); }
-    done < <(_t_marked)
+    done < <([ "${1:-}" = sweep ] && _t_marked)
     [ "${#_t_pids[@]}" -gt 0 ] || return 0
     for p in "${_t_pids[@]}"; do _t_start[$p]="$(_t_starttime "$p")"; done
     kill -TERM "${_t_pids[@]}" 2>/dev/null
@@ -216,7 +216,7 @@ t_cleanup() { _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
 # Every sandbox this test file made goes when the file ends, however it ends.
 _t_cleanup_all() {
     local d
-    _t_reap_jobs
+    _t_reap_jobs sweep
     for d in "${T_SANDBOXES[@]}"; do _t_rm_sandbox "$d"; done
 }
 trap _t_cleanup_all EXIT
@@ -459,7 +459,8 @@ t_run_keys() {
 t_stub_log() { cat "$STUB_LOG"; }
 
 t_finish() {
-    t_cleanup
+    _t_reap_jobs sweep
+    _t_rm_sandbox "${T_TMP:-}"
     printf '%s: %d passed, %d failed\n' "${0##*/}" "$T_PASS" "$T_FAIL"
     [ "$T_FAIL" -eq 0 ]
 }

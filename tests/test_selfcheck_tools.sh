@@ -115,4 +115,4 @@ t_case 'D2: a self-update goes through while every AI tool is broken'
 assert_eq "$(git -C "$installed" rev-parse HEAD)" "$(git -C "$seed" rev-parse HEAD)"
 t_case 'D2: and no "did not pass its self-check" line'
 assert_not_contains "$T_OUT" 'self-check'
-t_cleanup
+t_finish
