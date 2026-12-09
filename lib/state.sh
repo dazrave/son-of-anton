@@ -43,8 +43,9 @@ soa_with_lock() {
 # started here inherits it. The keeper ignores Ctrl+C and friends (the lock
 # must not vanish under a command that is still running), lets go when told,
 # and lets go by itself within a second if this shell dies. Its process id is
-# in SOA_LOCK_KEEPERS while the command runs (newest last).
-SOA_LOCK_KEEPERS=()
+# in SOA_LOCK_KEEPERS while the command runs (newest last), and the end of
+# its pipe in SOA_LOCK_FDS (same order).
+SOA_LOCK_KEEPERS=() SOA_LOCK_FDS=()
 _soa_flock_run() {
     local lockfile="$1" wait_s me="$BASHPID" rfd keeper rc
     wait_s="$(_soa_lock_wait "$2")"
@@ -58,16 +59,34 @@ _soa_flock_run() {
         exec {rfd}<&-
         return 75
     fi
-    SOA_LOCK_KEEPERS+=("$keeper")
+    SOA_LOCK_KEEPERS+=("$keeper") SOA_LOCK_FDS+=("$rfd")
     "$@"
     rc=$?
-    kill -KILL "$keeper" 2>/dev/null
-    # The keeper's flock ends once its child is gone: wait for that (end of
-    # the pipe), so the lock is free by the time this returns.
-    while IFS= read -r -u "$rfd" _; do :; done
-    exec {rfd}<&-
-    unset 'SOA_LOCK_KEEPERS[${#SOA_LOCK_KEEPERS[@]}-1]'
+    _soa_lock_let_go "$keeper" "$rfd"
+    unset 'SOA_LOCK_KEEPERS[${#SOA_LOCK_KEEPERS[@]}-1]' 'SOA_LOCK_FDS[${#SOA_LOCK_FDS[@]}-1]'
     return "$rc"
+}
+
+# _soa_lock_let_go KEEPER FD: end the keeper, then wait for its flock to end
+# (the end of the pipe), so the lock is free by the time this returns.
+_soa_lock_let_go() {
+    local fd="$2"
+    [[ "$fd" =~ ^[0-9]+$ ]] || return 0
+    kill -KILL "$1" 2>/dev/null
+    { while IFS= read -r -u "$fd" _; do :; done; exec {fd}<&-; } 2>/dev/null
+    return 0
+}
+
+# soa_locks_let_go: let go of every lock this shell holds, at once (newest
+# first). For a signal handler that is about to exit: the keepers would
+# otherwise notice only within a second, and a caller may look straight away.
+soa_locks_let_go() {
+    local i
+    for ((i = ${#SOA_LOCK_KEEPERS[@]} - 1; i >= 0; i--)); do
+        [ -z "${SOA_LOCK_FDS[i]:-}" ] || _soa_lock_let_go "${SOA_LOCK_KEEPERS[i]}" "${SOA_LOCK_FDS[i]}"
+    done
+    SOA_LOCK_KEEPERS=() SOA_LOCK_FDS=()
+    return 0
 }
 
 # ---- the lock where flock is missing (for example macOS) ---------------------
