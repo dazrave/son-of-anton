@@ -674,24 +674,22 @@ t_case 'installer: the Windows setup refuses an install.sh that does not end wit
 grep -q "EndsWith('\"\$END_MARK\"')" "$SOA_ROOT/install-windows.ps1" && grep -q 'looks cut off' "$SOA_ROOT/install-windows.ps1" && t_ok || t_bad 'check not found'
 # One validator for what the README says about the downloads.
 download_ok() {
-    local body="$1" reads
-    reads="$(grep -oF 'checks that the file reads properly' <<<"$body" | wc -l)"
-    [ "$reads" -ge 2 ] || return 1
-    has_all "$body" 'cannot tell if the last few lines are missing' 'must end with its end marker' \
-        'never runs a partial install' 'either stops and says it looks cut off, or does nothing at all and says nothing' \
-        'download it again' || return 1
+    local body="$1"
+    has_all "$body" 'checks the download before it runs anything' 'never half-installs Son of Anton' \
+        'or it says the file looks cut off, run the line again' \
+        'It downloads the setup and checks it before running it' 'you see `Setup could not start` and nothing is changed' || return 1
     ! grep -qiE 'checks (it|that it|that the file|the file) is complete|checked for completeness|arrived whole|checks it is whole' <<<"$body"
 }
 t_case 'README: what it says about the downloads is accurate (one validator)'
 download_ok "$text" && t_ok || t_bad 'README download wording differs'
 t_case 'README drift: the Linux line claiming completeness is caught'
-mut="${text/checks that the file reads properly before it runs it. A download/checks it is complete before it runs it. A download}"
+mut="${text/checks the download before it runs anything/checks it is complete before it runs it}"
 [ "$mut" != "$text" ] && ! download_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: the Windows line claiming completeness is caught'
-mut="${text/checks that the file reads properly before it runs it. That check cannot tell if the last few lines are missing./checks the file is complete before it runs it.}"
+mut="${text/It downloads the setup and checks it before running it./It downloads the setup and checks the file is complete before it runs it.}"
 [ "$mut" != "$text" ] && ! download_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: promising the installer always stops and says so is caught'
-mut="${text/either stops and says it looks cut off, or does nothing at all and says nothing/always stops and tells you}"
+mut="${text/or it says the file looks cut off, run the line again/it always stops and tells you}"
 [ "$mut" != "$text" ] && ! download_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: "checked for completeness" anywhere is caught'
 ! download_ok "$text"$'\n''The download is checked for completeness.' && t_ok || t_bad 'not caught'

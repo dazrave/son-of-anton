@@ -52,7 +52,7 @@ That is the real menu (your brain's name is at the top). On this menu you press 
 14. [Keeping your computer tidy](#keeping-your-computer-tidy)
 15. [Helpers and messages](#helpers-and-messages)
 16. [Careful mode, honestly](#careful-mode-honestly)
-17. [Sign-in sets](#sign-in-sets)
+17. [Sign-in sets (advanced, not in the menu yet)](#sign-in-sets-advanced-not-in-the-menu-yet)
 18. [The grill-me skill](#the-grill-me-skill)
 19. [If something goes wrong](#if-something-goes-wrong)
 20. [Known limits](#known-limits)
@@ -63,7 +63,7 @@ That is the real menu (your brain's name is at the top). On this menu you press 
 
 ### On Windows
 
-Son of Anton runs inside Ubuntu (a free version of Linux that Windows can run for you). The setup does all of that for you. You need Windows 10 or 11 and an internet connection.
+Son of Anton runs inside Ubuntu (a free version of Linux that Windows can run for you). The setup does all of that for you. You need 64-bit Windows 11, or Windows 10 version 2004 or newer, and an internet connection.
 
 **Step 1. Open PowerShell.**
 Press the Windows key, type `PowerShell`, press Enter.
@@ -76,25 +76,28 @@ You should see a window with a blinking cursor. Do not choose "Run as administra
 $f = Join-Path $env:TEMP ("soa-setup-" + [guid]::NewGuid().ToString("N") + ".ps1"); try { Invoke-WebRequest -UseBasicParsing -ErrorAction Stop https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1 -OutFile $f; $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e); if ($e.Count -gt 0) { throw "The download looks cut off." }; powershell -NoProfile -ExecutionPolicy Bypass -File $f } catch { Write-Host "Setup could not start: $_" }
 ```
 
-It downloads the setup to a fresh file and checks that the file reads properly before it runs it. That check cannot tell if the last few lines are missing. Later, the Linux installer it fetches must end with its end marker, or the setup stops and says "The installer file looks cut off". If the download fails you see `Setup could not start` and nothing runs.
+It downloads the setup and checks it before running it. If the download fails, you see `Setup could not start` and nothing is changed. Just run the line again.
 
 You should see `Son of Anton: setup for Windows` and `Step 1 of 6`, with green `[ok]` lines as each part finishes.
 
 **Step 3. Follow the screens. This is what to expect.**
-- **A permission prompt.** If Windows asks "Do you want to allow this app to make changes?", choose **Yes**. It asks once, to switch on WSL (the Windows feature that runs Linux). It is the only step that needs it. If you choose No, nothing is changed and the setup stops. Run it again when you are ready.
-- **One restart.** If it says **restart your PC**, restart, then do Step 1 and Step 2 again. It remembers where it stopped and carries on. Most computers need this restart only once.
+- **"Switch on WSL now?"** Press Enter for yes. WSL is the Windows feature that runs Linux. Switching it on can take several minutes.
+- **A permission prompt.** Windows then asks "Do you want to allow this app to make changes to your device?". Choose **Yes**. It is the only time the setup needs it. If you choose No, nothing is changed and the setup stops. Run it again when you are ready.
+- **One restart.** On a PC that has never used WSL, the setup then asks you to **restart your PC**. Choose Restart, not Shut down. Windows may show "Working on updates" for 10 minutes or more. That is normal. Then do Step 1 and Step 2 again. It remembers where it stopped and carries on. Most computers need this restart only once.
 - **A "Welcome to WSL" window.** Windows may open a window with that title while Ubuntu starts for the first time. You can close it. The setup carries on in the first window.
-- When Ubuntu asks you to choose a user name and password, pick ones you will remember. (When you type a password, nothing shows on screen. That is normal.)
-- Son of Anton then opens by itself and walks you through [the first-time setup](#the-first-time-you-open-it). When it is done the setup carries on by itself. (If you land on the main menu instead, press `0` to close it.)
-- The setup finishes by putting a shortcut on your Desktop, named after your brain. Double-click it any time to open Son of Anton. The shortcut keeps accents and most symbols in the name. Only the characters Windows does not allow in file names (such as `\ / : * ? " < > |`) are left out, and if nothing usable is left, it is called "Son of Anton".
+- **A Linux user name and password.** The setup asks you to choose a user name for Ubuntu (small letters and numbers; press Enter to take the one it suggests), then a password. Pick ones you will remember. When you type the password, nothing shows on screen. That is normal.
+- **The Son of Anton installer.** It lists a few small helpers it wants to install and asks `Go ahead? [Y/n]`. Press Enter. When it asks for your password, type the Ubuntu password you just chose, not your Windows password.
+- **The first-time setup.** Son of Anton then opens by itself and walks you through [the first-time setup](#the-first-time-you-open-it). It counts its own steps (`Step 1 of 8` and so on). When it is done, the Windows setup carries on by itself. (If you land on the main menu instead, press `0` to close it.)
+- **"Install Windows Terminal now?"** Press Enter for yes. It only makes the window look nicer. Without it a plain window is used.
+- **Your shortcut.** The setup finishes with `All done.` and a shortcut on your Desktop, named after your brain. Double-click it any time to open Son of Anton. Characters that Windows does not allow in file names are left out of the shortcut's name.
 
-Prefer to click? Download this project as a ZIP from https://github.com/dazrave/son-of-anton (green **Code** button, then **Download ZIP**), unzip it, and double-click `Setup-Windows.bat`. It does the same thing, but it uses the installer files inside your ZIP and only downloads a file that is missing. So an old ZIP gives you an old installer. Download a fresh ZIP if you are unsure.
+Prefer to click? Download https://github.com/dazrave/son-of-anton/archive/refs/heads/stable.zip, unzip it, and double-click `Setup-Windows.bat`. It does the same thing, using the files in the folder you unzipped. An old download gives you an old setup, so download it again if you are not sure.
 
 Your Windows user name can have spaces, accents or symbols in it. That is meant to work, but see [Known limits](#known-limits) for the case that has not been tried on a real PC.
 
 ### On Linux
 
-The installer is tested in fresh, empty copies of these systems (run as containers on GitHub's test machines, not on real computers): Debian 12, Ubuntu 22.04, Ubuntu 24.04, Fedora (the current release), openSUSE Tumbleweed and Arch Linux. On Debian and Fedora it is also tested for a person who has no `sudo` (the tool that asks for administrator rights): it says so plainly and changes nothing. On a system with none of the package managers it knows (Alpine, for example) it stops and says it could not find one, and changes nothing. Other Linux systems that use `apt`, `dnf`, `zypper` or `pacman` should work, but have not been tried.
+The installer is tested on these systems (in fresh test copies on GitHub's own machines, not on real computers): Debian 12, Ubuntu 22.04, Ubuntu 24.04, Fedora (the current release), openSUSE Tumbleweed and Arch Linux. On Debian and Fedora it is also tested for a person who has no `sudo` (the tool that asks for administrator rights): it says so plainly and changes nothing. On a system with none of the program installers it knows (`apt`, `dnf`, `zypper`, `pacman`; Alpine, for example) it stops and says it could not find one, and changes nothing. Other Linux systems that use one of those should work, but have not been tried.
 
 **Step 1. Open a terminal.**
 Press `Ctrl+Alt+T`, or find "Terminal" in your apps.
@@ -112,7 +115,7 @@ You should see `Son of Anton: installer`, then a list of small helpers it wants 
 - If it asks for your password, type it and press Enter. Nothing shows while you type. That is normal.
 - When it finishes it opens Son of Anton and starts [the first-time setup](#the-first-time-you-open-it).
 
-The line downloads the installer to a fresh file and checks that the file reads properly before it runs it. A download that was cut short never runs a partial install. Depending on where it was cut, the installer either stops and says it looks cut off, or does nothing at all and says nothing. If nothing seems to happen, download it again.
+The line checks the download before it runs anything, so a broken download never half-installs Son of Anton. If nothing seems to happen, or it says the file looks cut off, run the line again.
 
 If `curl` is not found, run `sudo apt install curl` (or the same with your system's installer) and try Step 2 again.
 
@@ -120,11 +123,15 @@ If `curl` is not found, run `sudo apt install curl` (or the same with your syste
 
 The same one line as Linux works in the Terminal app. It needs [Homebrew](https://brew.sh) (the Mac app installer) and will add a newer `bash`, because the one that comes with a Mac is too old. It is meant to work on a Mac, but it has not been tested on one yet. The installer and the launcher have code for the Mac, and their tests use stand-ins for the Mac's tools.
 
-What is different on a Mac: no test folders are made (the safety checks need things a Mac does not have), so there is nothing to tidy, and the AIs are told they have no test folder. Everything else is meant to work the same way. If something does not, please tell us on the Issues page.
+What is different on a Mac: no test folders are made (the safety checks need things a Mac does not have), so there is nothing to tidy, and the AIs are told they have no test folder. No shortcut is made either: to open Son of Anton, open the Terminal app and type `soa`. Everything else is meant to work the same way. If something does not, please tell us on the Issues page.
 
 ### What the installer does
 
-It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. On a fresh Debian, Ubuntu, Fedora or openSUSE system the installer follows GitHub's own instructions for the GitHub tool. It never changes a set-up that is already there: if it finds any trace of one at all, even one left by an earlier run that was cut short, it changes nothing, tells you, and points you to GitHub's own instructions (everything else still installs; linking GitHub just will not work until you add the tool). Looking for a trace only reads files. On Arch the GitHub tool comes from Arch's community-supported package, and on a Mac from Homebrew. Some AIs also need Node (a program that runs them), and some need a fairly new one. When you add an AI that needs it, Son of Anton checks Node first. If Node is missing, Son of Anton offers to install Node and asks first. If the Node your system offers is too old for that AI (this can happen on Ubuntu and Debian), it says so and points you to https://nodejs.org (or a tool such as nvm). Get a newer Node there, open a new window, then add the AI again. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
+It tells you what it will install, and asks first. Only what is missing is installed: git, curl, jq (a small helper that reads the AI's replies) and the GitHub tool. It downloads Son of Anton into `~/.local/share/son-of-anton` and makes the `soa` command.
+
+**The GitHub tool.** On a fresh Debian, Ubuntu, Fedora or openSUSE system the installer follows GitHub's own instructions for it. On Arch it comes from Arch's community-supported package, and on a Mac from Homebrew. The installer never changes a set-up that is already there: if it finds any trace of one at all, even one left by an earlier run that was cut short, it leaves it alone, tells you, and points you to GitHub's own instructions. Everything else still installs; only linking GitHub waits until the tool is added.
+
+**Node.** Some AIs also need Node (a program that runs them). Son of Anton checks for it when you add such an AI, and offers to install Node then (asking first). See [Adding an AI](#adding-an-ai).
 
 You can run it again at any time. If everything is already in place it says `Nothing needed changing.` If something is broken (a missing file, or an update that stopped), running it again checks the installed copy, moves a broken one aside to a folder named `son-of-anton.backup-<date>` (nothing is deleted) and fetches a fresh one.
 
@@ -161,13 +168,13 @@ Eight short steps, shown as `Step 1 of 8` and so on. Most can be skipped and don
 5. **How your AI talks.** Choose how your AI speaks to you: plain, short, in detail and so on. "Plain English" starts switched on. Press Enter when you are happy. If you have no brain yet, this step waits and you can do it later in Settings. See [How your AI talks](#how-your-ai-talks).
 6. **Your first AI.** Install one and sign in. See [Adding an AI](#adding-an-ai).
 7. **How careful.** Choose whether the AI asks before it acts. There are two choices, in plain words:
-   - **Ask first** is the safe choice. The AI stops and asks you before it changes a file or runs a command. This is what you get if you just press Enter.
+   - **Ask first** is the safe choice. The AI asks you before it changes a file or runs a command that could change something. (Some AIs read files and run commands that only look at things without asking, and none of them asks again about something you have told it to always allow.) This is what you get if you just press Enter. Antigravity cannot be made to ask; see [Careful mode, honestly](#careful-mode-honestly).
    - **Just go** is the other mode. The AI does not ask. It can change or delete files and run commands on its own. It shows a warning first and only switches on if you say yes.
 
    The screen also says, for each AI you have, what it may do without asking. Pick Ask first if you are not sure. You can change your mind any time in Settings. See [Careful mode, honestly](#careful-mode-honestly).
-8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes.
+8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes. On a Mac no shortcut is made yet: open Terminal and type `soa`.
 
-**If setup is interrupted.** You can close the window, lose the connection or restart the computer part way. Nothing done so far is lost. Next time you open Son of Anton, setup starts again from step 1 and carries on where it left off: a step you already finished shows a tick and moves on (a saved name, a signed-in GitHub, a brain that already exists, an AI that is set up), and it only asks about what is still open. If you linked or made a brain, setup keeps it and carries on with what had not finished, such as making the online copy. Setup counts as done only when you reach "All set." On Windows, the installer has its own saved progress too, so a restart or a stopped run carries on from the last finished stage.
+**If setup is interrupted.** You can close the window, lose the connection or restart the computer part way. Nothing done so far is lost. Next time you open Son of Anton, setup starts again from step 1 and carries on where it left off: a step you already finished shows a tick and moves on (a saved name, a signed-in GitHub, an AI that is set up; for a brain that already exists it asks you to keep it, and Enter keeps it), and it only asks about what is still open. If you linked or made a brain, setup keeps it and carries on with what had not finished, such as making the online copy. Setup counts as done only when you reach "All set." On Windows, the installer has its own saved progress too, so a restart or a stopped run carries on from the last finished stage.
 
 Once it says "All set.", you do not see these steps again.
 
@@ -299,21 +306,22 @@ Nothing is saved by magic. Your notes are saved when you choose **Save my notes 
 
 **If you and GitHub changed the same note.** Son of Anton changes nothing, tells you which notes, and sends nothing. Start a chat and say **bring my notes together**. Your AI then lists the notes, marks both versions in each, and edits each so that both sets of changes are kept. You can say **stop bringing my notes together** at any time. That puts everything back, and copies anything you edited since. For files that cannot be joined line by line (not plain text, or a note removed on one side), both versions are kept side by side, and the one from GitHub gets a name such as `name (from GitHub, 2026-12-01).md`. If a join is cut short by a crash or a closed window, the next time you open Son of Anton it puts things back as they were, or leaves them as they are and says so.
 
-**"Nothing was saved: ... Read it again, make your change again."** An AI can see this message while it saves, and you may see it in the chat. It is normal and safe. It is not an error. It means the note the AI was about to save was changed by something else after the AI last read it: another chat, Save my notes now, an update from GitHub, or another save. If the AI had saved its older copy, it would have undone that change. So Son of Anton saved nothing, put the newer note back in place, and kept the AI's version in a folder (the message names it). The AI then reads the note again, makes its change again, and saves again. This usually works the second time. You do not need to do anything. If it keeps happening on the same note, ask the AI to read it again and tell you what it changed.
+**"Nothing was saved: ... Read it again, make your change again."** An AI can see this message while it saves, and you may see it in the chat. It is normal and safe. It is not an error. It means the note the AI was about to save was changed by something else after the AI last read it: another chat, Save my notes now, an update from GitHub, another save, or a change to the saved history. If the AI had saved its older copy, it would have undone that change. So Son of Anton saved nothing, put the newer note back in place, and kept the AI's version in a folder (the message names it). The AI then reads the note again, makes its change again, and saves again. This usually works the second time. You do not need to do anything. If it keeps happening on the same note, ask the AI to read it again and tell you what it changed.
 
 ## Your notes are safe
 
-What Son of Anton promises: **nothing you or an AI wrote is thrown away without a copy being kept.** When a save, a join or a stop would put something else in place of what is in a note, it first copies your version into a folder called `kept`, checks that the copy is there, and only then goes on. If it cannot make a copy, it does nothing and says so. It also only says "Nothing was lost" or "nothing here was changed" right after it has checked that that is true.
+What Son of Anton promises: **when Son of Anton itself saves, joins or puts notes back, nothing you or an AI wrote is thrown away without a copy being kept.** When a save, a join or a stop would put something else in place of what is in a note, it first copies your version into a folder called `kept`, checks that the copy is there, and only then goes on. If it cannot make a copy, it does nothing and says so. It also only says "Nothing was lost" or "nothing here was changed" right after it has checked that that is true.
 
-**Where kept copies go.** In your settings folder, under `~/.config/son-of-anton/brains/`, in a folder for that brain, then `kept`, then a folder named by date and time. (If your brain is not on the list of brains, they are under `~/.local/state/son-of-anton/brain/` instead.) These folders are private to you. Son of Anton never deletes a kept folder. Every message that mentions one names its exact place.
+**Where kept copies go.** In your settings folder, under `~/.config/son-of-anton/brains/`, in a folder for that brain, then `kept`, then a folder named by date and time. (If your brain is not on the list of brains, they are under `~/.local/state/son-of-anton/brain/` instead.) These folders are private to you. Son of Anton never deletes a kept folder. If you take a brain off the list, its kept folders move with it to a folder named `.removed-` followed by its name and the date, in the same place. Every message that mentions one names its exact place.
 
 **What these promises do not cover.** These are the accepted limits:
+- **What an AI does on its own.** An AI can change or delete a note itself, especially in Just go mode. Son of Anton does not stop that, but any version you saved can be brought back.
 - **A re-ordering can be undone.** When two saves only change the order of lines in a note, an out-of-date copy can undo the new order. No text is lost, only the order.
-- **No record, no check.** The check for out-of-date copies needs a note of what a chat last read. A chat with no such note skips the check.
+- **Chats started outside Son of Anton.** The check for out-of-date copies only works for chats Son of Anton started, because it keeps a note of what each one last read. A chat started some other way skips the check.
 - **Only notes.** Saving covers your note folders. Other files in the brain folder are not sent by `soa save`. They are left for you to look at.
 - **Passwords.** The private-text check cannot catch everything. Never keep passwords or secret keys in your notes.
 - **GitHub only has what you have sent.** Notes kept only on this computer are only as safe as this computer.
-- **Your own `info/attributes` file.** If you had your own file at that place in the brain's hidden git folder, Son of Anton replaces it with its own before joining notes, and keeps a copy of yours first.
+- **Advanced: your own `info/attributes` file.** Most people never have one. If you had your own file at that place in the brain's hidden git folder, Son of Anton replaces it with its own before joining notes, and keeps a copy of yours first.
 
 ## Adding a project
 
@@ -472,21 +480,21 @@ Careful mode decides whether the AI asks before it changes files or runs command
 
 Be aware of what this is. It is not a lock. It switches on the AI tool's own "ask before acting" setting, and Son of Anton cannot check what the tool does after that. Each AI differs, so Settings shows one plain sentence for each AI saying what it may do without asking. If an AI cannot do "ask first" at all (Antigravity, in the table above), the menu tells you and asks before it starts it. A second opinion is always read-only, in both modes.
 
-## Sign-in sets
+## Sign-in sets (advanced, not in the menu yet)
 
-A sign-in set lets one computer hold more than one account for the same AI, for example a work account and a home account. Each set has a folder of its own for each AI's sign-in, settings and chat history, and its own saved keys. The launcher then points each AI at that folder when it starts it, so the chats and the "Older chats" list follow the set.
+Most people can skip this. Nothing in the menu changes, and there is nothing to set up.
 
-**What is in this version.** The launcher understands sign-in sets: it starts every chat, helper and second opinion with the set it was told to use, and it refuses to start if that set is named but missing, instead of quietly using your other account. There is no menu row for making or choosing a set yet, so for most people this is background. Without a set, nothing changes: you have one set of sign-ins, the ones on this computer, and no screen is different.
+A sign-in set is meant to let one computer use more than one account for the same AI, for example a work account and a home account, each with its own sign-ins, saved keys and chat history. This version has the groundwork only: there is no menu or command yet to make or choose a set. That comes in a later version.
 
-**Which AIs can be kept apart.** Claude, Codex, Gemini and Grok each accept a folder for their own sign-in. Antigravity and GitHub cannot be kept apart: the same sign-in is used in every set. For each AI, the launcher says what it knows, in words such as "separate sign-in", "meant to be separate, not proven on this computer", "not separate" (with the reason) or "the same sign-in in every set". It only says "separate" when it has good reason. Some AIs may keep a sign-in in the system's password store, which a folder may not separate, and a later version of an AI may change where it keeps it. Gemini can also read a key from a hidden file in a folder above your brain. If it finds one, it says so and asks "Start it anyway?" before it starts.
+What is already there is the safety part. If a set is asked for and it is not there, nothing starts: Son of Anton never quietly uses your other account instead. Claude, Codex, Gemini and Grok can be given a sign-in of their own in a set, but keeping them apart is not proven for every AI. Antigravity and GitHub use the same sign-in in every set. Gemini can also read a key from a hidden file in a folder above your brain. If it finds one, it says so and asks "Start it anyway?" before it starts.
 
-**What the launcher promises about your environment.** Without a sign-in set, programs you start from the launcher get your terminal settings exactly as you have them, including keys you exported yourself. Only keys the launcher saved are kept to their own AI. Inside a sign-in set, the other AIs' own keys and sign-in folders are kept out.
+Without a sign-in set, programs you start from the launcher get your terminal settings exactly as you have them, including keys you exported yourself. Only keys the launcher saved are kept to their own AI. Inside a sign-in set, the other AIs' own keys and sign-in folders are kept out.
 
 ## The grill-me skill
 
 A skill is a short page of instructions that an AI follows when you ask. Every new brain comes with one called **grill me**. Say "grill me" (or "grill me about my website plan") in any chat, and the AI asks you questions instead of building anything. It asks one question at a time, with two to four choices (it marks the one it recommends), looks things up in your notes instead of asking what it can read, pushes back if an answer clashes with an earlier one, and does not flatter you. It stops when nothing important is open, or when you say "enough". It then writes down what was decided, what was ruled out and what is still open, saves it with `soa save`, and asks whether you want it to start. It only starts if you say yes.
 
-You can also type `/grill-me` in Claude, Gemini, Grok and Antigravity, and `$grill-me` in Codex. The page the AI follows is `skills/grill-me.md` in your brain, and the `skills` folder is saved with your notes. If your brain was made before this skill came out, open **Settings, Brain, Check my folders** to add it. That asks one yes or no first, and never overwrites a file.
+You can also type `/grill-me` in Claude, Gemini, Grok and Antigravity, and `$grill-me` in Codex. The page the AI follows is `skills/grill-me.md` in your brain, and the `skills` folder is saved with your notes. If your brain was made before this skill came out, open **Settings, Brain, Check my folders** to add it. That asks one yes or no first, and never overwrites a file. If your brain's `AGENTS.md` is older too, Son of Anton tells you that saying "grill me" in plain words will not work yet. Typing `/grill-me` (or `$grill-me` in Codex) still does.
 
 ## If something goes wrong
 
@@ -527,7 +535,7 @@ Open **Settings, Tidy up**. See [Keeping your computer tidy](#keeping-your-compu
 Get a newer Node from https://nodejs.org (or with a tool such as nvm), open a new window, then pick the AI again in **Settings, Add an AI**.
 
 **13. "I could not find the sign-in set you asked for, so I did not start."**
-A sign-in set was named but is not there. Son of Anton will not fall back to your other account without being told. Clear the `SOA_SIGNIN_SET` setting, or name a set that exists. See [Sign-in sets](#sign-in-sets).
+You only see this if `SOA_SIGNIN_SET` has been set in your terminal. It is an advanced setting, not one in the Settings menu. Son of Anton will not use your other account in its place. If you did not set it on purpose, remove the line that sets `SOA_SIGNIN_SET` (often in the file `~/.bashrc`), or ask whoever set up your computer, then open a new window. See [Sign-in sets](#sign-in-sets-advanced-not-in-the-menu-yet).
 
 **14. "That brain's folder is gone."**
 The folder of a brain on your list was moved or deleted. Choose to make a fresh one there, or to download the one you already have on GitHub into it. See [More than one brain](#more-than-one-brain).
@@ -539,20 +547,21 @@ Still stuck? Run `soa --selftest`. It checks this copy and says `Self-check pass
 These are the limits of version 0.1.0. Most are explained in the sections above. Here they are in one place.
 
 **Not yet proved on a real PC (Windows).** The Windows setup has been run on a clean Windows 11 test machine, but these cases have not been proved on a real PC:
+- **Windows 10.** It is meant to work on Windows 10 version 2004 or newer, but every test run so far was on Windows 11.
 - **A standard user** (not an administrator) **whose name has a space in it**, approved by a different administrator at the permission prompt.
 - **Fast Startup.** Windows can keep its old start time after a shutdown and power-on, and treat it as no restart. If that happens, the setup would say "Windows has not restarted" and ask for a restart. This has not been reproduced. Choose Restart, not Shut down.
 - **A private temporary folder** that the setup makes for the Ubuntu step when your temporary folder's name has a space. On the test machine it was most likely not needed, so it has not been seen working.
 - **An empty download of WSL.** The plain message "Windows could not download WSL just now" has not been seen on a real PC.
 - **The retry when Ubuntu first starts.** The setup tries up to three times, five seconds apart, and shows what Windows said only if the last try fails too. This has not been seen on a real PC.
-- **The one-line Windows download.** Every test run used the project's own test route, because the project was private. The one-line command in this page can only be tested for real once the project is public, so treat it as new.
+- **The one-line Windows download.** Every test run used a stand-in for the download, because the project was not public yet. The one-line command in this page can only be tested for real once the project is public, so treat it as new.
 
 **The rest.**
 
-- **A Mac has not been tested at all.** The Mac steps are meant to work, but nobody has tried them on a Mac yet. On a Mac no test folders are made or cleared.
-- **Linux systems.** The installer is tested in fresh containers of Debian 12, Ubuntu 22.04 and 24.04, Fedora, openSUSE Tumbleweed and Arch Linux, not on real computers. It does not work on systems without `apt`, `dnf`, `zypper` or `pacman`, such as Alpine.
+- **A Mac has not been tested at all.** The Mac steps are meant to work, but nobody has tried them on a Mac yet. On a Mac no test folders are made or cleared, and no shortcut is made.
+- **Linux systems.** The installer is tested in fresh test copies of Debian 12, Ubuntu 22.04 and 24.04, Fedora, openSUSE Tumbleweed and Arch Linux, not on real computers. It does not work on systems without `apt`, `dnf`, `zypper` or `pacman`, such as Alpine.
 - **Node.** Gemini needs Node 20 or newer and Codex needs Node 16 or newer. The Node that some systems offer is older, and then you get a newer one yourself.
 - **More than one brain.** AI sign-ins, saved keys, GitHub sign-in, Careful mode and the tidy-up settings are per computer, not per brain.
-- **Sign-in sets** have no menu yet. Without a set, programs you start get your terminal settings as they are. Keys cannot always be proved to be kept apart: see [Sign-in sets](#sign-in-sets).
+- **Sign-in sets** cannot be made or chosen yet: there is no menu or command for them. Without a set, programs you start get your terminal settings as they are. Where a set is used, keeping sign-ins apart is not proven for every AI: see [Sign-in sets](#sign-in-sets-advanced-not-in-the-menu-yet).
 - **Saving notes.** A pure re-ordering of lines can be undone by an out-of-date copy. No text is lost, only the order. See [Your notes are safe](#your-notes-are-safe).
 - **Careful mode is not a lock.** It switches on the AI's own "ask before acting" setting, and Son of Anton cannot check what the AI does after that. Antigravity cannot do "ask first" at all.
 - **The password check cannot catch everything.** Never keep passwords or secret keys in your notes.
