@@ -38,7 +38,7 @@ param(
     [switch]$DryRun,
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'SonOfAnton'),
     [string]$ShortcutDir = [Environment]::GetFolderPath('Desktop'),
-    [string]$RawBase = 'https://raw.githubusercontent.com/dazrave/son-of-anton/main',
+    [string]$RawBase = 'https://raw.githubusercontent.com/dazrave/son-of-anton/stable',
     [switch]$Reset,
     [switch]$NoRun,
     # Set only by Setup-Windows.bat: use install.sh and windows\* lying next to this

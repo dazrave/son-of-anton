@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux shortcut (wizard step 5): a .desktop entry named after the brain.
+# Linux shortcut (the shortcut step): a .desktop entry named after the brain.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
