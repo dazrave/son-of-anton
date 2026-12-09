@@ -470,11 +470,25 @@ fx_reset; fx_test detached '( setsid sleep 46 </dev/null >/dev/null 2>&1 & )'
 out="$(fx_run)"; rc=$?
 [ "$rc" -eq 0 ] && [[ "$out" != *'left a process'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case 'guard: a forked writer loop left by a killed test file is named and stopped, and its folder does not come back'
-fx_reset; fx_test forkloop '( exec >/dev/null 2>&1; while :; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; done ) & kill -KILL $$'
+fx_reset; fx_test forkloop '( exec >/dev/null 2>&1; n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done ) & kill -KILL $$'
 out="$(fx_run)"; rc=$?
 loop_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_forkloop.sh left a process running in its sandbox: \([0-9]*\) bash.*/\1/p' | head -1)"
 sleep 2
 if [ -n "$loop_pid" ] && ! kill -0 "$loop_pid" 2>/dev/null && [ "$(left)" = 0 ]; then t_ok; else t_bad "pid [$loop_pid] left: $(find "$given" -mindepth 1 | head -3): $out"; fi
+t_case 'guard: a fork loop fixture dies on its own even when the whole run is killed with SIGKILL (70 s later none survives)'
+# The fixture loop is bounded (60 s), so nothing outlives a killed outer run by more than that.
+fx_reset; fx_raw killedloop 't_sandbox; ( exec >/dev/null 2>&1; n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done ) & : >"$READY"; sleep 62'
+rm -f "$T_TMP/ready2"
+env -C "$fx" READY="$T_TMP/ready2" SOA_GUARD_OVERRIDE_OK=1 TMPDIR="$given" SOA_GUARD_HOME="$decoy_home" SOA_GUARD_GITCONFIG="$decoy_git" \
+    SOA_GUARD_CHECKOUT="$decoy_co" SOA_GUARD_STUBS="$fx/tests/stubs" bash tests/run.sh --no-static >"$T_TMP/kl.out" 2>&1 </dev/null &
+kl_pid=$!
+t_wait_for test -s "$T_TMP/ready2"
+kill -KILL "$kl_pid" 2>/dev/null; wait "$kl_pid" 2>/dev/null
+sleep 70
+kl_left="$(pgrep -f "$fx/tests/test_killedloop.sh" | tr '\n' ' ')"
+# Whatever survived is stopped by pid before the test ends, so this test leaks nothing itself.
+for p in $kl_left; do kill -KILL "$p" 2>/dev/null; done
+[ -z "$kl_left" ] && t_ok || t_bad "still running after 70 s: $kl_left"
 t_case 'guard: a leftover that holds the test output open does not hang the runner'
 fx_reset; fx_test holdout 'setsid sleep 40 & kill -KILL $$'
 hold_start=$SECONDS
