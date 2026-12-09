@@ -287,7 +287,7 @@ Save-SwitchOnProcess $pr
 $script:boot = 'cim:2026-09-01T10:00:00.0000000Z'
 "switch-on-running-other-boot=" + (Test-SwitchOnRunning) + " record-dropped=" + (-not (Get-Saved)['switch-on-process'])
 $script:boot = 'cim:2026-01-01T10:00:00.0000000Z'
-# a note made when the start time was not known: trusted only by process name, and only for an hour,
+# a note made when the start time was not known: trusted only by process name, and only for 75 minutes,
 # whether or not Windows would say the start time now (both are driven here, not left to chance)
 $origStartTime = ${function:Get-ProcessStartTime}
 function Get-ProcessStartTime($Process) { return $null }
@@ -303,7 +303,7 @@ ${function:Get-ProcessStartTime} = $origStartTime
 "switch-on-note-without-start-time-readable-now-other-name=" + (Test-SwitchOnRunning)
 $script:SwitchOnProcessName = 'wsl'
 "switch-on-note-without-start-time-readable-now-same-name=" + (Test-SwitchOnRunning)
-$old = (Get-Date).ToUniversalTime().AddMinutes(-61).Ticks
+$old = (Get-Date).ToUniversalTime().AddMinutes(-76).Ticks
 Save-Value 'switch-on-process' ("{0}|{1}|0|{2}|{3}" -f $pr.Id, $fresh, $old, $script:boot)
 $script:said = @()
 function Say([string]$Text) { $script:said += $Text }
@@ -334,13 +334,25 @@ $env:SOA_STUB_TEMP_WRITE = 'wsl.msi='
 $kept = @(Get-ChildItem -LiteralPath $script:elevLogs2 -Filter 'switch-on-*.log' -ErrorAction SilentlyContinue)
 "empty-msi-log-says=" + [bool]($kept.Count -eq 1 -and (Get-Content -LiteralPath $kept[0].FullName -Raw) -like '*download came back empty*')
 Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
-$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=MSI (s) Note: return value 1619'
+$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=MSI (c) (1A:2B) [10:00:00:000]: MainEngineThread is returning 1619'
 "error-1619-code=" + (Invoke-FreshEnvironment '1')
+Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=MSI (s) Note: 1: 2203 2: C:\Windows\Temp\soa-1619\x.msi 3: 1619 (a number in a path, not the status)'
+"error-1619-elsewhere-in-log-keeps-code=" + (Invoke-FreshEnvironment '1')
+Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+$env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=MSI (s) (1A:2B): Installation success or error status: 1619.'
+"error-1619-status-line-code=" + (Invoke-FreshEnvironment '1')
 Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
 $env:SOA_STUB_TEMP_WRITE = 'wsl-install-logs.txt=some other failure, error 1603'
 "other-failure-keeps-its-code=" + (Invoke-FreshEnvironment '1603')
 Remove-Item Env:SOA_STUB_TEMP_WRITE
 Remove-Item -LiteralPath $script:elevBase2, $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+# a restart-needed code (-2147023278, like 3010) is a success: no failure branch and no stray log
+Remove-Item -LiteralPath $script:elevLogs2 -Recurse -Force -ErrorAction SilentlyContinue
+"reboot-required-code-passed-on=" + (Invoke-FreshEnvironment '-2147023278')
+"reboot-required-keeps-no-log=" + (-not (Test-Path -LiteralPath $script:elevLogs2))
+"reboot-required-3010-keeps-no-log=" + ((Invoke-FreshEnvironment '3010') -eq 3010 -and -not (Test-Path -LiteralPath $script:elevLogs2))
+"reboot-required-seen-as-restart=" + (Resolve-FeatureExit ([int]-2147023278)) + " 3010=" + (Resolve-FeatureExit 3010)
 "failure-text-93=" + (Get-SwitchOnFailureText 93)
 # a failed switch-on, then a re-run: no note of a running switch-on, no restart marker, so it asks again
 New-State
@@ -354,5 +366,20 @@ $left = Get-Saved
 "failed-switch-on-second-run-asks-again=" + (Run-Feature).Substring(0, 50) + " elevated=" + $script:elev
 $script:retCode = 0
 "failed-switch-on-then-good-run=" + (Run-Feature) + " elevated=" + $script:elev
+Remove-Item Env:SOA_STUB_MODE
+New-State
+
+# ---- the stop after a restart: tick advice only when Virtual Machine Platform is off or unknown ----
+$env:SOA_STUB_MODE = 'not-installed'
+function Run-AfterRestart([hashtable]$States) {
+    $script:TestFeatureStates = $States
+    New-State
+    Save-Value 'feature-on' 'after:cim:2025-12-01T10:00:00.0000000Z'
+    return (Run-Feature)
+}
+"stop-vmp-on-says-firmware=" + (Run-AfterRestart @{ 'VirtualMachinePlatform' = 1 })
+"stop-vmp-off-says-tick=" + (Run-AfterRestart @{ 'VirtualMachinePlatform' = 2 })
+"stop-vmp-unknown-says-tick=" + (Run-AfterRestart @{})
+$script:TestFeatureStates = @{}
 Remove-Item Env:SOA_STUB_MODE
 New-State

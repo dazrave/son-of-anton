@@ -509,7 +509,7 @@ $script:SwitchOnProcessName = 'powershell'
 function Get-ProcessStartTime($Process) {
     try { return $Process.StartTime.ToUniversalTime() } catch { return $null }
 }
-$script:SwitchOnRecordLimitMs = 60 * 60 * 1000
+$script:SwitchOnRecordLimitMs = 75 * 60 * 1000
 function Save-SwitchOnProcess($Process) {
     $now = (Get-Date).ToUniversalTime().Ticks
     $started = $now; $known = 0
@@ -520,7 +520,7 @@ function Save-SwitchOnProcess($Process) {
 }
 # True only for the very process we started, in this same start of Windows. A record from another
 # start of Windows, a process that has gone, or another process with that number is dropped. When
-# the start time of an elevated process cannot be read, the record is trusted for 60 minutes after it
+# the start time of an elevated process cannot be read, the record is trusted for 75 minutes after it
 # was saved (the limit of the step) and then dropped with a plain line.
 function Test-SwitchOnRunning {
     $saved = (Get-Saved)['switch-on-process']
@@ -541,7 +541,7 @@ function Test-SwitchOnRunning {
     # the start time was not known when the note was made, or cannot be read now
     $ageMs = ((Get-Date).ToUniversalTime() - (New-Object DateTime $savedAt, 'Utc')).TotalMilliseconds
     if ($ageMs -gt $script:SwitchOnRecordLimitMs) {
-        Say 'An old note about WSL being switched on was dropped: it is more than an hour old.'
+        Say 'An old note about WSL being switched on was dropped: it is more than 75 minutes old.'
         Save-Value 'switch-on-process' ''
         return $false
     }
@@ -629,7 +629,7 @@ function ConvertTo-DataText([string]$Value) {
 function Get-ElevatedSwitchOnScript {
     return @'
 $ErrorActionPreference = 'Stop'
-# exit codes: wsl.exe's own (0 and 3010 mean it worked); 90 = no safe working folder;
+# exit codes: wsl.exe's own (0, 3010 and -2147023278, a restart is needed, mean it worked); 90 = no safe working folder;
 # 91 = wsl.exe not found or not started; 92 = it failed and the record could not be kept;
 # 93 = the download came back empty (an installer of 0 bytes, or error 1619);
 # 99 = wsl.exe itself exited with 90 to 93
@@ -678,7 +678,7 @@ try {
     $null = $p.Handle
     $p.WaitForExit()
     $code = [int]$p.ExitCode
-    if ($code -eq 0 -or $code -eq 3010) { $failed = $false }
+    if ($code -eq 0 -or $code -eq 3010 -or $code -eq -2147023278) { $failed = $false }
     else {
         $reason = "wsl.exe exited with code $code"
         if ($code -ge 90 -and $code -le 93) { $code = 99 }
@@ -687,7 +687,7 @@ try {
         try {
             if (@(Get-ChildItem -LiteralPath $folder -Filter '*.msi' -Force | Where-Object { $_.Length -eq 0 }).Count -gt 0) { $empty = $true }
             $wslLog = Join-Path $folder 'wsl-install-logs.txt'
-            if ((Test-Path -LiteralPath $wslLog -PathType Leaf) -and ((Get-Content -LiteralPath $wslLog -Raw) -match '\b1619\b')) { $empty = $true }
+            if ((Test-Path -LiteralPath $wslLog -PathType Leaf) -and ((Get-Content -LiteralPath $wslLog -Raw) -match '(?m)(MainEngineThread is returning|Installation success or error status:)\s*1619\b')) { $empty = $true }
         } catch { }
         if ($empty) { $code = 93; $reason = $reason + ' (the download came back empty: the installer file has 0 bytes, or error 1619)' }
     }
@@ -787,6 +787,14 @@ function Start-ElevatedWsl {
 #   not ready, 'after:', same boot             -> carry on
 #   not ready, 'after:', a later boot          -> clear the marker, stop: Windows did not switch WSL on
 # So the switch-on is asked for at most once in two boots.
+# What to say when WSL still does not work after a restart. With Virtual Machine Platform known to be
+# on, asking for it to be ticked would be wrong: the firmware is the likely cause.
+function Get-NotSwitchedOnText {
+    if ((Get-OptionalFeatureState 'VirtualMachinePlatform') -eq 1) {
+        return 'Windows says Virtual Machine Platform is on, but WSL still does not start. Virtualization may be switched off in the computer''s firmware (BIOS/UEFI) settings; see aka.ms/wsl for help.'
+    }
+    return 'Windows did not switch WSL on, even after a restart. Two things to check. First, open "Turn Windows features on or off", tick "Virtual Machine Platform", and restart. Second, virtualization may be switched off in your computer''s own start-up settings (BIOS or UEFI): look for a setting called Virtualization, Intel VT-x or AMD-V and switch it on. Then run this again.'
+}
 function Resolve-FeatureMarker([string]$Value) {
     $after = $Value.StartsWith('after:')
     $stamp = $Value -replace '^after:', ''
@@ -797,7 +805,7 @@ function Resolve-FeatureMarker([string]$Value) {
     }
     if ($after -and $verdict -eq 'different') {
         Save-Value 'feature-on' ''
-        Stop-Setup 'Windows did not switch WSL on, even after a restart. Two things to check. First, open "Turn Windows features on or off", tick "Virtual Machine Platform", and restart. Second, virtualization may be switched off in your computer''s own start-up settings (BIOS or UEFI): look for a setting called Virtualization, Intel VT-x or AMD-V and switch it on. Then run this again.'
+        Stop-Setup (Get-NotSwitchedOnText)
     }
     if (-not $after) { Save-Value 'feature-on' ('after:' + $(if ($now) { $now } else { 'unreadable' })) }
     Warn 'WSL was switched on earlier, but it does not report itself ready yet. That is normal before Ubuntu is installed.'

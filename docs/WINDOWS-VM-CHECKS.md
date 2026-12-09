@@ -245,5 +245,5 @@ For the release notes, as untested:
   setup would then say "Windows has not restarted" and ask for a Restart; this was not reproduced.
 - The private temporary folder for the Ubuntu step. On run 2 the profile had a space but the line "Using a
   private temporary folder for this step" did not appear. The step only acts when the running session's
-  `TEMP` or `TMP` itself contains a space; Windows often sets `TEMP` to the short form (`JOSCAF~1`), which has
+  `TEMP` or `TMP` itself contains a space; Windows often sets `TEMP` to the short form (`TESTUS~1`), which has
   none, so it was most likely not needed. Next run: record `echo %TEMP% %TMP%` in the session before setup.
