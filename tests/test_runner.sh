@@ -475,7 +475,8 @@ out="$(fx_run)"; rc=$?
 t_case 'guard: a forked writer loop left by a killed test file is named and stopped, and its folder does not come back'
 fx_reset; fx_test forkloop "$FORKLOOP"' & kill -KILL $$'
 out="$(fx_run)"; rc=$?
-loop_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_forkloop.sh left a process running in its sandbox: \([0-9]*\) bash.*/\1/p' | head -1)"
+# The loop is the entry "PID bash .../test_forkloop.sh" (a "sleep 0.2" child may be listed first).
+loop_pid="$(grep -ao '[0-9][0-9]* bash [^ ;]*test_forkloop.sh' <<<"$out" | head -1 | cut -d' ' -f1)"
 sleep 2
 if [ -n "$loop_pid" ] && ! kill -0 "$loop_pid" 2>/dev/null && [ "$(left)" = 0 ]; then t_ok; else t_bad "pid [$loop_pid] left: $(find "$given" -mindepth 1 | head -3): $out"; fi
 t_case 'helpers: a forked subshell of a test file ending does not stop the test file own background job or remove its sandbox'
