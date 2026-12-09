@@ -148,6 +148,8 @@ printf 'hello\n' >"$BA/notes/daily/a.md"
 chat 101 'removed the line'
 t_case 'N8: the second try goes through (0): no loop'
 assert_eq "$T_RC" 0
+t_case 'N8: a 7 that printed its message leaves no "stopped part way" notice'
+assert_not_contains "$T_OUT" 'stopped part way'
 t_case 'N8: the line is gone here and online'
 assert_eq "$(head_note notes/daily/a.md)|$(online_file notes/daily/a.md)" 'hello|hello'
 
