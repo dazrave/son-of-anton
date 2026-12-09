@@ -247,3 +247,9 @@ For the release notes, as untested:
   private temporary folder for this step" did not appear. The step only acts when the running session's
   `TEMP` or `TMP` itself contains a space; Windows often sets `TEMP` to the short form (`TESTUS~1`), which has
   none, so it was most likely not needed. Next run: record `echo %TEMP% %TMP%` in the session before setup.
+- The plain words for an empty WSL download (the download worked first time on run 3), so the "Windows could
+  not download WSL just now" text has not been seen on a real PC.
+- The retry of the first start of Ubuntu (up to 3 tries, 5 seconds apart, one "still starting" line, wsl.exe
+  text shown only if the last try fails too).
+- The real one-line download route. Every VM run used the test hooks because the repository is private; it
+  will be tested once the repository is public.

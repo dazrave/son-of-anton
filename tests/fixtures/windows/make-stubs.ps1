@@ -58,6 +58,20 @@ public static class P {
         var er3 = Console.OpenStandardError(); er3.Write(b3, 0, b3.Length); er3.Flush(); return -1;
       }
     }
+    // SOA_STUB_START_FAILS=N with SOA_STUB_COUNTER=<file>: the first N runs of "-d <name> --exec true" fail like a
+    // Linux that is not quite up yet; later runs work
+    string sf = Environment.GetEnvironmentVariable("SOA_STUB_START_FAILS");
+    string cf = Environment.GetEnvironmentVariable("SOA_STUB_COUNTER");
+    if (!string.IsNullOrEmpty(sf) && !string.IsNullOrEmpty(cf) && a.Length == 4 && a[0] == "-d" && a[2] == "--exec" && a[3] == "true") {
+      int seen = File.Exists(cf) ? int.Parse(File.ReadAllText(cf).Trim()) : 0;
+      seen++; File.WriteAllText(cf, seen.ToString());
+      if (seen <= int.Parse(sf)) {
+        var u16s = new UnicodeEncoding(false, false);
+        var bs = u16s.GetBytes("The distribution failed to start. Error code: 17, failure step: 3\r\nE_FAIL\r\n");
+        var ers = Console.OpenStandardError(); ers.Write(bs, 0, bs.Length); ers.Flush();
+        return 1;
+      }
+    }
     // SOA_STUB_TEMP_WRITE "name=text": writes that file into TEMP (like the installer's log or a downloaded installer)
     string tw = Environment.GetEnvironmentVariable("SOA_STUB_TEMP_WRITE");
     if (!string.IsNullOrEmpty(tw) && tw.IndexOf('=') > 0) {

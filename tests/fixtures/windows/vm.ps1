@@ -383,3 +383,32 @@ function Run-AfterRestart([hashtable]$States) {
 $script:TestFeatureStates = @{}
 Remove-Item Env:SOA_STUB_MODE
 New-State
+
+# ---- the first start of Ubuntu: a failure that goes away is not shown; a lasting one is ----
+$script:StartRetryWaitSec = 0
+$script:calls = 0; $script:distroUp = $true
+function Invoke-Native([string]$Program, [string[]]$ProgramArgs) { return 0 }
+function Test-DistroInstalled { $script:calls++; return ($script:calls -gt 1 -and $script:distroUp) }
+function Run-FirstStart([int]$Fails, [bool]$StaysDown) {
+    $script:calls = 0; $script:distroUp = -not $StaysDown; $script:said = @(); $script:oks = @()
+    $counter = Join-Path $Dir 'start-counter.txt'; Remove-Item -LiteralPath $counter -ErrorAction SilentlyContinue
+    $env:SOA_STUB_START_FAILS = "$Fails"; $env:SOA_STUB_COUNTER = $counter
+    Reset-Log
+    $outcome = try { Invoke-UbuntuInstall | Out-Null; 'continued' } catch { $_.Exception.Message }
+    Remove-Item Env:SOA_STUB_START_FAILS, Env:SOA_STUB_COUNTER
+    $starts = 0
+    if (Test-Path -LiteralPath $log) { $starts = @(Get-Content -LiteralPath $log | Where-Object { $_ -eq 'wsl[-d][Ubuntu][--exec][true]' }).Count }
+    return [pscustomobject]@{ Outcome = $outcome; Starts = $starts }
+}
+$origSay = ${function:Say}; $origOk = ${function:Ok}
+function Say([string]$Text) { $script:said += $Text }
+function Ok([string]$Text) { $script:oks += $Text }
+$r = Run-FirstStart 0 $false
+"first-start-clean=" + $r.Outcome + " starts=" + $r.Starts + " still-starting-lines=" + @($script:said | Where-Object { $_ -like '*still starting*' }).Count + " ok-lines=" + $script:oks.Count
+$r = Run-FirstStart 1 $false
+"first-start-fails-once=" + $r.Outcome + " starts=" + $r.Starts + " still-starting-lines=" + @($script:said | Where-Object { $_ -like '*still starting*' }).Count + " ok-lines=" + $script:oks.Count + " error-text-shown=" + [bool]($script:said | Where-Object { $_ -like '*failed to start*' })
+$r = Run-FirstStart 2 $false
+"first-start-fails-twice=" + $r.Outcome + " starts=" + $r.Starts + " still-starting-lines=" + @($script:said | Where-Object { $_ -like '*still starting*' }).Count + " ok-lines=" + $script:oks.Count
+$r = Run-FirstStart 99 $true
+"first-start-always-fails=" + $r.Outcome.Substring(0, [Math]::Min(150, $r.Outcome.Length)) + " starts=" + $r.Starts + " still-starting-lines=" + @($script:said | Where-Object { $_ -like '*still starting*' }).Count + " ok-lines=" + $script:oks.Count
+${function:Say} = $origSay; ${function:Ok} = $origOk

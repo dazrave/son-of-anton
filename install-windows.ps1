@@ -848,6 +848,20 @@ function Stop-IfRestartStillPending {
     if ((Compare-BootStamp $m (Get-BootStamp)) -eq 'same') { Stop-ForRestart }
 }
 
+# The first start of the new Linux can fail once right after a restart and then work (wsl.exe
+# prints a raw error such as "The distribution failed to start"). So its output is captured, not
+# shown; on a failure setup waits 5 seconds and tries again, up to 3 tries in all, saying
+# "still starting" once. wsl.exe's own text is shown only if the last try fails too (Get-WslNote).
+$script:StartRetryWaitSec = 5
+function Start-DistroFirstTime {
+    for ($try = 1; $try -le 3; $try++) {
+        if ((Invoke-WslCapture @('-d', $Distro, '--exec', 'true')).Code -eq 0) { return $true }
+        if ($try -eq 1) { Say "$Distro is still starting..." }
+        if ($try -lt 3) { Start-Sleep -Seconds $script:StartRetryWaitSec }
+    }
+    return $false
+}
+
 function Invoke-UbuntuInstall {
     if (Test-DistroInstalled) { Ok "$Distro is already installed."; return }
     Say "Installing $Distro (a free Linux, about 1 GB). This can take a few minutes."
@@ -856,8 +870,9 @@ function Invoke-UbuntuInstall {
     $code = Invoke-WithSafeTemp { Invoke-Native $script:WslProgram @('--install', '-d', $Distro, '--no-launch') }
     if ($code -ne 0) { Stop-IfRestartStillPending; Stop-Setup "Installing $Distro did not work (code $code). If WSL needs a restart, restart your PC. If WSL was turned off or removed since, run this again with -Reset. Otherwise run this again, or see https://aka.ms/wsl." }
     Say "Starting $Distro for the first time. If it asks for a user name and password, pick ones you will remember."
-    $startCode = Invoke-Native $script:WslProgram @('-d', $Distro, '--exec', 'true')
-    if (-not (Test-DistroInstalled)) { Stop-IfRestartStillPending; Stop-Setup "$Distro did not start (code $startCode). If Windows needs a restart, restart your PC. Then run this again." }
+    $started = Start-DistroFirstTime
+    $note = Get-WslNote
+    if (-not $started -and -not (Test-DistroInstalled)) { Stop-IfRestartStillPending; Stop-Setup "$Distro did not start$note. If Windows needs a restart, restart your PC. Then run this again." }
     Ok "$Distro is installed."
 }
 

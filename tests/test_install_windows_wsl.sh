@@ -110,6 +110,10 @@ t_case 'the elevated script treats 3010 and -2147023278 as success, matches 1619
 assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")" '-2147023278'
 assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")" 'MainEngineThread is returning'
 assert_contains "$CODE" '$script:SwitchOnRecordLimitMs = 75 * 60 * 1000'
+t_case 'the first start of Ubuntu is captured and retried (3 tries, 5 seconds apart), not run on the console'
+assert_not_contains "$(sed -n '/^function Invoke-UbuntuInstall/,/^}/p' "$PS1")" "'--exec', 'true')"
+assert_contains "$(sed -n '/^function Start-DistroFirstTime/,/^}/p' "$PS1")" 'Invoke-WslCapture'
+assert_contains "$CODE" '$script:StartRetryWaitSec = 5'
 t_case 'an empty download has its own exit code and plain words'
 assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")" '$code = 93'
 assert_contains "$(sed -n '/^function Get-SwitchOnFailureText/,/^}/p' "$PS1")" 'Windows could not download WSL just now (the download came back empty).'
@@ -351,6 +355,12 @@ assert_contains "$vm" 'failed-switch-on-no-note-of-running=True'; assert_contain
 assert_contains "$vm" 'failed-switch-on-then-good-run=restart elevated=3'
 t_case 'the Ubuntu step says a "Welcome to WSL" window may open and can be closed'
 assert_contains "$(sed -n '/^function Invoke-UbuntuInstall/,/^}/p' "$PS1")" "A 'Welcome to WSL' window may open. You can close it; setup carries on here."
+t_case 'the first start of Ubuntu: output captured; one failure that goes away shows nothing, says "still starting" once and ends with one [ok]; a lasting failure stops with wsl.exe text after 3 tries'
+assert_contains "$vm" 'first-start-clean=continued starts=1 still-starting-lines=0 ok-lines=1'
+assert_contains "$vm" 'first-start-fails-once=continued starts=2 still-starting-lines=1 ok-lines=1 error-text-shown=False'
+assert_contains "$vm" 'first-start-fails-twice=continued starts=3 still-starting-lines=1 ok-lines=1'
+assert_contains "$vm" 'first-start-always-fails=STOP: Ubuntu did not start (code 1: The distribution failed to start. Error code: 17, failure step: 3). If Windows needs a restart'
+assert_contains "$vm" ' starts=3 still-starting-lines=1 ok-lines=0'
 [ "$T_FAIL" -gt "$vm_fail0" ] && { echo '--- full output of the vm harness (a check above failed) ---'; printf '%s\n' "$vm"; echo '--- end ---'; }
 be="$(runps batexit.ps1 -Bat "$winwork\\Setup-Windows.bat")"
 t_case 'Setup-Windows.bat exits with the installer exit code (0, 1, 7), and says "Setup stopped" only for a non-zero one'
@@ -463,7 +473,7 @@ assert_contains "$st" 'E-user=root'
 t_case 'state: Ubuntu that cannot answer stops with what wsl.exe said and what to do'
 assert_contains "$st" 'E-no-answer=STOP: Could not talk to Ubuntu (code 1: The distribution could not be started.). If Windows needs a restart, restart your PC.'
 t_case 'state: a failed switch-on is a stop and is not remembered as done'
-assert_contains "$st" 'F-failed=STOP: Switching on WSL did not work (code 1)'; assert_contains "$st" 'F-failed-marker=[]'
+assert_contains "$st" 'F-failed=STOP: Switching on WSL did not work (wsl.exe exited with code 1)'; assert_contains "$st" 'F-failed-marker=[]'
 t_case 'restart: boot time unreadable from both sources reads as nothing'
 assert_contains "$st" 'G-boot-stamp-unreadable=[]'
 t_case 'restart: with no readable boot time one restart is asked for, then setup carries on, not forever'
