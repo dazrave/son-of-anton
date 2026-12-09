@@ -198,14 +198,16 @@ assert_eq "$(real_brain "$HOME/Work/my-brain")|$(leftovers)" 'real|1'
 fresh; make_local
 rm -rf "${HOME:?}/Work/my-brain"
 W="$HOME/Work"
-mkdir "$W/my-brain.soa-new.Ab12Cd" "$W/my-brain.soa-new.backup" "$W/my-brain.soa-new.Zz99Yy" "$W/my-brain.soa-new.Qq11Ww"
-printf 'tok\n' >"$W/my-brain.soa-new.Zz99Yy/soa-attempt"      # ours, old: removed
-printf 'tok\n' >"$W/my-brain.soa-new.Qq11Ww/soa-attempt"      # ours, but new: kept
+mkdir "$W/my-brain.soa-new.backup-old" "$W/my-brain.soa-new.Ab12Cd" "$W/my-brain.soa-new.backup" "$W/my-brain.soa-new.Zz99Yy" "$W/my-brain.soa-new.Qq11Ww"
+printf '%s\n' 0123456789abcdef01234567 >"$W/my-brain.soa-new.Zz99Yy/soa-attempt"      # ours, old: removed
+printf '%s\n' 0123456789abcdef01234567 >"$W/my-brain.soa-new.Qq11Ww/soa-attempt"      # ours, but new: kept
 printf 'mine\n' >"$W/my-brain.soa-new.backup/notes.txt"
-for d in Ab12Cd backup Zz99Yy; do touch -d '10 minutes ago' "$W/my-brain.soa-new.$d"; done
+printf 'tok\n' >"$W/my-brain.soa-new.backup/soa-attempt"      # six letters and a marker file, but not a token
+printf '%s\n' 0123456789abcdef01234567 >"$W/my-brain.soa-new.backup-old/soa-attempt"   # a real-looking marker, but not the exact name
+for d in Ab12Cd backup backup-old Zz99Yy; do touch -d '10 minutes ago' "$W/my-brain.soa-new.$d"; done
 start '\n\n\n1'
 t_case 'sweep: a person'"'"'s NAME.soa-new.backup and an unmarked NAME.soa-new.Ab12Cd (both old) survive'
-assert_eq "$([ -e "$W/my-brain.soa-new.backup/notes.txt" ] && echo kept)|$([ -d "$W/my-brain.soa-new.Ab12Cd" ] && echo kept)" 'kept|kept'
+assert_eq "$([ -e "$W/my-brain.soa-new.backup/notes.txt" ] && echo kept)|$([ -d "$W/my-brain.soa-new.Ab12Cd" ] && echo kept)|$([ -d "$W/my-brain.soa-new.backup-old" ] && echo kept)" 'kept|kept|kept'
 t_case 'sweep: an old attempt with the marker is removed; a new one is left alone'
 assert_eq "$([ -e "$W/my-brain.soa-new.Zz99Yy" ] && echo kept)|$([ -e "$W/my-brain.soa-new.Qq11Ww" ] && echo kept)" '|kept'
 rm -rf "${W:?}"/my-brain.soa-new.*
@@ -233,6 +235,28 @@ for T in 1 0; do
         rm -rf "${W:?}/my-brain"
     done
 done
+
+# The folder appears AFTER the last check, during the move itself (no -T): what the
+# move put inside it is found by its token and removed; nothing of theirs is touched.
+for shape in empty file; do
+    fresh; make_local
+    rm -rf "${HOME:?}/Work/my-brain"
+    list_before="$(cat "$(brains_file)")"; dir_before="$(config_get BRAIN_DIR)"
+    _BRAIN_MV_T=0
+    mv() { mkdir -p "$W/my-brain"; [ "$shape" = file ] && printf 'mine\n' >"$W/my-brain/mine.txt"; command mv "$@"; }
+    start '\n\n\n1'
+    unset -f mv; unset _BRAIN_MV_T
+    t_case "folder appears during the move ($shape): nothing of ours is left inside it, theirs is intact, list unchanged"
+    assert_eq "$(find "$W/my-brain" -mindepth 1 | sed "s|^$W/my-brain/||" | sort | tr '\n' ' ')|$(cat "$(brains_file)")|$(config_get BRAIN_DIR)|$(find "$W" -maxdepth 1 -name '*soa-new*' | wc -l | tr -d ' ')" "$([ "$shape" = file ] && echo 'mine.txt ')|$list_before|$dir_before|0"
+    assert_contains "$T_OUT" 'Something is in the way'
+    assert_not_contains "$T_OUT" 'I made a fresh one'
+    rm -rf "${W:?}/my-brain"
+done
+
+# An exported _BRAIN_MV_T in the person's environment changes nothing: the file is
+# loaded fresh, and the probe runs.
+t_case 'an exported _BRAIN_MV_T=0 in the environment is ignored when the file loads'
+assert_eq "$(env _BRAIN_MV_T=0 bash -c 'source "$1"; echo "[${_BRAIN_MV_T}]"' _ "$SOA_ROOT/lib/setup-github.sh" 2>/dev/null)" '[]'
 
 # The list refuses the brain after it was placed: only the placed brain goes.
 fresh; make_local

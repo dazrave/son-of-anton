@@ -268,6 +268,9 @@ _brain_new_dest() {
 # A test can drive the moment just before the rename.
 _brain_before_rename() { :; }
 
+# Never taken from the person's environment: probed here, once.
+_BRAIN_MV_T=
+
 # Does mv here take -T (never treat the target as a folder to move into)?
 _brain_mv_has_T() {
     [ -n "${_BRAIN_MV_T:-}" ] || { case "$(mv --help 2>&1)" in *' -T,'*) _BRAIN_MV_T=1 ;; *) _BRAIN_MV_T=0 ;; esac; }
@@ -296,11 +299,14 @@ _brain_drop_attempt() {
 # (FOLDER.soa-new. and the six characters mktemp makes, nothing after), holding
 # the marker file, a plain folder, ours, older than a minute. Never a link.
 _brain_clean_leftovers() {
-    local d
+    local d t
     for d in "$1".soa-new.*; do
         [[ "$d" =~ ^"$1"\.soa-new\.[A-Za-z0-9]{6}$ ]] || continue
         [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
         [ -f "$d/soa-attempt" ] && [ ! -L "$d/soa-attempt" ] || continue
+        t=''
+        IFS= read -r t <"$d/soa-attempt" 2>/dev/null || [ -n "$t" ] || continue
+        [[ "$t" =~ ^[0-9a-f]{24}$ ]] || continue
         [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rm -rf -- "$d"
     done
     return 0
