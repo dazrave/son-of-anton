@@ -1227,6 +1227,31 @@ in Settings, on entering the Brain screen and before every action there. Nothing
 outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
 the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
 `soa save`) call `brains_settle_strict || exit 1` first.
+**Setup resumes the brain step** (`brain_setup_step`, `lib/brains-ui.sh`; the wizard step
+for "Your brain"). When the usual brain is already a real brain (the launcher's marker
+files and its own git folder) it says so, keeps it by default, and carries on with what
+had not finished (online copy, send); the first version is trusted for the default
+answer only when it is one save holding only the starter files. "Choose a different one"
+is the all-or-nothing add flow. Choosing a brain already on the list inside an add ends
+the add with nothing added (`BRAINS_ADD_USED`). End of input returns 1 and leaves
+`UI_EOF` set; only Escape and Back return `SOA_BACK`. `brain-linked` in the config
+folder records that setup ever made or linked a brain, so a deleted brain is mentioned
+but the untouched first-start default is not.
+A listed brain whose folder is gone, when the person asks for that name or folder, says
+"That brain's folder is gone: FOLDER." and offers "Make a fresh one there" (the same list
+entry and id), "I already have one" (the existing GitHub link flow, downloaded into that
+same folder, the same entry) or Back. The default is "Make a fresh one there" only when
+no listed brain has its folder (so Enter throughout still ends with a brain); otherwise
+Enter chooses nothing. NOTHING (the list, the window, the usual brain, a pending add) is
+switched, renamed, repointed or added until the make or the download has fully worked;
+Back, Escape, end of input and any failure leave all of it as it was and say "Nothing was
+changed."; "I made a fresh one there. ..." is printed only after it is true. Something in
+the way (a file, a link) or a folder that is not a real brain (`_brains_looks_like_brain`
+fails, for example a killed download that left only `.git`) is never accepted as "a brain
+you already have": a plain line, nothing changed, ask again. No online address is
+recorded or read back. The `brain-linked` record is written only after the brain exists.
+The first-version trust compares each saved file's content with the template's.
+
 For the branch that adds `soa save` (and any later early-exit command): put
 `brains_settle_strict || exit 1` before any use of a brain, and add the command to the
 table in `tests/test_brains_safety.sh`. Every brain-path helper now FAILS on an empty or

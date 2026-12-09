@@ -22,6 +22,7 @@ BRAINS_NOTE=''       # set by brains_switch: the "still open" line, or empty
 BRAINS_CHOSEN_NAME='' # while a brain is being added: the name the person typed
 BRAINS_ADD_DIR=''    # while a brain is being added: its folder
 BRAINS_SUGGEST=''    # while a brain is being added: the suggested folder name
+BRAINS_ADD_USED=''   # set when, inside an add, the person chose a brain already on the list
 BP_ID='' BP_DIR='' BP_NAME=''   # set by _brains_parse_line
 BRAINS_IGNORED=()    # ids the last brains_read left out (a folder inside or around an earlier one)
 # A brain that is being added is NOT on the list until the flow has worked: this
