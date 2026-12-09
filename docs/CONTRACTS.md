@@ -480,7 +480,7 @@ opinion still running after the wait ("Try again when it has finished.").
 | `tools_update_due` / `tools_update_background` / `tools_update_now` | AI tool updates at most every 20 h, in the background at launch (log in `state_dir/tools-update.log`), or now from Settings. A failure is a plain warning, never a stop. |
 | `soa_selftest` | syntax of every file, every required provider function present for every provider, commands built for every AI that is available (installed or not) and only for declared capabilities, config/history/menu round trip in a throwaway folder. It never runs any AI tool or any other program of the person's (recording stand-ins for every AI program, node and npm sit first on `PATH` for the whole check, and a call to one fails it and names it, so this holds whatever the launcher's functions are called; it also fails when a function the launcher relies on, such as `soa_npm_ai_node_ok` or `_codex_mcp_off_args`, is missing): the one probe that did (Codex's add-on list for a second opinion) is swapped for an empty answer inside the self-check's own subshell, and is tested on its own. A broken, old or hanging AI tool can therefore never fail the self-check, block a self-update or make the installer move a healthy copy aside. |
 
-**Release line (A21).** `VERSION` and `CHANGELOG.md` (newest section first, `## 0.1.0`, a `Released YYYY-MM-DD` line, then `- ` bullets) sit at the repo root; `tests/test_release_version.sh` fails when they disagree. People follow the `stable` branch; `main` is work in progress. A fresh install (`install.sh`; the Windows installer hands over to it) is a full clone with `--branch stable` when the origin has `stable`, otherwise the default branch as before; it is not single-branch so the updater needs nothing special (its upstream is `origin/stable`). The one-line install commands and `RawBase` use `.../stable/`. `SOA_CHANNEL=stable|main` (any other word means `stable`) is a test and maintainer override, with no menu.
+**Release line.** `VERSION` and `CHANGELOG.md` (newest section first, `## 0.1.0`, a `Released YYYY-MM-DD` line, then `- ` bullets) sit at the repo root; `tests/test_release_version.sh` fails when they disagree. People follow the `stable` branch; `main` is work in progress. A fresh install (`install.sh`; the Windows installer hands over to it) is a full clone with `--branch stable` when the origin has `stable`, otherwise the default branch as before; it is not single-branch so the updater needs nothing special (its upstream is `origin/stable`). The one-line install commands and `RawBase` use `.../stable/`. `SOA_CHANNEL=stable|main` (any other word means `stable`) is a test and maintainer override, with no menu.
 A copy whose upstream is `origin/main` is moved to `stable` by the launcher's update (and by the installer's next run) when `stable` exists on the origin: only with no hand edits ("Not moved to the steady version: the installed copy has been edited by hand."), only when its HEAD is an ancestor of, or level with, `stable` (otherwise "This copy is ahead of the steady version, so it keeps following the newest changes instead." and it carries on following `main` as before), under the `install` lock, with the same pre-check in a temporary folder as any update, then one `checkout --no-overwrite-ignore -B stable --track origin/stable` that changes files and branch together, then the installed self-check, and on failure a checkout back to the old branch and `reset --keep` as the roll-back. (The "ahead" line is shown at most once a day; the stamp is `ahead-notice` in the state folder.) With no `stable` on the origin nothing differs from before. `SOA_UPDATE_STATE` is `current` after a successful check with nothing newer; Settings, Update now says `You have version N.` and `That is the newest version.` only then, else `Launcher check finished.`
 Time limits: the update's fetch and self-checks use `_su_limited` (`timeout` where it exists, the launcher's own `run_limited` otherwise, as on a Mac). If HEAD is not an ancestor of the upstream (history rewritten online, or saves of the copy's own), the launcher says "The installed copy cannot be updated in place. Please run the Son of Anton installer again. It will fix this." (not the "in the way" line, which stays for stray files); `install.sh` treats that case as needing a fresh copy (old one moved to its dated backup folder; settings live elsewhere and are untouched; nothing is reset or forced). The move from `main` to `stable` switches branch and files in one `checkout --no-overwrite-ignore -B stable --track origin/stable`, so it is never left looking like that case. Settings, Update now: after any update it shows the Updated/What's new lines (when the number changed), runs the AI updates, then restarts into the new copy with the original arguments (`exec bin/soa`, as start-up does); if there is no `SOA_ORIGINAL_ARGS` it says "Close and open Son of Anton to finish the update." and exits.
 `scripts/release.sh` (maintainer only; the self-check and installer ignore it): `--check` refuses unless the tree is clean, HEAD is `main` and level with `origin/main`, `VERSION` is valid and newer than every `vX.Y.Z` tag (here or on origin), `CHANGELOG.md` has a `## VERSION` section with a bullet, and `stable` (if it exists) is an ancestor. `--go` runs the check, needs the typed words `release X.Y.Z` read from a terminal (piped input is refused; `SOA_RELEASE_TEST_ALLOW_PIPE=yes` is a test-only override), then one atomic plain push of `HEAD` to `stable` and the tag `vX.Y.Z`. No force, no delete, nothing without `--go`.
@@ -816,6 +816,153 @@ Acceptance cases:
    paths anywhere (grep test).
 10. `install.sh` installs `jq` and a second run checks it is present.
 11. No commit trailers in this repo.
+12. Windows setup and awkward names. The Windows setup
+    works when the profile folder has accents, spaces or `& ( ) ' %` in its
+    name, is on another drive, or is long. One rule for paths: the Windows
+    path of `install.sh` goes into Ubuntu as an ARGUMENT
+    (`wsl.exe -d Ubuntu --exec bash -c '<script>' soa <windows path>`, see
+    `Get-InstallerHandoffArgs`), and Ubuntu converts it with `wslpath -u`
+    itself; no path is ever read back from `wsl.exe` and handed in again.
+    One rule for text: everything read from `wsl.exe` is captured as raw
+    bytes (`Invoke-WslCapture`) and decoded by `ConvertFrom-ProgramBytes`
+    (byte order mark, UTF-16 by its zero bytes, else UTF-8, else the PC's old
+    code page), never through the console code page. Arguments are quoted by
+    `ConvertTo-ArgumentString` (only those that need it). A missing
+    installer file inside Ubuntu is exit code 197 and a plain message.
+13. Where the support files come from. Only `Setup-Windows.bat` passes
+    `-UseLocalFiles`, and then `install.sh`, `windows\launch.bat` and
+    `windows\icon.ico` must all be next to the script or nothing local is
+    used. Without the switch (the README's one-line install, which leaves the
+    script in `%TEMP%` among other files) everything is downloaded into a new
+    folder of this run, `%LOCALAPPDATA%\SonOfAnton\download-<32 random hex>`,
+    created without `-Force` so it must not already exist, and removed when
+    setup ends or stops for a restart.
+14. Restarts never loop. `restart-after` holds a boot stamp: `cim:<time>`
+    (WMI boot time) or `up:<time>` (clock minus the high-resolution counter, which does not wrap), or
+    `unreadable`. Two stamps within two minutes are the same boot. If either
+    cannot be read (or an old `unknown` is found) setup says so, clears the
+    marker and carries on to the WSL check itself instead of asking for a
+    restart. WSL counts as ready when `wsl --status` OR `wsl -l -q` succeeds.
+15. The WSL switch-on marker (`feature-on`, cleared by `-Reset`) holds the boot
+    stamp of the switch-on, then `after:<boot stamp>` once the first run after
+    a restart has gone on. The switch-on is asked for at most once in two boots.
+    Each state of the WSL feature stage:
+
+    | WSL ready? | marker | what happens |
+    |---|---|---|
+    | yes (answers, Virtual Machine Platform on or not known) | none | `[ok]`, carry on |
+    | yes (answers; the optional feature Windows Subsystem for Linux is off, Virtual Machine Platform on) | any | `[ok]`, ready: a healthy modern WSL install has that optional feature off, so it is never asked |
+    | yes (same) | any | `[ok]`, marker cleared, carry on |
+    | no: `wsl.exe` answers (`--status` or `-l -q` exits 0) but Virtual Machine Platform is known to be off (`Win32_OptionalFeature` `InstallState` not 1) | none | counts as not ready: ask to switch on, as in the "no, none" row |
+    | no: same, Virtual Machine Platform off | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>` (the Ubuntu step reports the real error) |
+    | no: same, Virtual Machine Platform off | `after:B`, a later boot | marker cleared; stop with the "did not switch WSL on" message; the next run asks again (so at most once in two boots) |
+    | yes (answers) but the feature query fails or gives no answer | any | "cannot tell" is treated as before: ready, no loop |
+    | any | a switch-on process saved in the state file is still running | stop: "Windows is still switching WSL on: wait for it to finish"; nothing is started |
+    | no | none | ask to switch on (UAC); on success ALWAYS save marker = this boot, save the restart marker and ask for a restart, whatever `wsl --status` says afterwards (it exits 0 while a restart is still pending); Ubuntu is never tried in that boot; a failed or cancelled prompt saves nothing and stops |
+    | no | boot B, no restart since (same boot) | stop: "Windows has not restarted since WSL was switched on. Please restart your PC" |
+    | no | boot B, restarted (or unreadable) | carry on once; marker becomes `after:<this boot>`; the Ubuntu step reports any real error |
+    | no | `after:B`, same boot | carry on |
+    | any | plain marker `B`, Ubuntu fails to install or start, same boot as `B` | save the restart marker, ask for a restart (plain words). With `after:` or no marker, or a later boot, this does nothing, so it cannot loop |
+    | no | `after:B`, a later boot | marker cleared; stop: "Windows did not switch WSL on, even after a restart", naming two things to try: Turn Windows features on or off, and virtualization in the computer's own start-up settings (BIOS or UEFI); the next run asks again |
+    | no | `unreadable` (the switch-on boot could not be read) | carry on once; the marker becomes `after:<this boot>` (or `after:unreadable` when this boot cannot be read either) |
+    | no | `after:unreadable`, or this boot cannot be read now | carry on every run: there is no boot to compare, so it never stops and never asks again |
+16. One `wsl.exe`. Every start of `wsl.exe` (captures, `Invoke-Native`, the
+    elevated step, which hands it to the elevated PowerShell as data) uses `$script:WslProgram`: the full path
+    `%SystemRoot%\System32\wsl.exe` (`Sysnative` in a 32-bit PowerShell on
+    64-bit Windows), never the bare name (a bare name is searched for in the
+    current folder first). `launch.bat` uses `%SystemRoot%\System32\wsl.exe`
+    too, and starts Windows Terminal only from
+    `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`. Setup's "Windows Terminal
+    is installed" (`Test-StoreTerminal`) tests that same path, so a scoop or
+    portable copy counts in neither place. Nothing from the environment can
+    change any of this: there is no override variable in `install-windows.ps1`
+    or `launch.bat`. The only test seam is the setup script's `-TestStubDir`
+    parameter, which needs a `soa-test-stubs.marker` file in that folder, makes
+    the stand-in there the only `wsl.exe`, and refuses to start any program
+    outside the folder. `launch.bat` is tested through a copy whose two fixed
+    `set` lines name the stand-ins. `SOA_TEST_NO_ELEVATE` (set by the test
+    harnesses inside PowerShell) makes the administrator step refuse; it can
+    only ever refuse. In test mode `Start-Program` refuses the `elevated` mode
+    whatever else is set. `install-windows.ps1` has `PositionalBinding = $false`
+    and `Setup-Windows.bat` passes no arguments through, so files dropped on the
+    batch file set no parameter.
+17. What setup reads from `wsl.exe`: `Invoke-WslCapture` returns `Code`, `Text`
+    (standard output only, with any `wsl: ...` warning line removed) and `Err`
+    (standard error, used only in `Get-WslNote` for messages). A call that
+    waits prints "Still working, please wait..." every 20 s and is stopped
+    after 3 minutes; the interactive installer and the Ubuntu install have no time
+    limit (the elevated step has 60 minutes, item 21). The download folder is removed when setup
+    ends, stops for a restart, or is interrupted (Ctrl+C).
+18. `windows\launch.bat` runs with delayed expansion off, starts Windows
+    Terminal with `-d "<its folder>"` (a `;` written `\;`) and
+    `"%ComSpec%" /c launch.bat`, so no path is re-quoted by Terminal or cmd. A
+    folder with `&` or `;` used to fail to open.
+19. Shortcut names keep accented letters and symbols (only `\ / : * ? " < > |`,
+    control characters and trailing dots or spaces go) and fall back to "Son of
+    Anton" for Windows' reserved names (CON, NUL, COM1 ...). The name in
+    `brain-name.txt` (read by the batch file) stays plain ASCII.
+20. Failure messages from the Windows setup carry what `wsl.exe` said
+    (`Get-WslNote`: its exit code and first line from standard error), and the
+    last lines of a failed health check are shown. Tests:
+    `tests/test_install_windows_wsl.sh` (stand-in `wsl.exe` and `wt.exe` built
+    by `tests/fixtures/windows/make-stubs.ps1`; every harness starts with
+    `guard.ps1`, which rebuilds PATH to the stand-ins plus System32 and refuses to
+    go on if a real `wt.exe` or `wsl.exe` could be reached; the one harness that
+    runs the real `wsl.exe` needs `SOA_TEST_REAL_WSL=1`, passed to it as a PowerShell parameter; the PowerShell parts
+    need `SOA_TEST_WINDOWS=1`). `docs/WINDOWS-VM-CHECKS.md` lists what only a
+    clean Windows 11 machine can prove.
+
+21. Found on a real Windows 11 VM. (a) WSL's own installer runs `msiexec ... /L*V <log
+    path>` with the path unquoted, so a space in the temp folder (a user folder such
+    as `josé café`) hangs it. Elevation gives the elevated process a fresh
+    environment for the elevated account, so TEMP and TMP cannot be passed on from
+    the normal PowerShell. The switch-on step therefore runs
+    `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile
+    -EncodedCommand ...` with fixed script text (`Get-ElevatedSwitchOnScript`; no value
+    is pasted into it, a test-only wsl.exe path and base folder travel as encoded
+    data) which, every time, creates a new random folder under `%SystemRoot%\Temp` in
+    ONE call with an access list for SYSTEM and administrators only (nothing
+    inherited), refuses it if it is a link, not empty or has other rules, sets TEMP and
+    TMP to it, runs `%SystemRoot%\System32\wsl.exe --install --no-distribution` by
+    full path, removes the folder and exits with wsl.exe's exit code (90 when the
+    folder could not be made safely). The non-elevated Ubuntu install keeps
+    `Invoke-WithSafeTemp`: when `TEMP` or `TMP` has a space, both point at a new
+    folder under `%ProgramData%\SonOfAnton\tmp\<random>`, created in one call with an
+    access list for this user, SYSTEM and administrators, removed afterwards.
+    (b) Programs in `/usr/sbin` (`adduser`, `usermod`) are run by full path: `wsl --exec`
+    has no `/usr/sbin` on its PATH. (c) `wsl --status` exit 0 is not proof WSL is ready
+    (see the table). (d) A progress file that cannot be saved is a plain message
+    naming the file, never a raw .NET error. (e) `Setup-Windows.bat` ends with the
+    installer's exit code, after its `pause`. (f) Exactly one function,
+    `Start-Program`, starts a program: nothing else in `install-windows.ps1`, outside
+    that function and the fixed text run by the elevated PowerShell, uses
+    `Start-Process`, `[Process]::Start`, `ProcessStartInfo`, `.Start(`, `WScript.Shell`
+    `.Run`/`.Exec`, `Win32_Process`, `Invoke-CimMethod`/`Invoke-WmiMethod`, `schtasks`,
+    `wscript`/`cscript`, `rundll32`, `Start-Job`, `Add-Type`, `Invoke-Expression`, `cmd`
+    or an `&` call; a test fails on any of them. (Setup compiles nothing: the
+    uptime fallback reads `[System.Diagnostics.Stopwatch]::GetTimestamp()` divided by its `Frequency`.) The Desktop shortcut targets
+    `launch.bat` itself (no `cmd /c` string), and Windows Terminal is given
+    `-d "<folder>"` and `"<cmd.exe>" /c launch.bat` by plain name. (g) The switch-on is
+    given up on after 60 minutes (a slow line downloads a large package), with
+    "Still working" every minute; at the limit setup says it may still be running.
+    The process number and start time of the elevated step are saved as
+    `switch-on-process` in the state file; a later run that finds that same process
+    alive says "Windows is still switching WSL on: wait for it to finish" and starts
+    nothing; the record also holds the boot stamp and the time it was saved, so a
+    record from another start of Windows is dropped, and when the start time of the
+    elevated process cannot be read the record is trusted for 75 minutes (longer than the step's 60) and then
+    dropped with a plain line. (h) Only Virtual Machine Platform is asked for readiness; the optional feature Windows Subsystem for Linux is never consulted. The elevated script waits for `wsl.exe` itself
+    (not for its children). On a failure it keeps what Windows said in
+    `%ProgramData%\SonOfAnton-logs\switch-on-<time>.log` (a folder the elevated side
+    makes in one call for SYSTEM and administrators only; if it already exists it must
+    be protected, not a link and owned by administrators or SYSTEM) and exits with its
+    own code: wsl.exe's, 90 (no safe working folder), 91 (wsl.exe not found or not
+    started), 92 (the record could not be kept), 93 (the download came back empty: an installer file of 0 bytes, or error 1619; setup says Windows could not download WSL just now and to check the internet, restart and run Setup again), 99 (wsl.exe itself gave 90 to 93). A failed switch-on saves no marker and no note of a running step, so a re-run asks again. A "Welcome to WSL" window that Windows opens at the first start of Ubuntu is not fought: one plain line before the Ubuntu step says it may open and can be closed.
+    Setup prints plain words for each and where an administrator can read the file; a
+    good run keeps nothing. Test-only values (another wsl.exe, base folder or log
+    folder) are ignored by a really elevated script unless the wsl.exe folder holds
+    `soa-test-stubs.marker`. The Windows feature query has a 15 second limit; a
+    timeout or error means "cannot tell".
 
 ### Lane 2f: how your AI talks (A16)
 
@@ -1187,6 +1334,31 @@ in Settings, on entering the Brain screen and before every action there. Nothing
 outside `lib/brains.sh` and `lib/brains-rows.sh` reads `BRAIN_DIR` or `BRAIN_NAME` from
 the settings. Commands that leave early (`soa msg`, `soa second-opinion`, and later
 `soa save`) call `brains_settle_strict || exit 1` first.
+**Setup resumes the brain step** (`brain_setup_step`, `lib/brains-ui.sh`; the wizard step
+for "Your brain"). When the usual brain is already a real brain (the launcher's marker
+files and its own git folder) it says so, keeps it by default, and carries on with what
+had not finished (online copy, send); the first version is trusted for the default
+answer only when it is one save holding only the starter files. "Choose a different one"
+is the all-or-nothing add flow. Choosing a brain already on the list inside an add ends
+the add with nothing added (`BRAINS_ADD_USED`). End of input returns 1 and leaves
+`UI_EOF` set; only Escape and Back return `SOA_BACK`. `brain-linked` in the config
+folder records that setup ever made or linked a brain, so a deleted brain is mentioned
+but the untouched first-start default is not.
+A listed brain whose folder is gone, when the person asks for that name or folder, says
+"That brain's folder is gone: FOLDER." and offers "Make a fresh one there" (the same list
+entry and id), "I already have one" (the existing GitHub link flow, downloaded into that
+same folder, the same entry) or Back. The default is "Make a fresh one there" only when
+no listed brain has its folder (so Enter throughout still ends with a brain); otherwise
+Enter chooses nothing. NOTHING (the list, the window, the usual brain, a pending add) is
+switched, renamed, repointed or added until the make or the download has fully worked;
+Back, Escape, end of input and any failure leave all of it as it was and say "Nothing was
+changed."; "I made a fresh one there. ..." is printed only after it is true. Something in
+the way (a file, a link) or a folder that is not a real brain (`_brains_looks_like_brain`
+fails, for example a killed download that left only `.git`) is never accepted as "a brain
+you already have": a plain line, nothing changed, ask again. No online address is
+recorded or read back. The `brain-linked` record is written only after the brain exists.
+The first-version trust compares each saved file's content with the template's.
+
 For the branch that adds `soa save` (and any later early-exit command): put
 `brains_settle_strict || exit 1` before any use of a brain, and add the command to the
 table in `tests/test_brains_safety.sh`. Every brain-path helper now FAILS on an empty or
