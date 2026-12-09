@@ -5,6 +5,7 @@ Newest first. Each version has a short list of what changed.
 ## 0.1.0
 Released 2026-12-08
 - First public version.
+- Linux installer last test-run on six systems shortly before release.
 - A calm menu to start a chat with Claude, Codex and other AIs.
 - Every chat starts inside your brain, a folder of your notes.
 - Carry on where you left off, or open any older chat.
