@@ -243,6 +243,31 @@ brain_pending_say() {
     return 0
 }
 
+# At the start of every save: a stale save of ANY chat stopped between
+# keeping its copy and setting the note left the chat's out-of-date version
+# on disk. For each note in each pending notice whose file is still byte for
+# byte that notice's kept copy and differs from the saved version, finish
+# that step (set the note to the saved version). A note written since (not
+# the kept copy) is left to the usual rules. The notice stays for its chat.
+brain_pending_finish() {
+    local dir="$1" f kept p
+    local -a names=()
+    for f in "$(brain_state_home "$dir")"/pending/*; do
+        [[ "${f##*/}" =~ ^[0-9]{1,10}$ ]] && [ -f "$f" ] && [ ! -L "$f" ] || continue
+        kept='' names=()
+        { IFS= read -r -d '' kept && while IFS= read -r -d '' p; do names+=("$p"); done; } <"$f"
+        [ -n "$kept" ] && [ -d "$kept" ] || continue
+        for p in "${names[@]}"; do
+            case "/$p/" in *'/../'* | *'/./'* | '//'*) continue ;; esac
+            [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && [ -f "$kept/$p" ] && [ ! -L "$kept/$p" ] || continue
+            cmp -s -- "$dir/$p" "$kept/$p" || continue
+            _bguard_same_as_head "$dir" "$p" && continue
+            _bguard_set_to_head "$dir" "$p"
+        done
+    done
+    return 0
+}
+
 # Called by soa save under the lock, with BRAIN_SAVE_FILES planned. It never
 # edits a chat's file to join changes, and never joins two saves of this
 # computer. For each note this save changes that changed since the chat's

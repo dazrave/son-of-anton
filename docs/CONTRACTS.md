@@ -1612,7 +1612,15 @@ chat's file and never joins two saves of this computer:
   names, each ending in a NUL), and it is removed only after the message
   below is printed. If a kill comes in between, the next `soa save` or start
   of that chat prints `Your earlier save was stopped part way. Your version
-  of these notes is kept in <folder>:` and the names first, then removes it. The chat's next save, after it reads the note again and makes its
+  of these notes is kept in <folder>:` and the names first, then removes it.
+  At the start of every save (any chat's `soa save`, Save my notes), for
+  every chat's pending notice (`brain_pending_finish`): a listed note whose
+  file is byte for byte that notice's kept copy and differs from the saved
+  version has the cut-short step finished (set to the saved version, as
+  above); a note written since is left to the usual rules. The notice itself
+  is shown and removed only by its own chat. Chat ids are process numbers,
+  so a later unrelated chat that reuses the number may show an old notice
+  once (its text is still true). The chat's next save, after it reads the note again and makes its
   change again, is case (a), so a removal or a correction goes through on
   the second try. The heading names the cause, per note, from where the
   saves that touched it came: `Nothing was saved: another chat (or Save my

@@ -527,6 +527,7 @@ _brain_save_ready() {
         ui_warn 'An update to your brain was never finished, so I cannot save yet. Ask your AI to help finish it.'
         return 1
     fi
+    brain_pending_finish "$dir"
     _brain_note_rels "$dir" || return 1
     for key in "${BRAIN_UNSAFE[@]}"; do
         ui_warn "The $(_brain_default_rel "$key") folder points outside your brain, so I left it alone."

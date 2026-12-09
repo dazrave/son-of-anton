@@ -319,6 +319,37 @@ T_OUT="$( (cd "$BA" && on a brain_seen_start 101) 2>&1)"
 t_case 'killed after the set: the chat'"'"'s start names the kept copy'
 assert_contains "$T_OUT" "Your earlier save was stopped part way. Your version of these notes is kept in ${k%/notes/daily/a.md}"
 
+# a kill after the copy and before the set, then a save by someone else:
+# the interrupted step is finished first, so the other side's text stays
+killed_before_set() {
+    two_chats
+    printf 'from two\n' >>"$BA/notes/daily/a.md"
+    chat 202 'two'
+    printf 'hello\nfrom one\n' >"$BA/notes/daily/a.md"
+    { ( _bguard_set_to_head() { kill -s KILL "$BASHPID"; }; SOA_CHAT_ID=101 on a soa_save_main 'one' >/dev/null 2>&1 ); } 2>/dev/null
+    k="$(find "$(kept_root)" -path '*notes/daily/a.md' | tail -n 1)"
+}
+killed_before_set
+t_case 'killed before the set: the chat'"'"'s version is still on disk, and kept'
+assert_eq "$(cat "$BA/notes/daily/a.md")|$(cat "$k" 2>/dev/null)" $'hello\nfrom one|hello\nfrom one'
+out="$(printf 'yy' | on a brain_save_notes 2>&1)"
+t_case 'killed before the set, then Save my notes: the other side'"'"'s text stays, here and online'
+assert_eq "$(cat "$BA/notes/daily/a.md")|$(head_note notes/daily/a.md)|$(online_file notes/daily/a.md)" $'hello\nfrom two|hello\nfrom two|hello\nfrom two'
+t_case 'killed before the set: the chat'"'"'s version is still in the kept folder'
+assert_eq "$(cat "$k" 2>/dev/null)" $'hello\nfrom one'
+killed_before_set
+chat 303 'another chat'
+t_case 'killed before the set, then another chat'"'"'s soa save: the other side'"'"'s text stays'
+assert_eq "$(head_note notes/daily/a.md)|$(online_file notes/daily/a.md)" $'hello\nfrom two|hello\nfrom two'
+t_case 'killed before the set: another chat does not take the notice'
+chat 101 'again'
+assert_contains "$T_OUT" 'Your earlier save was stopped part way.'
+killed_before_set
+printf 'hello\nfrom one\nwritten since\n' >"$BA/notes/daily/a.md"
+chat 303 'written since'
+t_case 'killed before the set: a note written since is left to the usual rules'
+assert_eq "$(head_note notes/daily/a.md | tail -n 1)" 'written since'
+
 # (d) nothing left to save is never "could not be saved"
 two_chats
 printf 'x\n' >>"$BA/notes/daily/a.md"
@@ -412,6 +443,12 @@ killed_join_checks 'naming the file beside'
 folder_clash
 T_OUT="$( (_bjoin_kind() { kill -s KILL "$BASHPID"; }; on a soa_save_main --join) 2>&1)"; T_RC=$?
 killed_join_checks 'naming the kind of clash'
+folder_clash
+T_OUT="$( (_bjoin_beside() { :; }; on a soa_save_main --join) 2>&1)"; T_RC=$?
+killed_join_checks 'an empty name for the file beside'
+folder_clash
+T_OUT="$( (_bjoin_kind() { printf 'odd'; }; on a soa_save_main --join) 2>&1)"; T_RC=$?
+killed_join_checks 'an unknown kind of clash'
 
 # N11: a kill right after keep-both's first step (git's aside copy NAME~HEAD on disk)
 new_world
