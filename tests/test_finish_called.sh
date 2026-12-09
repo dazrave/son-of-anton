@@ -6,11 +6,8 @@
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
 
-# One name per line, with why. Known: the two files fixed on fix/update-marker-tests.
-EXCEPTIONS='
-test_update_marker.sh   known: fixed on fix/update-marker-tests
-test_chat_busy.sh       known: fixed on fix/update-marker-tests
-'
+# One name per line, then why. Empty: every file calls t_finish.
+EXCEPTIONS=''
 
 for f in "$SOA_ROOT"/tests/test_*.sh; do
     name="${f##*/}"

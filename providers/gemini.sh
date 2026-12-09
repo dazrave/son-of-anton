@@ -67,7 +67,12 @@ prov_gemini_node_problem() { command -v gemini >/dev/null 2>&1 && ! soa_npm_ai_n
 prov_gemini_install() { soa_npm_ai_install gemini @google/gemini-cli@latest Gemini; }
 prov_gemini_update() { soa_npm_ai_update gemini @google/gemini-cli@latest Gemini; }
 
-_gemini_home() { printf '%s/.gemini\n' "${GEMINI_CLI_HOME:-$HOME}"; }
+# In a non-default sign-in set the set's folder (signin_value, lib/signin-sets.sh).
+_gemini_home() {
+    local h
+    h="$(signin_value gemini GEMINI_CLI_HOME 2>/dev/null)" && [ -n "$h" ] || h="${GEMINI_CLI_HOME:-$HOME}"
+    printf '%s/.gemini\n' "$h"
+}
 
 # Gemini has no sign-in status command (the authentication page lists none),
 # so this says only that credentials for the CHOSEN route are configured, never
@@ -289,3 +294,67 @@ prov_gemini_command() {
 prov_gemini_new_chat_id() { printf '\n'; }
 prov_gemini_list_chats() { return 0; }
 prov_gemini_chat_since() { return 0; }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Gemini makes a .gemini folder inside this one for its sign-in, settings and chats.
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_gemini_signin_vars() { printf '%s\n' GEMINI_CLI_HOME; }
+prov_gemini_signin_env() { abs_path_ok "${1:-}" && printf 'GEMINI_CLI_HOME=%s\n' "$1"; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+# Gemini walks up from the working folder and reads the first .gemini/.env or
+# .env it finds. If that file names a Gemini or Google key or account setting,
+# it can come back into a set. Only names are looked at, never values. Prints
+# "key PATH" (the first file holds such a name), "unreadable PATH" (the first
+# file cannot be read, so nobody can tell) or nothing.
+_gemini_env_file_with_key() {
+    local d="${1:-}" f
+    abs_path_ok "$d" || return 1
+    while :; do
+        for f in "$d/.gemini/.env" "$d/.env"; do
+            [ -e "$f" ] || [ -L "$f" ] || continue
+            if [ ! -r "$f" ] || [ ! -f "$f" ]; then printf 'unreadable %s\n' "$f"; return 0; fi
+            grep -qE '^[[:space:]]*(export[[:space:]]+)?(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_GENAI_USE_GCA)[[:space:]]*[=:]' "$f" 2>/dev/null && printf 'key %s\n' "$f"
+            return 0
+        done
+        [ "$d" = / ] && return 1
+        d="$(dirname -- "$d")"
+    done
+}
+# The one version whose source was read for the sign-in files.
+SOA_GEMINI_CHECKED_VERSION=0.29.5
+# Version of the installed Gemini (digits and dots only), under a short time
+# limit: it starts the real tool, which must never hold a screen up.
+_gemini_version() {
+    local v
+    v="$(run_limited 5 gemini --version 2>/dev/null)" || return 1
+    v="${v%%$'\n'*}"
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && printf '%s\n' "$v"
+}
+prov_gemini_signin_status() {
+    local f v kind root
+    root="$(brain_root 2>/dev/null)" || root=''
+    f="$(_gemini_env_file_with_key "$root")"
+    kind="${f%% *}"
+    if [ "$kind" = key ]; then
+        printf 'notsep Gemini also reads a key from %s, so this set does not keep it apart.\n' "${f#* }"
+    elif [ "$kind" = unreadable ]; then
+        printf 'notsep I cannot read %s, which Gemini would read, so I cannot tell if it holds a key.\n' "${f#* }"
+    elif v="$(_gemini_version)" && [ "$v" = "$SOA_GEMINI_CHECKED_VERSION" ]; then
+        printf 'separate Checked in the source of Gemini %s: its sign-in is a file inside this set.\n' "$v"
+    else
+        printf 'unproven Meant to be separate. Only Gemini %s was checked; other versions may keep the sign-in somewhere shared.\n' "$SOA_GEMINI_CHECKED_VERSION"
+    fi
+}
+# Said once before Gemini starts in a set: prints a plain line when the folder
+# it will work in has such a file on its way up.
+prov_gemini_signin_start_warn() {
+    local f kind
+    f="$(_gemini_env_file_with_key "${1:-}")"
+    kind="${f%% *}"
+    if [ "$kind" = key ]; then
+        printf 'Gemini would also read a key from %s, so this set may not keep the sign-in apart from your other sign-ins.\n' "${f#* }"
+    elif [ "$kind" = unreadable ]; then
+        printf 'I cannot read %s, which Gemini would read, so I cannot tell if it holds a key from your other sign-ins.\n' "${f#* }"
+    fi
+}
+prov_gemini_signin_clear() { prov_gemini_ambient_key_env; printf '%s\n' GEMINI_FORCE_ENCRYPTED_FILE_STORAGE GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_REGION GOOGLE_GEMINI_BASE_URL GOOGLE_VERTEX_BASE_URL GEMINI_DEFAULT_AUTH_TYPE GEMINI_CLI_USE_COMPUTE_ADC; }

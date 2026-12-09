@@ -90,7 +90,12 @@ prov_grok_install() {
 _grok_route() { declare -F routes_get >/dev/null 2>&1 && routes_get grok; }
 _grok_key_ok() { [[ "$1" == xai-* ]] && [ "${#1}" -ge 20 ] && [[ "$1" != *[[:space:]]* ]]; }
 _grok_saved_key_ok() { declare -F keys_check >/dev/null 2>&1 && keys_check XAI_API_KEY '^xai-[^[:space:]]{16,}$'; }
-_grok_home() { printf '%s\n' "${GROK_HOME:-$HOME/.grok}"; }
+# In a non-default sign-in set the set's folder (signin_value, lib/signin-sets.sh).
+_grok_home() {
+    local h
+    h="$(signin_value grok GROK_HOME 2>/dev/null)" && [ -n "$h" ] || h="${GROK_HOME:-$HOME/.grok}"
+    printf '%s\n' "$h"
+}
 
 _grok_session_ok() {
     local file
@@ -292,3 +297,11 @@ prov_grok_command() {
 prov_grok_new_chat_id() { printf '\n'; }
 prov_grok_list_chats() { return 0; }
 prov_grok_chat_since() { return 0; }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Grok keeps its config, sign-in and chats in this folder.
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_grok_signin_vars() { printf '%s\n' GROK_HOME; }
+prov_grok_signin_env() { abs_path_ok "${1:-}" && printf 'GROK_HOME=%s\n' "$1"; }
+prov_grok_signin_status() { printf 'unproven Meant to be separate. Grok has never been run on this computer, so this is not proven.\n'; }
+prov_grok_signin_clear() { prov_grok_ambient_key_env; }

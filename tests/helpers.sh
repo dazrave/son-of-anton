@@ -214,8 +214,15 @@ _t_reap_jobs() {
 t_cleanup() { _t_reap_jobs; _t_rm_sandbox "${T_TMP:-}"; }
 
 # Every sandbox this test file made goes when the file ends, however it ends.
+# Only the test's own shell removes sandboxes: a background subshell that is
+# stopped by a signal can run this trap too (seen under load), and it would
+# delete the sandbox out from under the test.
+_T_OWNER_PID=$$
 _t_cleanup_all() {
     local d
+    # A forked subshell never cleans up, and never sweeps (the sweep would stop the
+    # test's own background jobs); SOA_TEST_MARK_OWNER keeps nested shells out of _t_marked.
+    [ "$BASHPID" = "$_T_OWNER_PID" ] || return 0
     _t_reap_jobs sweep
     for d in "${T_SANDBOXES[@]}"; do _t_rm_sandbox "$d"; done
 }

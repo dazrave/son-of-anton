@@ -10,7 +10,7 @@ t_case 'wizard runs the eight steps in order'
 calls=''
 setup_git_name_step() { calls+='name '; return 0; }
 setup_github_step() { calls+='github '; return 0; }
-brain_link_step() { calls+='brain '; return 0; }
+brain_setup_step() { calls+='brain '; return 0; }
 name_setup_step() { calls+='callit '; return 0; }
 talk_setup_step() { calls+='talk '; return 0; }
 setup_ai_first_run() { calls+='ai '; return 0; }
@@ -29,7 +29,7 @@ assert_eq "$(config_get SETUP_DONE)" 'yes'
 t_case 'a step can go back one step'
 calls=''
 went_back=0
-brain_link_step() { calls+='brain '; if [ "$went_back" = 0 ]; then went_back=1; return "$SOA_BACK"; fi; return 0; }
+brain_setup_step() { calls+='brain '; if [ "$went_back" = 0 ]; then went_back=1; return "$SOA_BACK"; fi; return 0; }
 setup_wizard >/dev/null </dev/null
 assert_eq "$calls" 'name github brain github brain callit talk ai careful shortcut '
 

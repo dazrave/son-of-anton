@@ -109,8 +109,10 @@ ai_active_in() {
 # keyboard; on time-out the whole group gets TERM, then KILL after 2 s.
 # Returns the command's status, or 124 when the time ran out.
 run_limited() {
-    local secs="$1" pid watcher rc flag had_m=0
+    local secs="$1" pid watcher rc flag had_m=0 reap="${SOA_LIMITED_REAP:-}"
     shift
+    # The flag is for this helper only: the command must not inherit it.
+    unset SOA_LIMITED_REAP
     flag="$(mktemp)" && rm -f "$flag"
     [[ "$-" == *m* ]] && had_m=1
     set -m
@@ -119,16 +121,40 @@ run_limited() {
     [ "$had_m" = 1 ] || set +m
     ( exec 2>/dev/null; sleep "$secs"; : >"$flag"; _kill_group "$pid" ) &
     watcher=$!
+    # Kept so a signal handler in the caller can stop the group (see opinion.sh).
+    SOA_LIMITED_PID="$pid" SOA_LIMITED_WATCHER="$watcher"
     { wait "$pid"; rc=$?; } 2>/dev/null
     if [ -e "$flag" ]; then
         rc=124
         { wait "$watcher"; } 2>/dev/null
     else
-        pkill -P "$watcher" 2>/dev/null
-        { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+        _stop_watcher "$watcher"
+        # The command ended by itself. When asked to (SOA_LIMITED_REAP=1), stop
+        # whatever it left running in its group, so nothing keeps a lock open.
+        [ "$reap" != 1 ] || _kill_group_if_gone "$pid"
     fi
     rm -f "$flag"
+    SOA_LIMITED_PID='' SOA_LIMITED_WATCHER=''
     return "$rc"
+}
+
+# Stop run_limited's timer for good: freeze it first (so it cannot go on to
+# stop the group), then end its `sleep` (which would otherwise outlive it,
+# holding any lock open), then the timer itself.
+_stop_watcher() {
+    [ -n "$1" ] || return 0
+    { kill -STOP "$1"; } 2>/dev/null
+    pkill -P "$1" 2>/dev/null
+    { kill -KILL "$1"; wait "$1"; } 2>/dev/null
+    return 0
+}
+
+# Stop what a command left in its group, but only when the leader we started is
+# really gone: a live process under that number now is somebody else's (the
+# number was handed out again), so nothing is signalled.
+_kill_group_if_gone() {
+    kill -0 "$1" 2>/dev/null && return 0
+    _kill_group "$1"
 }
 
 # TERM a process group, then KILL whatever is left after a 2 s grace period.

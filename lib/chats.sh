@@ -296,6 +296,10 @@ _chat_run_recorded() {
 _chat_go() {
     local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started entry
     started="$(date +%s)"
+    if [ "$action" = resume ] && history_in_other_set "$chat_id"; then
+        ui_warn 'That chat belongs to another sign-in set, so I did not open it here.'
+        return 1
+    fi
     session_build "$action" "$ai" "$model" "$chat_id" "$prompt" || return 1
     update_wait_for "$ai" || return 0
     _chat_can_start "$ai" || return 0

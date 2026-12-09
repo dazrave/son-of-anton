@@ -36,7 +36,13 @@ assert_contains "$(grep -F 'StateDir' "$PS1" | head -3)" 'LOCALAPPDATA'
 t_case 'only one place asks for administrator rights'
 assert_eq "$(grep -c -- '-Verb RunAs' "$PS1")" 1
 t_case 'the elevated step is the WSL feature, without installing a distro'
-assert_contains "$(grep -B2 -- '-Verb RunAs' "$PS1")" '--no-distribution'
+ELEV_BODY="$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")"
+[ "${#ELEV_BODY}" -gt 300 ] && t_ok || t_bad "the elevated-step function was not found or is too short (${#ELEV_BODY} characters)"
+assert_contains "$ELEV_BODY" "'elevated'"
+assert_contains "$ELEV_BODY" 'Get-ElevatedSwitchOnArguments'
+assert_contains "$(sed -n "/^function Get-ElevatedSwitchOnScript/,/^'@/p" "$PS1")" '--install --no-distribution'
+assert_not_contains "$ELEV_BODY" 'Distro'
+assert_contains "$(grep -B1 -- '-Verb RunAs' "$PS1")" "'elevated'"
 t_case 'Ubuntu is installed without elevation and first run is as the person'
 assert_contains "$(cat "$PS1")" '--install -d $Distro --no-launch'
 t_case 'a non-root default user is verified'
@@ -72,11 +78,11 @@ for f in "$LAUNCH" "$SETUP"; do
 done
 
 t_case 'launch.bat runs wsl.exe with --exec and a login interactive bash'
-assert_contains "$(tr -d '\r' <"$LAUNCH")" 'wsl.exe -d Ubuntu --exec bash -lic "exec soa"'
+assert_contains "$(tr -d '\r' <"$LAUNCH")" '-d Ubuntu --exec bash -lic "exec soa"'
 t_case 'launch.bat opens a Windows Terminal tab titled with the brain name'
 assert_contains "$(tr -d '\r' <"$LAUNCH")" 'new-tab --title "%BRAIN%"'
 t_case 'launch.bat falls back to a plain console without Windows Terminal'
-assert_contains "$(tr -d '\r' <"$LAUNCH")" 'where wt.exe'
+assert_contains "$(tr -d '\r' <"$LAUNCH")" 'if exist "%SOA_WT_EXE%"'
 t_case 'launch.bat does not loop when Windows Terminal starts it again'
 assert_contains "$(tr -d '\r' <"$LAUNCH")" 'SOA_PLAIN'
 t_case 'launch.bat waits on an error so a message can be read'
@@ -114,8 +120,21 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         work="$wbase/soa-dryrun-$$"
         mkdir -p "$work" && cp "$PS1" "$work/"
         winwork="$base\\soa-dryrun-$$"
-        out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\install-windows.ps1" \
-            -DryRun -StateDir "$winwork\\state" -ShortcutDir "$winwork\\desk" 2>&1 | tr -d '\r')"
+        # wsl.exe is only ever the stand-in here. Everything that makes it so is set INSIDE
+        # PowerShell (the -TestStubDir parameter, the guard, the log variable), never by
+        # exporting variables from this shell: on WSL those do not reach powershell.exe.
+        # So first: the stand-in must exist and must answer its own probe, or the whole
+        # file stops here with one line, before anything else is started.
+        for f in make-stubs guard probe dryrun; do cp "$SOA_ROOT/tests/fixtures/windows/$f.ps1" "$work/"; done
+        (cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\make-stubs.ps1" -Dir "$winwork" >/dev/null 2>&1)
+        probe="$(cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\probe.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
+        t_case 'safety: the stand-in wsl.exe exists, has its marker file and answers its own probe'
+        if [ "$probe" = 'stand-in=ok' ]; then t_ok; else
+            t_bad "no safe stand-in wsl.exe, so no Windows test was run ($probe)"
+            (cd "$WIN_CD" && "$PSX" -NoProfile -Command "Remove-Item -LiteralPath '$winwork' -Recurse -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1)
+            t_finish; exit
+        fi
+        out="$(set -o pipefail; cd "$WIN_CD" && "$PSX" -NoProfile -ExecutionPolicy Bypass -File "$winwork\\dryrun.ps1" -Dir "$winwork" 2>&1 | tr -d '\r')"
         rc=$?
         # The script refuses to run as administrator (by design), and the hosted
         # Windows runner's user is one. Then the run stops at the identity check:
@@ -123,6 +142,8 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         elev="$("$PSX" -NoProfile -Command '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)' 2>/dev/null | tr -d '\r')"
         if [ "$elev" = True ]; then
             echo 'note: this Windows shell is elevated, so the dry run stops at the administrator check; the full dry run needs a normal user'
+            t_case 'dry run (elevated shell): nothing but the stand-in was started'
+            assert_contains "$out" 'stub-foreign-starts=0'
             t_case 'dry run (elevated shell): the script refuses to run as administrator'
             assert_contains "$out" 'not as administrator'
             t_case 'dry run (elevated shell): it still reported the Windows build check first'
@@ -138,6 +159,8 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
             assert_contains "$out" 'Step 6 of 6'
             t_case 'dry run: detection reports WSL and Ubuntu state'
             assert_contains "$out" 'Ubuntu'
+            t_case 'dry run: the stand-in wsl.exe answered (read from its own call log), and nothing else was started'
+            assert_not_contains "$out" 'stub-calls=0'; assert_contains "$out" 'stub-foreign-starts=0'
             t_case 'dry run: prints the shortcut it would make'
             assert_contains "$out" 'DRY RUN: create shortcut'
             t_case 'dry run: exit status is 0'
@@ -149,6 +172,10 @@ if [ "${SOA_TEST_WINDOWS:-}" = 1 ] && [ -n "$PSX" ] && [ -n "$WIN_CD" ] && [ -d 
         cat >"$work/harness.ps1" <<'PSH'
 param([string]$Dir, [string]$LinuxDir)
 . "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st"
+# this one starts powershell.exe on purpose (Invoke-Native test), so it cannot use -TestStubDir;
+# wsl.exe is the stand-in, never the real one.
+$script:WslProgram = "$Dir\stubs\wsl.exe"
+$env:SOA_TEST_NO_ELEVATE = '1'   # no administrator prompt, ever (lifted below only where Start-Process is a stub)
 "feature0=" + (Resolve-FeatureExit 0)
 "feature3010=" + (Resolve-FeatureExit 3010)
 "feature1=" + (Resolve-FeatureExit 1)
@@ -233,17 +260,21 @@ $held.Dispose()
 "temp-files-left=" + @(Get-ChildItem -LiteralPath $StateDir -Filter '*.tmp').Count
 
 # pending restart is checked before any stage is skipped; a cancelled prompt is not a restart
-function Get-BootStamp { 'B1' }
-Save-Value 'restart-after' 'B1'
+function Get-BootStamp { 'cim:2026-01-01T10:00:00.0000000Z' }
+Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z'
 try { Assert-NoPendingRestart; "pending-same-boot=passed" } catch { "pending-same-boot=" + $_.Exception.Message }
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Assert-NoPendingRestart
 "pending-after-boot-marker=[" + (Get-Saved)['restart-after'] + "]"
 "resolve-null=" + (Resolve-FeatureExit $null)
+# Start-Process is replaced by a function here, so nothing can really ask for rights;
+# the refuse-to-ask marker is lifted only for these two cases.
+$savedNoElevate = $env:SOA_TEST_NO_ELEVATE; Remove-Item Env:SOA_TEST_NO_ELEVATE -ErrorAction SilentlyContinue
 function Start-Process { throw 'user said no' }
 try { $null = Start-ElevatedWsl; "elevate-cancel=accepted" } catch { "elevate-cancel=" + $_.Exception.Message }
 function Start-Process { return $null }
 try { $null = Start-ElevatedWsl; "elevate-null=accepted" } catch { "elevate-null=" + $_.Exception.Message }
+$env:SOA_TEST_NO_ELEVATE = $savedNoElevate
 
 # a launcher that merely answers --version, with updates paused, is repaired
 $script:checks = 0; $script:ran = @()
@@ -259,7 +290,7 @@ function Invoke-Native([string]$Program, [string[]]$ProgramArgs) { $script:ran +
 "proof-version-only=" + (Test-LauncherInstalled)
 $script:checks = 0
 Invoke-InstallInside | Out-Null
-"orchestration-ran-installer=" + (($script:ran -join '|') -match 'install.sh --setup-only')
+"orchestration-ran-installer=" + ((($script:ran -join '|') -match '--setup-only') -and (($script:ran -join '|') -match 'soa C:\\x\\install.sh'))
 $script:checks = 5; $script:ran = @()
 Invoke-InstallInside | Out-Null
 "orchestration-healthy-skips=" + ($script:ran.Count -eq 0)
@@ -309,7 +340,7 @@ assert_contains "$hout" 'feature1=fail'
         t_case 'a succeeding command that prints output counts as success (one Boolean True)'
         assert_contains "$hout" 'asroot-ok-with-output=True type=Boolean'
         t_case 'interrupted account creation: carries on with the existing account, no second adduser'
-        assert_contains "$hout" 'resume-calls=passwd sam|usermod -aG sudo sam|wslconf|terminate'
+        assert_contains "$hout" 'resume-calls=passwd sam|/usr/sbin/usermod -aG sudo sam|wslconf|terminate'
         t_case 'interrupted account creation: returns the name'
         assert_contains "$hout" 'resume-user=sam'
         t_case 'a user that is not fully ready is not accepted'
@@ -369,17 +400,19 @@ assert_contains "$hout" 'feature1=fail'
         [ "${#a}" -lt "${#b}" ] && t_ok || t_bad 'wrong order'
         t_case 'the setup lock is taken for real runs'
         assert_contains "$body" 'Enter-SetupLock'
-        # ---- round 3: reset order, state read failure, dry-run probe ----
+        # ---- reset order, state read failure, dry-run probe ----
         cat >"$work/harness2.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -Reset -StateDir "$Dir\st2" -TestStubDir $standIns
 $Stages = @()
-function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'B1' }
+function Seed { Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue; Save-Value 'done' 'checks,ubuntu'; Save-Value 'note' 'keep'; Save-Value 'restart-after' 'cim:2026-01-01T10:00:00.0000000Z' }
 function Dump { ((Get-Content -LiteralPath $StateFile) -join ',') }
 
 # a second window is already running: the reset is refused, the state is intact
 Seed
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Enter-SetupLock
 $before = Dump
 try { Invoke-Setup; "reset-concurrent=ran" } catch { "reset-concurrent=" + $_.Exception.Message }
@@ -388,7 +421,7 @@ Exit-SetupLock
 
 # a restart is still pending: the reset says restart first, the state is intact
 Seed
-function Get-BootStamp { 'B1' }
+function Get-BootStamp { 'cim:2026-01-01T10:00:00.0000000Z' }
 $before = Dump
 try { Invoke-Setup; "reset-pending=ran" } catch { "reset-pending=" + $_.Exception.Message }
 Exit-SetupLock
@@ -396,7 +429,7 @@ Exit-SetupLock
 
 # no restart pending: only the stage list is forgotten
 Seed
-function Get-BootStamp { 'B2' }
+function Get-BootStamp { 'cim:2026-01-02T08:00:00.0000000Z' }
 Invoke-Setup | Out-Null
 Exit-SetupLock
 $s = Get-Saved
@@ -419,7 +452,9 @@ Remove-Item -LiteralPath $StateDir -Recurse -Force -ErrorAction SilentlyContinue
 PSH
         cat >"$work/harness3.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -DryRun -StateDir "$Dir\st3" -TestStubDir $standIns
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled
@@ -427,7 +462,9 @@ $null = Test-LauncherInstalled
 PSH
         cat >"$work/harness4.ps1" <<'PSH'
 param([string]$Dir)
-. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4"
+# the stand-in folder is one the test made inside its own work folder (never tests/stubs)
+$standIns = Join-Path $Dir 'stubs'
+. "$Dir\install-windows.ps1" -NoRun -StateDir "$Dir\st4" -TestStubDir $standIns
 $script:seen = ''
 function Invoke-WslCapture([string[]]$WslArgs) { $script:seen = ($WslArgs -join ' '); return [pscustomobject]@{ Code = 0; Text = '' } }
 $null = Test-LauncherInstalled

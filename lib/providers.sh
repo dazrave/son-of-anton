@@ -100,7 +100,13 @@ provider_call() {
             return 1
         fi
     fi
-    "prov_${id}_${fn}" "$@"
+    # A non-default sign-in set is applied (in a subshell) to every function
+    # that reads or changes a sign-in; with no set this is the plain call.
+    if [ -n "${SOA_SIGNIN_SET:-}" ] && [[ "$SOA_SIGNIN_FUNCS" == *" $fn "* ]]; then
+        signin_call "$id" "prov_${id}_${fn}" "$@"
+    else
+        "prov_${id}_${fn}" "$@"
+    fi
     rc=$?
     [ "$fn" = command ] && [ "$rc" -eq 0 ] && SOA_CMD_AI="$id"
     return "$rc"

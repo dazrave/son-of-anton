@@ -24,6 +24,10 @@ case "${1:-} ${2:-}" in
     'repo clone')
         signed || exit 1
         repo="${3:?}"; dest="${4:?}"
+        case "${STUB_GH_CLONE_MODE:-}" in
+            partial) mkdir -p "$dest/.git" "$dest/notes"; echo half >"$dest/notes/half"; exit 1 ;;
+            hang) mkdir -p "$dest/.git" "$dest/notes"; echo half >"$dest/notes/half"; sleep 30; exit 1 ;;
+        esac
         git clone --quiet "$remotes/${repo##*/}.git" "$dest" ;;
     'repo create')
         signed || exit 1

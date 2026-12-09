@@ -475,6 +475,10 @@ out="$(fx_run)"; rc=$?
 loop_pid="$(printf '%s\n' "$out" | sed -n 's/.*test_forkloop.sh left a process running in its sandbox: \([0-9]*\) bash.*/\1/p' | head -1)"
 sleep 2
 if [ -n "$loop_pid" ] && ! kill -0 "$loop_pid" 2>/dev/null && [ "$(left)" = 0 ]; then t_ok; else t_bad "pid [$loop_pid] left: $(find "$given" -mindepth 1 | head -3): $out"; fi
+t_case 'helpers: a forked subshell of a test file ending does not stop the test file own background job or remove its sandbox'
+fx_reset; fx_test forkedsub 'sleep 30 & bg=$!; ( _t_cleanup_all ); if ! kill -0 "$bg" 2>/dev/null; then t_bad "background job was stopped by a forked subshell"; fi; [ -d "$T_TMP" ] || t_bad "sandbox removed by a forked subshell"; kill "$bg" 2>/dev/null; wait "$bg" 2>/dev/null'
+out="$(fx_run)"; rc=$?
+[ "$rc" -eq 0 ] && [[ "$out" != *'FAIL'* ]] && t_ok || t_bad "rc $rc: $out"
 t_case 'guard: a fork loop fixture dies on its own even when the whole run is killed with SIGKILL (70 s later none survives)'
 # The fixture loop is bounded (60 s), so nothing outlives a killed outer run by more than that.
 fx_reset; fx_raw killedloop 't_sandbox; ( exec >/dev/null 2>&1; n=0; while [ "$n" -lt 300 ]; do mkdir -p "$HOME/w"; : >"$HOME/w/x"; sleep 0.2; n=$((n + 1)); done ) & : >"$READY"; sleep 62'
