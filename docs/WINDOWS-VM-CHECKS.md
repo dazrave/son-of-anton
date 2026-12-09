@@ -11,6 +11,55 @@ that user. Checks marked **needs a person at the screen** cannot be done over SS
 the shortcut double-click, the ZIP opened in Explorer, Ctrl+C during a download, the system proxy, and
 virtualization switched off.
 
+## Step 0: catch slips before the real checks (about two minutes)
+
+Do these first, in this order, in the project folder. All of them use stand-in programs only (never the real
+`wsl.exe`, Windows Terminal or a permission prompt) and are safe to run on the VM. Stop and send the output to
+the builder if any step does not end as described.
+
+1. Does every PowerShell file parse? (also the fixed text the elevated step runs)
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\windows\parse-all.ps1`
+   All passed: one `parse-ok=FILE` line per file (including `parse-ok=elevated-script`), the last line
+   `parse-all: checked N, failed 0`, and `echo %errorlevel%` says 0. A failure prints `FILE:LINE: message`.
+2. The checks that only read files (Git Bash, or WSL on a machine that has it):
+   `bash tests/test_install_windows_wsl.sh`
+   All passed: the last line is `test_install_windows_wsl.sh: N passed, 0 failed`, with a note that the
+   PowerShell checks were skipped.
+3. The same with the PowerShell checks switched on (Git Bash: `SOA_TEST_WINDOWS=1 bash tests/test_install_windows_wsl.sh`;
+   do NOT set `SOA_TEST_REAL_WSL`):
+   All passed: a line `windows checks: ran N, passed P, failed 0, skipped S` and the last line
+   `... passed, 0 failed`. A "skipped" count is fine; a failed check prints the whole output of its harness.
+4. The older checks: `SOA_TEST_WINDOWS=1 bash tests/test_install_windows.sh`. All passed: the last line says
+   `0 failed`.
+
+## The minimum list that proves the three original problems fixed
+
+Run on a clean Windows 11 VM with WSL off, in this order. **P** means a person must be at the screen.
+
+1. **Space in an ADMINISTRATOR's profile (P).** An administrator account whose name has a space, signed in at
+   the desktop. Run Setup-Windows.bat, click Yes at the real permission prompt. Must see: WSL switches on with
+   no hang, then the restart message. While it runs: `dir C:\Windows\Temp\soa-*` shows one folder, `icacls` on
+   it shows only SYSTEM and Administrators with nothing inherited, and `wsl-install-logs.txt` is inside it.
+   Afterwards the folder is gone, and `C:\ProgramData\SonOfAnton-logs` does not exist (a good run keeps
+   nothing). (Check 16.)
+2. **A standard user with a space, approved by a different administrator (P).** Must also see no hang. (Check 16.)
+3. **The restart request (P for the restart itself).** Straight after step 1, run setup again WITHOUT
+   restarting: it must say Windows has not restarted and stop, and must not try Ubuntu. Do a shutdown and
+   power-on (Fast Startup on), run again, and write down what it says. Do a real Restart, run again: it must
+   go on to Ubuntu. (Checks 3 and 17.)
+4. **Linux user creation.** After step 3 the Ubuntu step must make the Linux user with no `execvpe(adduser)`
+   error. `wsl -d Ubuntu --exec id -un` prints that user and `id` shows the `sudo` group. Run setup once more:
+   it says the user exists and makes no second one. (Check 18.)
+5. **The WSL package present, Virtual Machine Platform off (P to change the feature or firmware).** Check 22,
+   once: no "already on", no loop. Write down whether the feature query works without administrator rights and
+   how long it takes.
+6. **Record for the builder:** did the elevated window close by itself as soon as WSL said it was done? If a
+   switch-on failed, what is in `C:\ProgramData\SonOfAnton-logs\switch-on-*.log` (read it as an administrator),
+   and what exit code and words did setup print? Did Windows Defender (default settings) say anything about the
+   elevated `powershell -EncodedCommand`?
+
+## The full list
+
 1. **Accented profile, both routes.**
    Make a local user called `José Café` (profile `C:\Users\José Café`). Sign in as that user.
    Run the README one-line install from PowerShell. Then, on a second snapshot, unzip the

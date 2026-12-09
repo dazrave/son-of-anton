@@ -344,7 +344,7 @@ function Get-OptionalFeatureState([string]$Name) {
         return $null
     }
     try {
-        $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='$Name'" -ErrorAction Stop | Select-Object -First 1
+        $f = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='$Name'" -OperationTimeoutSec 15 -ErrorAction Stop | Select-Object -First 1
         if ($f) { return [int]$f.InstallState }
     } catch { }
     return $null
@@ -503,27 +503,44 @@ function Wait-ForOurProcess($Process, [int]$LimitMs, [string]$What) {
 
 # The elevated step we started is remembered (its process number and when it started), so a
 # later run can tell it is still going and start nothing new.
+$script:SwitchOnProcessName = 'powershell'
+$script:SwitchOnRecordLimitMs = 60 * 60 * 1000
 function Save-SwitchOnProcess($Process) {
-    $started = (Get-Date).ToUniversalTime().Ticks
-    try { $started = $Process.StartTime.ToUniversalTime().Ticks } catch { }
-    Save-Value 'switch-on-process' ("{0}|{1}" -f $Process.Id, $started)
+    $now = (Get-Date).ToUniversalTime().Ticks
+    $started = $now; $known = 0
+    try { $started = $Process.StartTime.ToUniversalTime().Ticks; $known = 1 } catch { }
+    $boot = Get-BootStamp
+    Save-Value 'switch-on-process' ("{0}|{1}|{2}|{3}|{4}" -f $Process.Id, $started, $known, $now, $boot)
 }
+# True only for the very process we started, in this same start of Windows. A record from another
+# start of Windows, a process that has gone, or another process with that number is dropped. When
+# the start time of an elevated process cannot be read, the record is trusted for 60 minutes after it
+# was saved (the limit of the step) and then dropped with a plain line.
 function Test-SwitchOnRunning {
     $saved = (Get-Saved)['switch-on-process']
     if (-not $saved) { return $false }
-    if (-not ($saved -match '^(\d+)\|(\d+)$')) { return $false }
-    $id = [int]$Matches[1]; $ticks = [int64]$Matches[2]
+    if (-not ($saved -match '^(\d+)\|(\d+)\|([01])\|(\d+)\|(.*)$')) { Save-Value 'switch-on-process' ''; return $false }
+    $id = [int]$Matches[1]; $ticks = [int64]$Matches[2]; $known = ($Matches[3] -eq '1'); $savedAt = [int64]$Matches[4]; $boot = $Matches[5]
+    if ($boot -and (Compare-BootStamp $boot (Get-BootStamp)) -eq 'different') { Save-Value 'switch-on-process' ''; return $false }
     $proc = $null
-    try { $proc = Get-Process -Id $id -ErrorAction Stop } catch { return $false }
+    try { $proc = Get-Process -Id $id -ErrorAction Stop } catch { Save-Value 'switch-on-process' ''; return $false }
+    $alive = $false
     try {
-        if ($proc.HasExited) { return $false }
-        $then = (New-Object DateTime $ticks, 'Utc')
+        if ($proc.HasExited) { Save-Value 'switch-on-process' ''; return $false }
         $start = $proc.StartTime.ToUniversalTime()
-        return ([Math]::Abs(($start - $then).TotalSeconds) -lt 5)
-    } catch {
-        # the start time of an elevated process may be unreadable: then only the name can be compared
-        return ($proc.ProcessName -eq 'powershell')
+        $then = (New-Object DateTime $ticks, 'Utc')
+        $alive = ([Math]::Abs(($start - $then).TotalSeconds) -lt 5)
+        if (-not $alive) { Save-Value 'switch-on-process' '' }
+        return $alive
+    } catch { }
+    # the start time cannot be read
+    $ageMs = ((Get-Date).ToUniversalTime() - (New-Object DateTime $savedAt, 'Utc')).TotalMilliseconds
+    if ($ageMs -gt $script:SwitchOnRecordLimitMs) {
+        Say 'An old note about WSL being switched on was dropped: it is more than an hour old.'
+        Save-Value 'switch-on-process' ''
+        return $false
     }
+    return ($proc.ProcessName -eq $script:SwitchOnProcessName)
 }
 
 # WSL's own installer runs its installer program with the log path unquoted, so a space in
@@ -607,15 +624,18 @@ function ConvertTo-DataText([string]$Value) {
 function Get-ElevatedSwitchOnScript {
     return @'
 $ErrorActionPreference = 'Stop'
+# exit codes: wsl.exe's own (0 and 3010 mean it worked); 90 = no safe working folder;
+# 91 = wsl.exe not found or not started; 92 = it failed and the record could not be kept;
+# 99 = wsl.exe itself exited with 90 to 92
 $code = 90
+$reason = ''
 $folder = $null
-try {
-    $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
-    $base = Join-Path $env:SystemRoot 'Temp'
-    if ($dataWsl) { $wsl = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($dataWsl)) }
-    if ($dataBase) { $base = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($dataBase)) }
-    $folder = Join-Path $base ('soa-' + [guid]::NewGuid().ToString('N'))
-    if (Test-Path -LiteralPath $folder) { throw 'the folder already exists' }
+$failed = $true
+$logDir = Join-Path $env:ProgramData 'SonOfAnton-logs'
+$wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+$base = Join-Path $env:SystemRoot 'Temp'
+function Read-Data([string]$Text) { return [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Text)) }
+function New-ProtectedSecurity {
     $sec = New-Object System.Security.AccessControl.DirectorySecurity
     $sec.SetAccessRuleProtection($true, $false)
     foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
@@ -623,31 +643,88 @@ try {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $sec.AddAccessRule($rule)
     }
-    [void][System.IO.Directory]::CreateDirectory($folder, $sec)
+    return $sec
+}
+try {
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $isAdmin = ([System.Security.Principal.WindowsPrincipal]$me).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($dataWsl) { $wsl = Read-Data $dataWsl }
+    if ($dataBase) { $base = Read-Data $dataBase }
+    if ($dataLogs) { $logDir = Read-Data $dataLogs }
+    if ($dataWsl -or $dataBase -or $dataLogs) {
+        # test-only values: never honoured in a really elevated process unless the stand-in folder says so
+        if ($isAdmin -and -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $wsl) 'soa-test-stubs.marker') -PathType Leaf)) { throw 'test-only values are not allowed here' }
+    }
+    $code = 91
+    if (-not (Test-Path -LiteralPath $wsl -PathType Leaf)) { throw "wsl.exe was not found at $wsl" }
+    $code = 90
+    $folder = Join-Path $base ('soa-' + [guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $folder) { throw 'the working folder already exists' }
+    [void][System.IO.Directory]::CreateDirectory($folder, (New-ProtectedSecurity))
     $item = Get-Item -LiteralPath $folder -Force
     $acl = Get-Acl -LiteralPath $folder
-    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or @(Get-ChildItem -LiteralPath $folder -Force).Count -ne 0 -or -not $acl.AreAccessRulesProtected -or $acl.Access.Count -ne 2) { throw 'the folder is not as expected' }
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or @(Get-ChildItem -LiteralPath $folder -Force).Count -ne 0 -or -not $acl.AreAccessRulesProtected -or $acl.Access.Count -ne 2) { throw 'the working folder is not as expected' }
     $env:TEMP = $folder
     $env:TMP = $folder
     Write-Host 'Switching on WSL. This can take several minutes. Please wait...'
-    $p = Start-Process -FilePath $wsl -ArgumentList '--install --no-distribution' -Wait -PassThru -NoNewWindow
-    $code = $p.ExitCode
+    $code = 91
+    $p = Start-Process -FilePath $wsl -ArgumentList '--install --no-distribution' -PassThru -NoNewWindow
+    $null = $p.Handle
+    $p.WaitForExit()
+    $code = [int]$p.ExitCode
+    if ($code -eq 0 -or $code -eq 3010) { $failed = $false }
+    else {
+        $reason = "wsl.exe exited with code $code"
+        if ($code -ge 90 -and $code -le 92) { $code = 99 }
+    }
 } catch {
-    Write-Host ('Could not switch on WSL: ' + $_.Exception.Message)
-} finally {
-    if ($folder -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    $reason = $_.Exception.Message
 }
+if ($failed) {
+    Write-Host ('Could not switch on WSL: ' + $reason)
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) { [void][System.IO.Directory]::CreateDirectory($logDir, (New-ProtectedSecurity)) }
+        $li = Get-Item -LiteralPath $logDir -Force
+        $la = Get-Acl -LiteralPath $logDir
+        $owners = @('BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM', $me.Name)
+        if (($li.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not $la.AreAccessRulesProtected -or $la.Access.Count -ne 2 -or $owners -notcontains $la.Owner) { throw 'the log folder is not as expected' }
+        $text = 'Switch-on of WSL, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + [Environment]::NewLine + $reason + [Environment]::NewLine
+        if ($folder) {
+            $wslLog = Join-Path $folder 'wsl-install-logs.txt'
+            if (Test-Path -LiteralPath $wslLog -PathType Leaf) { $text += [Environment]::NewLine + (Get-Content -LiteralPath $wslLog -Raw) }
+        }
+        $name = 'switch-on-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.log'
+        [System.IO.File]::WriteAllText((Join-Path $logDir $name), $text)
+    } catch {
+        Write-Host ('Could not keep the log: ' + $_.Exception.Message)
+        $code = 92
+    }
+}
+if ($folder -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
 exit $code
 '@
 }
 
 # The arguments for the elevated PowerShell: the fixed script above, encoded.
-# $WslPath and $BaseFolder are empty in real use (the script then uses the Windows folder);
-# a test passes a stand-in and a test folder. They travel as encoded data, never as script text.
-function Get-ElevatedSwitchOnArguments([string]$WslPath = '', [string]$BaseFolder = '') {
-    $data = "`$dataWsl = '" + (ConvertTo-DataText $WslPath) + "'; `$dataBase = '" + (ConvertTo-DataText $BaseFolder) + "'`n"
+# The three values are empty in real use (the script then uses the Windows folder and
+# %ProgramData%); a test passes a stand-in, a base folder and a log folder. They travel as
+# encoded data, never as script text, and a really elevated script ignores them unless
+# the stand-in folder holds the test marker.
+function Get-ElevatedSwitchOnArguments([string]$WslPath = '', [string]$BaseFolder = '', [string]$LogFolder = '') {
+    $data = "`$dataWsl = '" + (ConvertTo-DataText $WslPath) + "'; `$dataBase = '" + (ConvertTo-DataText $BaseFolder) + "'; `$dataLogs = '" + (ConvertTo-DataText $LogFolder) + "'`n"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($data + (Get-ElevatedSwitchOnScript)))
     return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
+}
+
+# Plain words for what the elevated switch-on returned, and where the record is kept.
+function Get-SwitchOnLogFolder { return (Join-Path $env:ProgramData 'SonOfAnton-logs') }
+function Get-SwitchOnFailureText($Code) {
+    $where = " An administrator can read what Windows said in the newest switch-on file in $(Get-SwitchOnLogFolder)."
+    if ($Code -eq 90) { return "Windows would not let setup make a safe working folder for this step, so nothing was switched on.$where" }
+    if ($Code -eq 91) { return "Setup could not start wsl.exe to switch WSL on.$where" }
+    if ($Code -eq 92) { return "Switching on WSL did not work, and setup could not keep the record of what Windows said. Try the steps at https://aka.ms/wsl, then run this again." }
+    if ($Code -eq 99) { return "Switching on WSL did not work (wsl.exe gave an unusual code).$where Try the steps at https://aka.ms/wsl, then run this again." }
+    return "Switching on WSL did not work (wsl.exe exited with code $Code).$where Try the steps at https://aka.ms/wsl, then run this again."
 }
 
 # Windows PowerShell by its full path (the 64-bit one, so the elevated side sees the real System32).
@@ -727,7 +804,7 @@ function Invoke-WslFeature {
     if ($DryRun) { Dry 'run as administrator (the only elevated step): wsl.exe --install --no-distribution'; return }
     $code = Start-ElevatedWsl
     $result = Resolve-FeatureExit $code
-    if ($result -eq 'fail') { Stop-Setup "Switching on WSL did not work (code $code). Try the steps at https://aka.ms/wsl, then run this again." }
+    if ($result -eq 'fail') { Stop-Setup (Get-SwitchOnFailureText $code) }
     $stamp = Get-BootStamp
     Save-Value 'feature-on' $(if ($stamp) { $stamp } else { 'unreadable' })
     # The switch-on step ran in this boot, so Windows needs a restart whatever 'wsl --status'

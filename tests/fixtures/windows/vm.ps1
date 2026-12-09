@@ -155,7 +155,8 @@ $elevBase = Join-Path $Dir 'elev-base'
 New-Item -ItemType Directory -Force -Path $elevBase | Out-Null
 $ps = Get-PowerShellPath
 "elevated-powershell-found-by-full-path=" + ([bool]$ps -and [IO.Path]::IsPathRooted($ps))
-$elevArgs = Get-ElevatedSwitchOnArguments $stub $elevBase
+$elevLogs = Join-Path $Dir 'elev-logs'
+$elevArgs = Get-ElevatedSwitchOnArguments $stub $elevBase $elevLogs
 "elevated-arguments-encoded=" + ($elevArgs -like '-NoProfile * -EncodedCommand *')
 "elevated-arguments-paste-no-path=" + (-not ($elevArgs -like "*$Dir*"))
 function Invoke-FreshEnvironment([string]$Code) {
@@ -186,16 +187,47 @@ $tmpValue = [regex]::Match($envLine, ' TMP=(.*) temp-exists=').Groups[1].Value
 "elevated-temp-tmp-same=" + ($tempValue -ne '' -and $tempValue -eq $tmpValue)
 "elevated-temp-existed-during-call=" + ($envLine -like '*temp-exists=True*')
 "elevated-temp-removed-after=" + (@(Get-ChildItem -LiteralPath $elevBase -Force).Count -eq 0)
+$keptLogs = @(Get-ChildItem -LiteralPath $elevLogs -Filter 'switch-on-*.log' -ErrorAction SilentlyContinue)
+"elevated-failure-keeps-one-log=" + ($keptLogs.Count -eq 1)
+$keptText = if ($keptLogs.Count -eq 1) { Get-Content -LiteralPath $keptLogs[0].FullName -Raw } else { '' }
+"elevated-failure-log-says-code=" + ($keptText -like '*wsl.exe exited with code 5*')
+$logAcl = Get-Acl -LiteralPath $elevLogs
+"elevated-log-folder-protected=" + $logAcl.AreAccessRulesProtected + " rules=" + $logAcl.Access.Count
+Remove-Item -LiteralPath $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
 "elevated-zero-exit=" + (Invoke-FreshEnvironment '0')
+"elevated-success-keeps-nothing=" + (@(Get-ChildItem -LiteralPath $elevLogs -ErrorAction SilentlyContinue).Count -eq 0)
+"elevated-wsl-code-in-90-range=" + (Invoke-FreshEnvironment '91')
+Remove-Item -LiteralPath $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
 # a base folder that cannot be used gives code 90 and does not call wsl.exe
 Reset-Log
 $fileAsBase = Join-Path $Dir 'base-is-a-file'
 Set-Content -LiteralPath $fileAsBase -Value 'x'
-$elevArgs = Get-ElevatedSwitchOnArguments $stub $fileAsBase
+$elevArgs = Get-ElevatedSwitchOnArguments $stub $fileAsBase $elevLogs
 $elevBad = Invoke-FreshEnvironment '0'
 "elevated-unusable-base-code=" + $elevBad
+"elevated-unusable-base-keeps-a-log=" + (@(Get-ChildItem -LiteralPath $elevLogs -Filter 'switch-on-*.log' -ErrorAction SilentlyContinue).Count -eq 1)
+# a wsl.exe that is not there gives code 91
+Remove-Item -LiteralPath $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
+$elevArgs = Get-ElevatedSwitchOnArguments (Join-Path $Dir 'stubs\no-such-wsl.exe') $elevBase $elevLogs
+"elevated-missing-wsl-code=" + (Invoke-FreshEnvironment '0')
+# a log folder that cannot be made (a file is there) gives code 92 when the step failed
+Remove-Item -LiteralPath $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
+Set-Content -LiteralPath $elevLogs -Value 'x'
+$elevArgs = Get-ElevatedSwitchOnArguments $stub $elevBase $elevLogs
+"elevated-log-cannot-be-kept-code=" + (Invoke-FreshEnvironment '7')
+Remove-Item -LiteralPath $elevLogs -Force -ErrorAction SilentlyContinue
+# test-only values given to a really elevated script are refused unless the stand-in folder has the marker
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$unmarked = Join-Path $Dir 'unmarked'; New-Item -ItemType Directory -Force -Path $unmarked | Out-Null
+Copy-Item -LiteralPath $stub -Destination (Join-Path $unmarked 'wsl.exe')
+$elevArgs = Get-ElevatedSwitchOnArguments (Join-Path $unmarked 'wsl.exe') $elevBase $elevLogs
+$unmarkedCode = Invoke-FreshEnvironment '0'
+"elevated-unmarked-test-values=" + $(if ($isAdmin) { [string]($unmarkedCode -eq 90) } else { 'skipped-not-elevated' })
+Remove-Item -LiteralPath $unmarked, $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
+# the plain words for each code
+foreach ($c in 90, 91, 92, 99, 1) { "failure-text-$c=" + (Get-SwitchOnFailureText $c) }
 "elevated-unusable-base-wsl-not-called=" + (-not (Test-Path -LiteralPath $log) -or -not (@(Get-Content -LiteralPath $log) -contains 'wsl[--install][--no-distribution]'))
-Remove-Item -LiteralPath $elevBase, $fileAsBase -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $elevBase, $fileAsBase, $elevLogs -Recurse -Force -ErrorAction SilentlyContinue
 # in test mode nothing can be elevated, whatever else is set
 "elevated-refused-in-test-mode=" + [string](Msg { Start-Program $stub 'x' 'elevated' })
 
@@ -249,12 +281,31 @@ Save-SwitchOnProcess $pr
 "switch-on-running-same-process-alive=" + (Test-SwitchOnRunning)
 $script:elev = 0
 "switch-on-running-run-says=" + (Run-Feature) + " elevated=" + $script:elev
-Save-Value 'switch-on-process' ((Get-Saved)['switch-on-process'] -replace '\|\d+$', '|1')
-"switch-on-running-other-start-time-not-ours=" + (Test-SwitchOnRunning)
+Save-Value 'switch-on-process' ((Get-Saved)['switch-on-process'] -replace '^(\d+)\|\d+', '$1|1')
+"switch-on-running-other-start-time-not-ours=" + (Test-SwitchOnRunning) + " record-dropped=" + (-not (Get-Saved)['switch-on-process'])
+Save-SwitchOnProcess $pr
+$script:boot = 'cim:2026-09-01T10:00:00.0000000Z'
+"switch-on-running-other-boot=" + (Test-SwitchOnRunning) + " record-dropped=" + (-not (Get-Saved)['switch-on-process'])
+$script:boot = 'cim:2026-01-01T10:00:00.0000000Z'
+# a start time that cannot be read: trusted only by process name, and only for an hour
+$fresh = (Get-Date).ToUniversalTime().Ticks
+Save-Value 'switch-on-process' ("{0}|{1}|0|{2}|{3}" -f $pr.Id, $fresh, $fresh, $script:boot)
+$script:SwitchOnProcessName = 'wsl'
+"switch-on-unreadable-start-same-name-recent=" + (Test-SwitchOnRunning)
+$script:SwitchOnProcessName = 'powershell'
+"switch-on-unreadable-start-other-name=" + (Test-SwitchOnRunning)
+$script:SwitchOnProcessName = 'wsl'
+$old = (Get-Date).ToUniversalTime().AddMinutes(-61).Ticks
+Save-Value 'switch-on-process' ("{0}|{1}|0|{2}|{3}" -f $pr.Id, $fresh, $old, $script:boot)
+$script:said = @()
+function Say([string]$Text) { $script:said += $Text }
+"switch-on-unreadable-start-old-record=" + (Test-SwitchOnRunning) + " dropped=" + (-not (Get-Saved)['switch-on-process']) + " said=" + [bool]($script:said | Where-Object { $_ -like '*dropped*' })
+${function:Say} = $origSay
+$script:SwitchOnProcessName = 'powershell'
 Save-SwitchOnProcess $pr
 try { $pr.Kill() } catch { }
 $null = $pr.WaitForExit(6000)
-"switch-on-running-after-exit=" + (Test-SwitchOnRunning)
+"switch-on-running-after-exit=" + (Test-SwitchOnRunning) + " record-dropped=" + (-not (Get-Saved)['switch-on-process'])
 Remove-Item Env:SOA_STUB_SLEEP
 Save-Value 'switch-on-process' 'garbage'
 "switch-on-running-garbage-value=" + (Test-SwitchOnRunning)

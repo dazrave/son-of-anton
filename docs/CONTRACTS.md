@@ -912,7 +912,21 @@ Acceptance cases:
     The process number and start time of the elevated step are saved as
     `switch-on-process` in the state file; a later run that finds that same process
     alive says "Windows is still switching WSL on: wait for it to finish" and starts
-    nothing.
+    nothing; the record also holds the boot stamp and the time it was saved, so a
+    record from another start of Windows is dropped, and when the start time of the
+    elevated process cannot be read the record is trusted for 60 minutes and then
+    dropped with a plain line. (h) The elevated script waits for `wsl.exe` itself
+    (not for its children). On a failure it keeps what Windows said in
+    `%ProgramData%\SonOfAnton-logs\switch-on-<time>.log` (a folder the elevated side
+    makes in one call for SYSTEM and administrators only; if it already exists it must
+    be protected, not a link and owned by administrators or SYSTEM) and exits with its
+    own code: wsl.exe's, 90 (no safe working folder), 91 (wsl.exe not found or not
+    started), 92 (the record could not be kept), 99 (wsl.exe itself gave 90 to 92).
+    Setup prints plain words for each and where an administrator can read the file; a
+    good run keeps nothing. Test-only values (another wsl.exe, base folder or log
+    folder) are ignored by a really elevated script unless the wsl.exe folder holds
+    `soa-test-stubs.marker`. The Windows feature query has a 15 second limit; a
+    timeout or error means "cannot tell".
 
 ### Lane 2f: how your AI talks (A16)
 

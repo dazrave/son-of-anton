@@ -91,10 +91,12 @@ assert_eq "$(printf '%s\n' "$OUTSIDE" | grep -vE '^[[:space:]]*#' | grep -cE '(^
 t_case 'the elevated step: a fixed script run by an elevated PowerShell by full path, which makes its own temp folder in one call, every time'
 EL="$(sed -n '/^function Get-ElevatedSwitchOnScript/,/^'"'"'@$/p' "$PS1")"
 assert_contains "$EL" "return @'"
-for tok in 'CreateDirectory($folder, $sec)' 'SetAccessRuleProtection($true, $false)' "'S-1-5-18'" "'S-1-5-32-544'" '$env:TEMP = $folder' '$env:TMP = $folder' '--install --no-distribution' 'ReparsePoint' 'Remove-Item -LiteralPath $folder' 'exit $code' 'AreAccessRulesProtected'; do
+for tok in 'CreateDirectory($folder, (New-ProtectedSecurity))' '$p.WaitForExit()' '$null = $p.Handle' 'soa-test-stubs.marker' 'SonOfAnton-logs' 'IsInRole' 'wsl-install-logs.txt' 'SetAccessRuleProtection($true, $false)' "'S-1-5-18'" "'S-1-5-32-544'" '$env:TEMP = $folder' '$env:TMP = $folder' '--install --no-distribution' 'ReparsePoint' 'Remove-Item -LiteralPath $folder' 'exit $code' 'AreAccessRulesProtected'; do
     assert_contains "$EL" "$tok"
 done
 assert_not_contains "$EL" '$script:'
+assert_not_contains "$EL" '-Wait'
+assert_contains "$CODE" '-OperationTimeoutSec 15'
 assert_contains "$(sed -n '/^function Get-ElevatedSwitchOnArguments/,/^}/p' "$PS1")" '-EncodedCommand'
 assert_contains "$(sed -n '/^function Start-ElevatedWsl/,/^}/p' "$PS1")" "'elevated'"
 assert_not_contains "$CODE" 'Invoke-WithSafeTemp { Start-ElevatedWsl }'
@@ -289,6 +291,13 @@ assert_contains "$vm" 'elevated-powershell-found-by-full-path=True'; assert_cont
 assert_contains "$vm" 'elevated-exit-code-passed-on=5'; assert_contains "$vm" 'elevated-wsl-called-with=True'; assert_contains "$vm" 'elevated-temp-is-its-own-folder=True'
 assert_contains "$vm" 'elevated-temp-no-space=True'; assert_contains "$vm" 'elevated-temp-tmp-same=True'; assert_contains "$vm" 'elevated-temp-existed-during-call=True'
 assert_contains "$vm" 'elevated-temp-removed-after=True'; assert_contains "$vm" 'elevated-zero-exit=0'
+t_case 'a failed switch-on keeps what Windows said in an administrator-only folder (one log, protected folder); a good one keeps nothing; each failure has its own code and plain words'
+assert_contains "$vm" 'elevated-failure-keeps-one-log=True'; assert_contains "$vm" 'elevated-failure-log-says-code=True'; assert_contains "$vm" 'elevated-log-folder-protected=True rules=2'
+assert_contains "$vm" 'elevated-success-keeps-nothing=True'; assert_contains "$vm" 'elevated-wsl-code-in-90-range=99'
+assert_contains "$vm" 'elevated-unusable-base-keeps-a-log=True'; assert_contains "$vm" 'elevated-missing-wsl-code=91'; assert_contains "$vm" 'elevated-log-cannot-be-kept-code=92'
+assert_not_contains "$vm" 'elevated-unmarked-test-values=False'
+assert_contains "$vm" 'failure-text-90=Windows would not let setup make a safe working folder'; assert_contains "$vm" 'failure-text-91=Setup could not start wsl.exe'
+assert_contains "$vm" 'failure-text-92=Switching on WSL did not work, and setup could not keep the record'; assert_contains "$vm" 'failure-text-1=Switching on WSL did not work (wsl.exe exited with code 1). An administrator can read what Windows said in the newest switch-on file in '
 t_case 'the elevated step that cannot make its folder safely gives code 90 and never calls wsl.exe; in test mode nothing can be elevated'
 assert_contains "$vm" 'elevated-unusable-base-code=90'; assert_contains "$vm" 'elevated-unusable-base-wsl-not-called=True'
 assert_contains "$vm" 'elevated-refused-in-test-mode=TEST MODE: refusing to elevate anything.'
@@ -304,6 +313,9 @@ t_case 'the switch-on waits up to 60 minutes and says it is still working; a swi
 assert_contains "$vm" 'still-working-line-said=True'; assert_contains "$vm" 'still-working-limit-message=Windows is taking too long to switch WSL on (more than 1 minute)'
 assert_contains "$vm" 'switch-on-limit-minutes=60'; assert_contains "$vm" 'switch-on-running-nothing-saved=False'; assert_contains "$vm" 'switch-on-running-same-process-alive=True'
 assert_contains "$vm" 'switch-on-running-run-says=STOP: Windows is still switching WSL on: wait for it to finish, then run this again. elevated=0'
+assert_contains "$vm" 'switch-on-running-other-start-time-not-ours=False record-dropped=True'; assert_contains "$vm" 'switch-on-running-other-boot=False record-dropped=True'
+assert_contains "$vm" 'switch-on-unreadable-start-same-name-recent=True'; assert_contains "$vm" 'switch-on-unreadable-start-other-name=False'
+assert_contains "$vm" 'switch-on-unreadable-start-old-record=False dropped=True said=True'
 assert_contains "$vm" 'switch-on-running-other-start-time-not-ours=False'; assert_contains "$vm" 'switch-on-running-after-exit=False'; assert_contains "$vm" 'switch-on-running-garbage-value=False'
 [ "$T_FAIL" -gt "$vm_fail0" ] && { echo '--- full output of the vm harness (a check above failed) ---'; printf '%s\n' "$vm"; echo '--- end ---'; }
 be="$(runps batexit.ps1 -Bat "$winwork\\Setup-Windows.bat")"
