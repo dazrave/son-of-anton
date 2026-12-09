@@ -286,6 +286,17 @@ t_case 'N3: a file beside that went missing before the finish is written back an
 assert_eq "$T_RC|$(git -C "$BA" show "HEAD:notes/topics/pic (from GitHub, $day).dat" | od -An -c | tr -d ' ')" '0|\0B2'
 assert_eq "$(git -C "$BA" log --diff-filter=D --format=%h -- "notes/topics/pic (from GitHub, $day).dat" | grep -c .)" 0
 
+# (d) a change lined up earlier, then the file put back as saved: nothing left
+new_world
+confirm_place a
+printf 'lined up\n' >>"$BA/notes/daily/a.md"
+git -C "$BA" add notes/daily/a.md
+git -C "$BA" show HEAD:notes/daily/a.md >"$BA/notes/daily/a.md"
+ss 'nothing really'
+t_case 'nothing left after lining up: 0, never "could not be saved", no new save'
+assert_eq "$T_RC|$(git -C "$BA" rev-list --count HEAD)|$(git -C "$BA" status --porcelain -- notes/daily/a.md)" "0|$(git -C "$BB" rev-list --count HEAD)|"
+assert_not_contains "$T_OUT" 'could not be saved'
+
 # N11: a kill right after keep-both's first step (git's aside copy NAME~HEAD on disk)
 new_world
 confirm_place a

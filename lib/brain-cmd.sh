@@ -166,7 +166,7 @@ _bsave_review() {
 # index or on disk)? Then there is nothing to save.
 _bsave_nothing_left() {
     local out
-    out="$(brain_git -C "$1" --literal-pathspecs status --porcelain=v1 -z --no-renames --untracked-files=all -- "${BRAIN_SAVE_FILES[@]}" 2>/dev/null)" || return 1
+    out="$(brain_git -C "$1" --literal-pathspecs status --porcelain=v1 --no-renames --untracked-files=all -- "${BRAIN_SAVE_FILES[@]}" 2>/dev/null)" || return 1
     [ -z "$out" ]
 }
 
