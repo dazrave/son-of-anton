@@ -306,14 +306,16 @@ signin_ai_status() {
     if signin_ai_separate "$ai"; then
         dir="$(signin_ai_dir "$set" "$ai")" || { printf 'unproven I could not look at this sign-in folder.\n'; return 0; }
         if provider_has "$ai" signin_status; then
-            line="$(provider_call "$ai" signin_status "$dir" 2>/dev/null | head -n 1)"
+            line="$(provider_call "$ai" signin_status "$dir" 2>/dev/null)"
+            line="${line%%$'\n'*}"
         fi
         case "$line" in
             separate\ ?*|unproven\ ?*|notsep\ ?*) printf '%s\n' "$line" ;;
             *) printf 'unproven Meant to be separate, but nothing was checked for this AI.\n' ;;
         esac
     elif provider_has "$ai" signin_status; then
-        line="$(provider_call "$ai" signin_status '' 2>/dev/null | head -n 1)"
+        line="$(provider_call "$ai" signin_status '' 2>/dev/null)"
+        line="${line%%$'\n'*}"
         case "$line" in shared\ ?*) printf '%s\n' "$line" ;; *) printf 'shared Nothing in this set changes it.\n' ;; esac
     else
         printf 'shared Nothing in this set changes it.\n'

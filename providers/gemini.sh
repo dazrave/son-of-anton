@@ -326,7 +326,8 @@ SOA_GEMINI_CHECKED_VERSION=0.29.5
 # limit: it starts the real tool, which must never hold a screen up.
 _gemini_version() {
     local v
-    v="$(run_limited 5 gemini --version 2>/dev/null | head -n 1)" || return 1
+    v="$(run_limited 5 gemini --version 2>/dev/null)" || return 1
+    v="${v%%$'\n'*}"
     [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && printf '%s\n' "$v"
 }
 prov_gemini_signin_status() {

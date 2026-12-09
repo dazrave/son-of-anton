@@ -221,11 +221,29 @@ _opinion_save_wait() {
     printf '%s\n' "$left"
 }
 
+# While THIS AI is being updated by a live updater, wait for it (the same wait
+# and the same plain line as a chat start), but only as long as the one time
+# limit allows: the second AI still needs its minimum afterwards. Nothing is
+# started or recorded when it is still updating.
+_opinion_update_wait() {
+    local room secs label
+    _update_marker_live "$OP_AI" || return 0
+    secs="$(update_wait_secs)"
+    room="$(_opinion_wait_for "$secs")"
+    if [ "$room" -lt 5 ]; then
+        label="$(provider_call "$OP_AI" label 2>/dev/null)" || label="$OP_AI"
+        printf '%s is still being updated. Try again in a minute, or pick another AI.\n' "$label" >&2
+        return 1
+    fi
+    SOA_UPDATE_WAIT="$room" update_wait_for "$OP_AI"
+}
+
 _opinion_locked() {
     local started entry rc remaining
     if [ "$(_opinion_left)" -lt "$SOA_OPINION_MIN_RUN" ]; then
         return 76
     fi
+    _opinion_update_wait || return 74
     _opinion_with_lock brain "$(_opinion_wait_for "$SOA_BRAIN_LOCK_WAIT")" _opinion_prepare
     rc=$?
     case "$rc" in

@@ -39,7 +39,7 @@ run_with_everything() { # run_with_everything AI [extra VAR=value ...]
     rm -f "$T_TMP/seen.$ai" "$T_TMP/envseen.$ai" "$T_TMP/launcher.env"
     (
         for v in $ALL; do export "$v=value-of-$v"; done
-        for v in "$@"; do export "$v"; done
+        for v in "$@"; do export "${v?}"; done
         env | sort >"$T_TMP/launcher.env"
         _chat_go new "$ai" '' "$ID1" hi >/dev/null 2>&1
     )

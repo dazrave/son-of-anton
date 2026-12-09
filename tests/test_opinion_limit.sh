@@ -216,6 +216,22 @@ assert_rc "$rc" 0
 # Only the helpers this test made are stopped, by their own pids.
 [ -s "$T_TMP/stray.pid" ] && kill "$(cat "$T_TMP/stray.pid")" 2>/dev/null
 
+# ---- N-1: the launcher's own helper flag does not reach the second AI --------------------
+t_stub codex <<EOS
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
+case "\${1:-}" in --version) echo 9.9.9; exit 0 ;; esac
+printf '%s\n' "\${SOA_LIMITED_REAP-unset}" >"$T_TMP/reap.seen"
+cat >/dev/null
+echo 'the answer'
+EOS
+rm -f "$T_TMP/reap.seen"
+out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
+t_case 'N-1: the answer came back'
+assert_rc "$rc" 0
+t_case 'N-1: the second AI never saw SOA_LIMITED_REAP'
+assert_eq "$(cat "$T_TMP/reap.seen" 2>/dev/null)" 'unset'
+
 rm -f "$(history_file)"
 # ---- S8: a signal during a wait acts within about a second --------------------------------
 stuck_probe_codex() {

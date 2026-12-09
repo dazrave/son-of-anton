@@ -52,6 +52,35 @@ t_case 'locks: no other state lock (history, config, second, ...) is held either
 assert_eq "$(grep -vc '^SCRATCH' "$T_TMP/locks.held")" '0'
 echo "# locks held while the AI ran: $(tr '\n' ' ' <"$T_TMP/locks.held")"
 
+# ---- a left-over of the AI, in its own session, holds no launcher lock -------------------
+t_stub claude <<EOS
+#!/usr/bin/env bash
+setsid sleep 300 </dev/null >/dev/null 2>&1 &
+echo "\$!" >"$T_TMP/leftover.pid"
+exit 0
+EOS
+rm -f "$T_TMP/leftover.pid"
+start_chat >/dev/null 2>&1
+t_wait_for test -s "$T_TMP/leftover.pid"
+leftover="$(cat "$T_TMP/leftover.pid")"
+t_case 'left-over: the AI left a process of its own running after the chat ended'
+kill -0 "$leftover" 2>/dev/null && t_ok || t_bad 'it is not there'
+held=0
+for f in /proc/"$leftover"/fd/*; do
+    target="$(readlink "$f" 2>/dev/null)" || continue
+    case "$target" in "$(state_dir)"/*|"$HOME"/.cache/son-of-anton/*) held=$((held + 1)) ;; esac
+done
+t_case 'left-over: it holds no descriptor into the launcher state or locks folders'
+assert_eq "$held" '0'
+t_case 'left-over: so the chat locks are free at once'
+free=1
+for f in "$(state_dir)"/locks/*.lock "$HOME"/.cache/son-of-anton/scratch/.locks/*.lock; do
+    [ -e "$f" ] || continue
+    ( exec 9>>"$f"; flock -n -x 9 ) || free=0
+done
+assert_eq "$free" '1'
+kill "$leftover" 2>/dev/null
+
 # ---- Ctrl-C reaches the AI, not the launcher -------------------------------------------------
 t_stub claude <<EOS
 #!/usr/bin/env bash

@@ -109,8 +109,10 @@ ai_active_in() {
 # keyboard; on time-out the whole group gets TERM, then KILL after 2 s.
 # Returns the command's status, or 124 when the time ran out.
 run_limited() {
-    local secs="$1" pid watcher rc flag had_m=0
+    local secs="$1" pid watcher rc flag had_m=0 reap="${SOA_LIMITED_REAP:-}"
     shift
+    # The flag is for this helper only: the command must not inherit it.
+    unset SOA_LIMITED_REAP
     flag="$(mktemp)" && rm -f "$flag"
     [[ "$-" == *m* ]] && had_m=1
     set -m
@@ -129,7 +131,7 @@ run_limited() {
         _stop_watcher "$watcher"
         # The command ended by itself. When asked to (SOA_LIMITED_REAP=1), stop
         # whatever it left running in its group, so nothing keeps a lock open.
-        [ "${SOA_LIMITED_REAP:-}" != 1 ] || _kill_group_if_gone "$pid"
+        [ "$reap" != 1 ] || _kill_group_if_gone "$pid"
     fi
     rm -f "$flag"
     SOA_LIMITED_PID='' SOA_LIMITED_WATCHER=''
