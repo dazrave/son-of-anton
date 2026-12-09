@@ -97,7 +97,7 @@ Your Windows user name can have spaces, accents or symbols in it. That is meant 
 
 ### On Linux
 
-The installer is tested on these systems (in fresh test copies on GitHub's own machines, not on real computers): Debian 12, Ubuntu 22.04, Ubuntu 24.04, Fedora (the current release), openSUSE Tumbleweed and Arch Linux. On Debian and Fedora it is also tested for a person who has no `sudo` (the tool that asks for administrator rights): it says so plainly and changes nothing. On a system with none of the program installers it knows (`apt`, `dnf`, `zypper`, `pacman`; Alpine, for example) it stops and says it could not find one, and changes nothing. Other Linux systems that use one of those should work, but have not been tried.
+The installer has been tested on these systems, in fresh test copies on GitHub's own machines rather than on real computers: Debian 12, Ubuntu 22.04, Ubuntu 24.04, Fedora (the current release), openSUSE Tumbleweed and Arch Linux. The last of those runs was a little before this release, and the small installer fixes made since then have not been run there yet. On Debian and Fedora it is also tested for a person who has no `sudo` (the tool that asks for administrator rights): it says so plainly and changes nothing. On a system with none of the program installers it knows (`apt`, `dnf`, `zypper`, `pacman`; Alpine, for example) it stops and says it could not find one, and changes nothing. Other Linux systems that use one of those should work, but have not been tried.
 
 **Step 1. Open a terminal.**
 Press `Ctrl+Alt+T`, or find "Terminal" in your apps.
@@ -558,7 +558,7 @@ These are the limits of version 0.1.0. Most are explained in the sections above.
 **The rest.**
 
 - **A Mac has not been tested at all.** The Mac steps are meant to work, but nobody has tried them on a Mac yet. On a Mac no test folders are made or cleared, and no shortcut is made.
-- **Linux systems.** The installer is tested in fresh test copies of Debian 12, Ubuntu 22.04 and 24.04, Fedora, openSUSE Tumbleweed and Arch Linux, not on real computers. It does not work on systems without `apt`, `dnf`, `zypper` or `pacman`, such as Alpine.
+- **Linux systems.** The installer was tested in fresh test copies of Debian 12, Ubuntu 22.04 and 24.04, Fedora, openSUSE Tumbleweed and Arch Linux, not on real computers. The last of those runs was a little before this release, so the final 0.1.0 installer has not been run there. It does not work on systems without `apt`, `dnf`, `zypper` or `pacman`, such as Alpine.
 - **Node.** Gemini needs Node 20 or newer and Codex needs Node 16 or newer. The Node that some systems offer is older, and then you get a newer one yourself.
 - **More than one brain.** AI sign-ins, saved keys, GitHub sign-in, Careful mode and the tidy-up settings are per computer, not per brain.
 - **Sign-in sets** cannot be made or chosen yet: there is no menu or command for them. Without a set, programs you start get your terminal settings as they are. Where a set is used, keeping sign-ins apart is not proven for every AI: see [Sign-in sets](#sign-in-sets-advanced-not-in-the-menu-yet).

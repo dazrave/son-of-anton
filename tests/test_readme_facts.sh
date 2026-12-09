@@ -678,7 +678,7 @@ download_ok() {
     has_all "$body" 'checks the download before it runs anything' 'never half-installs Son of Anton' \
         'or it says the file looks cut off, run the line again' \
         'It downloads the setup and checks it before running it' 'you see `Setup could not start` and nothing is changed' || return 1
-    ! grep -qiE 'checks (it|that it|that the file|the file) is complete|checked for completeness|arrived whole|checks it is whole' <<<"$body"
+    ! grep -qiE '(checks?|checked|makes sure|confirms?)[^.]{0,40}\b(complete|completeness|whole)\b|arrived whole' <<<"$body"
 }
 t_case 'README: what it says about the downloads is accurate (one validator)'
 download_ok "$text" && t_ok || t_bad 'README download wording differs'
@@ -693,6 +693,8 @@ mut="${text/or it says the file looks cut off, run the line again/it always stop
 [ "$mut" != "$text" ] && ! download_ok "$mut" && t_ok || t_bad 'not caught'
 t_case 'README drift: "checked for completeness" anywhere is caught'
 ! download_ok "$text"$'\n''The download is checked for completeness.' && t_ok || t_bad 'not caught'
+t_case 'README drift: "checks the download is complete" anywhere is caught'
+! download_ok "$text"$'\n''It also checks the download is complete.' && ! download_ok "$text"$'\n''It makes sure the download is complete.' && t_ok || t_bad 'not caught'
 
 # The shortcut label is the brain's name, not the assistant's: run the real step.
 shortcut_label_check() {   # prints the Name= line of the shortcut the real step makes
