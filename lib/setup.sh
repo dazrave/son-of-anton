@@ -30,7 +30,7 @@ setup_wizard_ai_step() {
     setup_ai_first_run
 }
 
-# 0 = every step was shown; 1 = stopped because input ended on step one.
+# 0 = every step was shown; 1 = stopped because input ended on any step.
 setup_wizard() {
     local i=0 total="${#SOA_WIZARD_STEPS[@]}" fn label rc
     ui_say 'Welcome. A few quick steps and you are ready.'
@@ -41,11 +41,13 @@ setup_wizard() {
         UI_EOF=0
         "$fn"
         rc=$?
+        # Input that has ended stops setup at any step: never "All set.", never marked done.
+        if [ "$UI_EOF" = 1 ]; then
+            ui_note 'Setup was stopped before it finished.'
+            return 1
+        fi
         if [ "$rc" -eq "$SOA_BACK" ]; then
-            if [ "$i" -gt 0 ]; then i=$((i - 1)); elif [ "$UI_EOF" = 1 ]; then
-                ui_note 'Setup was stopped before it finished.'
-                return 1
-            fi
+            [ "$i" -gt 0 ] && i=$((i - 1))
             continue
         fi
         [ "$rc" -ne 0 ] && ui_note 'Skipped for now. You can do this later in Settings.'
@@ -226,15 +228,29 @@ settings_phone_remote() {
 }
 
 settings_update_now() {
-    local rc
+    local rc old_id num
+    old_id="$(soa_version)"
     ui_say 'Checking for a newer launcher...'
     selfupdate_launcher
     rc=$?
     if [ "$rc" -eq "$SOA_UPDATE_RESTART" ]; then
-        ui_tick 'The launcher was updated. It will use the new version next time you open it.'
+        soa_update_whats_new "$old_id" || ui_tick 'The launcher was updated.'
     else
-        ui_tick 'Launcher check finished.'
+        num="$(soa_version_number)"
+        [ "$num" = unknown ] || ui_tick "You have version $num."
+        if [ "$SOA_UPDATE_STATE" = current ]; then ui_tick 'That is the newest version.'
+        else ui_tick 'Launcher check finished.'; fi
     fi
     ui_say 'Updating your AIs...'
     tools_update_now
+    [ "$rc" -eq "$SOA_UPDATE_RESTART" ] || return 0
+    # The menu is still running the old code, so it must not carry on beside
+    # the new files. It restarts into the new version, the same way start-up
+    # does. Without a way to restart it says so and ends, offering nothing more.
+    if declare -p SOA_ORIGINAL_ARGS >/dev/null 2>&1 && [ -x "$SOA_ROOT/bin/soa" ]; then
+        ui_note 'Restarting into the new version...'
+        exec "$SOA_ROOT/bin/soa" "${SOA_ORIGINAL_ARGS[@]}"
+    fi
+    ui_warn "Close and open $(soa_name) to finish the update."
+    exit 0
 }

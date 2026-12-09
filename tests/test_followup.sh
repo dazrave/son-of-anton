@@ -14,9 +14,15 @@ t_case 'help lists --setup-only'
 t_run_keys '' --help
 assert_contains "$T_OUT" '--setup-only'
 
+# Every wizard step answered (none reads input), so the run can complete; end of
+# input now stops the wizard at any step (see test_setup_eof.sh).
+cat >"$T_TMP/complete.sh" <<EOS
+source "$TESTS_DIR/fixtures/lanes.sh"
+for _s in "\${SOA_WIZARD_STEPS[@]}"; do eval "\${_s%%|*}() { return 0; }"; done
+EOS
 t_case 'setup-only runs the wizard and skips the menu'
 rm -f "$cfg"
-t_run_keys '' --setup-only
+SOA_EXTRA_LIB="$T_TMP/complete.sh" t_run_keys '' --setup-only
 case "$T_OUT" in *'All set.'*) case "$T_OUT" in *'What would you like to do?'*) t_bad 'menu shown' ;; *) t_ok ;; esac ;; *) t_bad "no wizard: $T_OUT" ;; esac
 
 t_case 'setup-only exits 0 when setup completed'

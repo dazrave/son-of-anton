@@ -135,7 +135,9 @@ _grok_config_has_key() {
     # the plain name appearing, and strings are not decoded here, so any such
     # line is "cannot tell" and counts as competing.
     case "$live" in *'\u'*|*'\U'*) return 0 ;; esac
-    printf '%s\n' "$live" | grep -Eq '(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*='
+    # A here-string, not "printf | grep -q": under pipefail a big $live and an early
+    # match would read as a broken pipe.
+    grep -Eq '(^|[^A-Za-z0-9_])["'"'"']?(api_key|env_key)["'"'"']?[[:space:]]*=' <<<"$live"
 
 }
 

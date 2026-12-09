@@ -74,15 +74,237 @@ _brief_scratch() {
     else printf '%s\n' '- There is no test folder for this chat. Ask the person before making test copies anywhere.'; fi
 }
 
+_chat_unrecord_locked() {
+    local file tmp
+    file="$(history_file)"
+    [ -f "$file" ] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    if SOA_H_ENTRY="$1" awk -F '\t' '$1 != ENVIRON["SOA_H_ENTRY"]' "$file" >"$tmp"; then mv -f "$tmp" "$file"
+    else rm -f "$tmp"; return 1; fi
+}
+
+# _chat_unrecord ENTRY_ID: take back a history line for a chat that never
+# started, so Carry on cannot offer a chat that never existed. Does nothing for
+# an empty id.
+_chat_unrecord() {
+    [ -n "$1" ] || return 0
+    soa_with_lock history 10 _chat_unrecord_locked "$1"
+}
+
+# ---- an AI update in flight -------------------------------------------------
+# The background update replaces an AI's files, and a chat started with that
+# very AI in those seconds could fail half way. So the updater writes a small
+# marker (state folder, file "updating": AI id, the updater's pid and its start
+# time) just before each AI's update and removes it straight after, and a chat
+# start waits only while ITS OWN AI is the one named there by a live updater. A
+# marker whose pid is gone, or whose pid now belongs to another process, is
+# ignored. The `tools` lock is never consulted.
+
+_update_marker() { printf '%s/updating\n' "$(state_dir)"; }
+
+# _proc_start PID: something that changes when a pid is reused (start time).
+_proc_start() {
+    local stat rest
+    local -a f=()
+    [[ "$1" =~ ^[0-9]+$ ]] || return 1
+    if [ -r "/proc/$1/stat" ]; then
+        stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+        rest="${stat##*) }"
+        read -r -a f <<<"$rest"
+        [ -n "${f[19]:-}" ] || return 1
+        printf '%s\n' "${f[19]}"
+        return 0
+    fi
+    stat="$(ps -o lstart= -p "$1" 2>/dev/null)" || return 1
+    stat="${stat%%$'\n'*}"
+    [ -n "$stat" ] || return 1
+    printf '%s\n' "$stat"
+}
+
+# update_mark_set AI [PID]: the marker names the process that is doing the
+# replacing: PID (default: this process). The updater first names itself, then
+# the process that runs the AI's update, so the marker stays true for exactly
+# as long as that process lives, even if the updater is stopped part way.
+update_mark_set() {
+    local file tmp start owner="${2:-$BASHPID}" me="$BASHPID"
+    file="$(_update_marker)"
+    start="$(_proc_start "$owner")" || start=''
+    tmp="$file.$me"
+    mkdir -p "$(state_dir)" || return 1
+    printf '%s\t%s\t%s\n' "$1" "$owner" "$start" >"$tmp" && mv -f "$tmp" "$file"
+}
+
+# update_mark_clear [PID]: removes the marker when it names PID (default: this
+# process). A marker of a process that is still replacing files is never removed
+# by anyone else.
+update_mark_clear() {
+    local file ai pid me="${1:-$BASHPID}"
+    file="$(_update_marker)"
+    [ -f "$file" ] || return 0
+    IFS=$'\t' read -r ai pid _ <"$file"
+    [ "$pid" = "$me" ] && rm -f "$file"
+    return 0
+}
+
+# _update_marker_live AI: 0 when a live updater is replacing exactly AI right now.
+_update_marker_live() {
+    local file ai pid start
+    file="$(_update_marker)"
+    [ -f "$file" ] || return 1
+    IFS=$'\t' read -r ai pid start <"$file"
+    [ "$ai" = "$1" ] && slug_ok "$ai" && [[ "$pid" =~ ^[0-9]+$ ]] && [ -n "$start" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ "$(_proc_start "$pid")" = "$start" ]
+}
+
+# update_wait_secs: the longest a start waits for an update: SOA_UPDATE_WAIT when
+# it is a plain whole number of 5 to 900 (checked by pattern before any
+# arithmetic), else 180.
+update_wait_secs() {
+    local v="${SOA_UPDATE_WAIT:-}"
+    if [[ "$v" =~ ^[0-9]{1,3}$ ]] && [ $((10#$v)) -ge 5 ] && [ $((10#$v)) -le 900 ]; then
+        printf '%s\n' "$((10#$v))"
+    else
+        printf '180\n'
+    fi
+}
+
+# update_wait_for AI: wait while AI itself is being updated (and only then).
+# One line when it has to wait. Status 1, with a plain line, when the update is
+# still running after update_wait_secs; the caller then starts nothing.
+update_wait_for() {
+    local ai="$1" label deadline
+    _update_marker_live "$ai" || return 0
+    label="$(provider_call "$ai" label 2>/dev/null)" || label="$ai"
+    deadline=$((SECONDS + $(update_wait_secs)))
+    ui_say "Updating $label, one moment..."
+    while _update_marker_live "$ai"; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            ui_warn "$label is still being updated. Try again in a minute, or pick another AI."
+            return 1
+        fi
+        sleep 1
+    done
+    return 0
+}
+
+# _update_run_marked AI: run AI's update in its own process group, bounded to
+# 300 s like run_limited, with the marker naming THAT process (its pid and start
+# time). If the updater is stopped (window closed, TERM) the update goes on in
+# its own group, and the marker stays true until that process ends, after which
+# it is ignored as dead: a live update is never left unmarked.
+_update_run_marked() {
+    local id="$1" pid watcher rc had_m=0
+    update_mark_set "$id"
+    [[ "$-" == *m* ]] && had_m=1
+    set -m
+    ( provider_call "$id" update ) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    [ "$had_m" = 1 ] || set +m
+    update_mark_set "$id" "$pid"
+    # The watcher ends with the update (so a stopped updater leaves nothing
+    # behind, and the `tools` lock is let go when the update ends), or stops it
+    # after 300 s.
+    ( exec 2>/dev/null; for _ in $(seq 3000); do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.1; done; _kill_group "$pid" ) &
+    watcher=$!
+    { wait "$pid"; rc=$?; } 2>/dev/null
+    pkill -P "$watcher" 2>/dev/null
+    { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+    update_mark_clear "$pid"
+    return "$rc"
+}
+
+# The AI updates, one AI at a time, each with the marker around it. Used by the
+# background update at launch and by Settings, "Update now", under lock `tools`.
+_tools_update_each_marked() {
+    local id label
+    mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
+    while IFS= read -r id; do
+        [ -n "$id" ] || continue
+        label="$(provider_call "$id" label)"
+        if _update_run_marked "$id"; then
+            ui_tick "$label is up to date."
+        else
+            ui_warn "$label could not update just now. It will try again tomorrow."
+        fi
+    done < <(providers_installed)
+    return 0
+}
+
+# ---- starting a chat --------------------------------------------------------
+
+# _chat_can_start AI: the two things that would stop the start before the AI
+# runs, looked at BEFORE anything is recorded: the working folder can be made,
+# and the AI program is there.
+_chat_can_start() {
+    mkdir -p "$SOA_CMD_CWD" 2>/dev/null || { ui_warn "Could not open the folder $SOA_CMD_CWD"; return 1; }
+    command -v "${SOA_CMD[0]}" >/dev/null 2>&1 || {
+        ui_warn "$(provider_call "$1" label) is not on this computer any more. Open Add an AI to put it back."
+        return 1
+    }
+}
+
+# _chat_watch_start BASELINE FLAG: a background watcher (its pid in
+# _CHAT_WATCHER) that makes FLAG once a chat record (state_dir/running) that is
+# not in BASELINE appears, i.e. once the chat's own process got as far as
+# registering itself. It ends by itself: when the flag is made, when this
+# launcher is gone (then it also removes the flag), or after the longest a
+# chat start can take (the brain wait plus 5 s).
+_chat_watch_start() {
+    local parent="$BASHPID" life
+    life="$(_chat_watch_life)"
+    (
+        end=$((SECONDS + life))
+        while [ "$SECONDS" -lt "$end" ]; do
+            kill -0 "$parent" 2>/dev/null || { rm -f "$2"; exit 0; }
+            for f in "$(state_dir)"/running/*; do
+                [ -f "$f" ] || continue
+                case " $1 " in *" ${f##*/} "*) ;; *) : >"$2"; exit 0 ;; esac
+            done
+            sleep 0.2
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    _CHAT_WATCHER=$!
+}
+
+# The brain wait (SOA_BRAIN_LOCK_WAIT, whole number 1 to 600, else 30) plus 5 s.
+_chat_watch_life() {
+    local v="${SOA_BRAIN_LOCK_WAIT:-30}"
+    if [[ "$v" =~ ^[0-9]{1,3}$ ]] && [ $((10#$v)) -ge 1 ] && [ $((10#$v)) -le 600 ]; then printf '%s\n' "$((10#$v + 5))"
+    else printf '35\n'; fi
+}
+
+# _chat_run_recorded ENTRY: session_run, and take the history line back when the
+# chat never started: the brain was busy (75), or the program could not run
+# (126, 127) or Ctrl-C ended it (130, 143) before the chat had registered itself
+# (an AI that ran and itself exits with one of those keeps its line). Status 75
+# = not started (the caller says nothing more), 0 = it ran.
+_chat_run_recorded() {
+    local entry="$1" flag baseline='' f rc me="$BASHPID"
+    flag="$(state_dir)/start-flag.$me"
+    for f in "$(state_dir)"/running/*; do [ -f "$f" ] && baseline+="${f##*/} "; done
+    _chat_watch_start "$baseline" "$flag"
+    session_run
+    rc=$?
+    kill "$_CHAT_WATCHER" 2>/dev/null
+    wait "$_CHAT_WATCHER" 2>/dev/null
+    if [ "$rc" = 75 ] || { [[ "$rc" =~ ^(126|127|130|143)$ ]] && [ ! -e "$flag" ]; }; then
+        _chat_unrecord "$entry"; rm -f "$flag"; return 75
+    fi
+    rm -f "$flag"
+    return 0
+}
+
 # _chat_go ACTION AI MODEL CHAT_ID PROMPT: record, run, summarise.
 _chat_go() {
     local action="$1" ai="$2" model="$3" chat_id="$4" prompt="$5" started entry
     started="$(date +%s)"
     session_build "$action" "$ai" "$model" "$chat_id" "$prompt" || return 1
+    update_wait_for "$ai" || return 0
+    _chat_can_start "$ai" || return 0
     entry="$(history_add "$started" "$ai" '' solo "$chat_id" "$model")" || entry=''
     ui_say "Starting $(provider_call "$ai" label) in your brain..."
-    session_run
-    [ $? -eq 75 ] && return 0
+    _chat_run_recorded "$entry" || return 0
     session_after "$ai" "$entry" "$started" "$chat_id"
 }
 
@@ -195,6 +417,7 @@ chat_older() {
     local -a rows=() items=()
     choose_ai older_chats || return 0
     label="$(provider_call "$SOA_AI" label)"
+    # pipe-ok: process substitution, its status is never read
     mapfile -t rows < <(_chats_list "$SOA_AI" | head -n 35)
     if [ "${#rows[@]}" -eq 0 ]; then
         ui_note "No earlier $label chats in your brain yet."

@@ -57,9 +57,9 @@ fresh_home
 keys '\033' | setup_git_name_step >/dev/null
 rc=$?
 assert_eq "$rc|$(git config --global user.name 2>/dev/null)" '1|'
-t_case 'name: end of input skips without looping'
+t_case 'name: end of input asks the wizard to stop (it is the first step; the wizard says so and exits non-zero)'
 fresh_home
-setup_git_name_step </dev/null >/dev/null; assert_rc $? 1
+setup_git_name_step </dev/null >/dev/null; assert_rc $? "$SOA_BACK"
 t_case 'name: change shows the current value as the Enter default'
 git config --global user.name 'Old Name'
 out="$(keys '\n' | setup_git_name_change)"
