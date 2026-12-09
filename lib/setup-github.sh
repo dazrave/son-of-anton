@@ -236,6 +236,7 @@ _brain_address_ok() {
 _brain_adopt() {
     local dir="$1" name="$2"
     brains_adopt "$dir" "$(_brain_pretty_name "$name")" || return 1
+    brains_mark_linked
     ui_tick "Your brain is linked: $dir"
     brain_check_folders
     return 0
@@ -255,28 +256,202 @@ _brain_new_dest() {
     return 0
 }
 
-# Download SRC (owner/name or an address) into the projects folder.
+# ---- attempts in a gone brain's folder -----------------------------------------
+# An attempt is made in a NEW sibling folder it owns (FOLDER.soa-new.XXXXXX, same
+# parent so the last step is one rename). That folder holds a marker file
+# (soa-attempt, the attempt's random token) and the brain being built in the
+# subfolder "brain". When the build has fully worked the token is also written
+# inside the brain's git folder (.git/soa-attempt) and the SUBFOLDER is renamed
+# to the real path. Nothing at the real path is ever removed or trusted without
+# that token: it is the proof that the folder is ours, never the person's.
+
+# A test can drive the moment just before the rename.
+_brain_before_rename() { :; }
+
+# Never taken from the person's environment: probed here, once.
+_BRAIN_MV_T=
+
+# Does mv here take -T (never treat the target as a folder to move into)?
+_brain_mv_has_T() {
+    [ -n "${_BRAIN_MV_T:-}" ] || { case "$(mv --help 2>&1)" in *' -T,'*) _BRAIN_MV_T=1 ;; *) _BRAIN_MV_T=0 ;; esac; }
+    [ "$_BRAIN_MV_T" = 1 ]
+}
+
+# The token held in DIR/.git/soa-attempt (nothing when none).
+_brain_token_in() {
+    local t=''
+    [ -d "$1/.git" ] && [ ! -L "$1/.git" ] && [ ! -L "$1/.git/soa-attempt" ] || return 1
+    IFS= read -r t <"$1/.git/soa-attempt" 2>/dev/null || [ -n "$t" ] || return 1
+    printf '%s\n' "$t"
+}
+
+# Remove the attempt's own folder (only when its marker holds this attempt's token).
+_brain_drop_attempt() {
+    local root="${1:-${BRAIN_ATTEMPT:-}}" t=''
+    case "$root" in *.soa-new.*) ;; *) return 0 ;; esac
+    [ -d "$root" ] && [ ! -L "$root" ] && [ ! -L "$root/soa-attempt" ] || return 0
+    IFS= read -r t <"$root/soa-attempt" 2>/dev/null || [ -n "$t" ] || return 0
+    [ -n "${BRAIN_ATTEMPT_TOKEN:-}" ] && [ "$t" = "$BRAIN_ATTEMPT_TOKEN" ] || return 0
+    rm -rf -- "$root"
+}
+
+# A leftover attempt from a hard kill: only this brain's exact attempt shape
+# (FOLDER.soa-new. and the six characters mktemp makes, nothing after), holding
+# the marker file, a plain folder, ours, older than a minute. Never a link.
+_brain_clean_leftovers() {
+    local d t
+    for d in "$1".soa-new.*; do
+        [[ "$d" =~ ^"$1"\.soa-new\.[A-Za-z0-9]{6}$ ]] || continue
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+        [ -f "$d/soa-attempt" ] && [ ! -L "$d/soa-attempt" ] || continue
+        t=''
+        IFS= read -r t <"$d/soa-attempt" 2>/dev/null || [ -n "$t" ] || continue
+        [[ "$t" =~ ^[0-9a-f]{24}$ ]] || continue
+        [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rm -rf -- "$d"
+    done
+    return 0
+}
+
+# New attempt for DEST: BRAIN_ATTEMPT (the folder), BRAIN_ATTEMPT_DIR (where the
+# brain is built), BRAIN_ATTEMPT_TOKEN. Fails (plain line) when the real path is
+# not absent.
+_brain_attempt_new() {
+    local dest="$1" tok
+    BRAIN_ATTEMPT='' BRAIN_ATTEMPT_DIR='' BRAIN_ATTEMPT_TOKEN=''
+    if [ -e "$dest" ] || [ -L "$dest" ]; then ui_warn "Something is in the way at that folder: $dest"; return 1; fi
+    mkdir -p -- "$(dirname "$dest")" || { ui_warn 'I could not make the folder for it.'; return 1; }
+    _brain_clean_leftovers "$dest"
+    tok="$(od -An -N12 -tx1 /dev/urandom 2>/dev/null)"
+    tok="${tok//[[:space:]]/}"
+    [ -n "$tok" ] || tok="$RANDOM$RANDOM$RANDOM$$"
+    BRAIN_ATTEMPT="$(mktemp -d "$dest.soa-new.XXXXXX")" || { BRAIN_ATTEMPT=''; ui_warn 'I could not make the folder for it.'; return 1; }
+    BRAIN_ATTEMPT_TOKEN="$tok"
+    if ! printf '%s\n' "$tok" >"$BRAIN_ATTEMPT/soa-attempt" || ! mkdir -- "$BRAIN_ATTEMPT/brain"; then
+        _brain_drop_attempt
+        ui_warn 'I could not make the folder for it.'
+        return 1
+    fi
+    BRAIN_ATTEMPT_DIR="$BRAIN_ATTEMPT/brain"
+}
+
+# Put the finished brain in place without ever moving into or replacing
+# anything. Success only when the built folder is gone AND the real path holds
+# this attempt's token.
+_brain_attempt_commit() {
+    local dest="$1" b="$BRAIN_ATTEMPT_DIR" tok="$BRAIN_ATTEMPT_TOKEN" inner
+    if [ ! -d "$b/.git" ] || [ -L "$b/.git" ] || ! printf '%s\n' "$tok" >"$b/.git/soa-attempt"; then
+        _brain_drop_attempt
+        ui_warn 'I could not finish making your brain.'
+        return 1
+    fi
+    _brain_before_rename "$dest"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        ui_warn "Something is in the way at that folder: $dest"
+        _brain_drop_attempt
+        return 1
+    fi
+    # The attempt folder is private (mktemp); a brain folder follows the usual umask.
+    chmod "$(printf '%03o' $((0777 & ~0$(umask))))" "$b" 2>/dev/null
+    if _brain_mv_has_T; then mv -nT -- "$b" "$dest" 2>/dev/null; else mv -- "$b" "$dest" 2>/dev/null; fi
+    if [ ! -e "$b" ] && [ "$(_brain_token_in "$dest")" = "$tok" ]; then
+        _brain_drop_attempt
+        return 0
+    fi
+    if [ ! -e "$b" ]; then
+        # It landed INSIDE a folder that appeared: take away exactly ours.
+        inner="$dest/brain"
+        if [ ! -L "$inner" ] && [ "$(_brain_token_in "$inner")" = "$tok" ]; then rm -rf -- "$inner"; fi
+    fi
+    ui_warn "Something is in the way at that folder: $dest"
+    _brain_drop_attempt
+    return 1
+}
+
+# The list refused the brain after it was placed: remove the real path ONLY when
+# it holds this attempt's token. Otherwise remove nothing and say so.
+_brain_drop_attempt_placed() {
+    local dest="$1"
+    if [ ! -L "$dest" ] && [ -n "${BRAIN_ATTEMPT_TOKEN:-}" ] && [ "$(_brain_token_in "$dest")" = "$BRAIN_ATTEMPT_TOKEN" ]; then
+        rm -rf -- "$dest"
+    else
+        ui_note "I did not remove the folder at $dest, because it is not the one I made."
+    fi
+}
+
+# The list accepted the brain: the proof is no longer needed.
+_brain_attempt_done() {
+    local dest="$1"
+    if [ -n "${BRAIN_ATTEMPT_TOKEN:-}" ] && [ "$(_brain_token_in "$dest")" = "$BRAIN_ATTEMPT_TOKEN" ]; then rm -f -- "$dest/.git/soa-attempt"; fi
+    BRAIN_ATTEMPT='' BRAIN_ATTEMPT_DIR='' BRAIN_ATTEMPT_TOKEN=''
+}
+
+# Make a fresh brain at DEST (gone) for this window's listed brain. Nothing is
+# at DEST and the list is not touched until the new folder is complete.
+_brain_remake_fresh_locked() {
+    local dest="$1" name="$2" b
+    _brain_attempt_new "$dest" || return 1
+    b="$BRAIN_ATTEMPT_DIR"
+    if ! _brain_init_repo "$b" || ! brain_scaffold "$b"; then
+        _brain_drop_attempt
+        ui_warn 'I could not finish making your brain.'
+        return 1
+    fi
+    _brain_save_first "$b"
+    _brain_attempt_commit "$dest" || return 1
+    if ! brains_adopt "$dest" "$(_brain_pretty_name "$name")"; then
+        _brain_drop_attempt_placed "$dest"
+        return 1
+    fi
+    _brain_attempt_done "$dest"
+    brains_mark_linked
+    ui_tick "Made your brain: $dest"
+    return 0
+}
+
+_brain_remake_fresh() {
+    local rc
+    soa_with_lock brain 30 _brain_remake_fresh_locked "$1" "$2"
+    rc=$?
+    [ "$rc" -eq 75 ] && ui_warn 'Your brain is busy right now. Please try again in a moment.'
+    return "$rc"
+}
+
+# Download SRC (owner/name or an address) into the projects folder. With
+# BRAIN_CLONE_DEST (a gone brain's own folder) it downloads into an attempt
+# folder and moves it into place only when it worked.
 _brain_clone() {
-    local src="$1" name rc
+    local src="$1" name rc target attempt=''
     name="$(_brain_name_from "$src")"
-    _brain_new_dest "$name" || return 1
-    mkdir -- "$BRAIN_DEST" 2>/dev/null || { ui_warn "There is already something called $name."; return 1; }
+    if [ -n "${BRAIN_CLONE_DEST:-}" ]; then
+        BRAIN_DEST="$BRAIN_CLONE_DEST"
+        _brain_attempt_new "$BRAIN_DEST" || return 1
+        attempt=1 target="$BRAIN_ATTEMPT_DIR"
+    else
+        _brain_new_dest "$name" || return 1
+        mkdir -- "$BRAIN_DEST" 2>/dev/null || { ui_warn "There is already something called $name."; return 1; }
+        target="$BRAIN_DEST"
+    fi
     ui_say 'Downloading your brain...'
     if [[ "$src" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && _gh_have && _gh_signed_in; then
-        run_limited 300 env GIT_TERMINAL_PROMPT=0 gh repo clone "$src" "$BRAIN_DEST" -- --quiet >/dev/null 2>&1
+        run_limited 300 env GIT_TERMINAL_PROMPT=0 gh repo clone "$src" "$target" -- --quiet >/dev/null 2>&1
     elif [[ "$src" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "https://github.com/$src.git" "$BRAIN_DEST" >/dev/null 2>&1
+        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "https://github.com/$src.git" "$target" >/dev/null 2>&1
     else
-        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "$src" "$BRAIN_DEST" >/dev/null 2>&1
+        run_limited 300 env GIT_TERMINAL_PROMPT=0 git clone --quiet -- "$src" "$target" >/dev/null 2>&1
     fi
     rc=$?
     if [ "$rc" -ne 0 ]; then
-        rmdir -- "$BRAIN_DEST" 2>/dev/null
+        if [ -n "$attempt" ]; then _brain_drop_attempt; else rmdir -- "$BRAIN_DEST" 2>/dev/null; fi
         ui_warn 'I could not download it. Check the address, your internet, and that you are signed in to GitHub.'
         return 1
     fi
+    if [ -n "$attempt" ]; then _brain_attempt_commit "$BRAIN_DEST" || return 1; fi
     ui_tick 'Downloaded.'
-    _brain_adopt "$BRAIN_DEST" "$name"
+    if ! _brain_adopt "$BRAIN_DEST" "$name"; then
+        [ -z "$attempt" ] || _brain_drop_attempt_placed "$BRAIN_DEST"
+        return 1
+    fi
+    [ -z "$attempt" ] || _brain_attempt_done "$BRAIN_DEST"
 }
 
 _brain_pick_github() {
@@ -357,7 +532,15 @@ _brain_make_in_locked() {
         ui_warn 'I could not finish making your brain.'
         return 1
     fi
+    brains_mark_linked
     ui_tick "Made your brain: $dir"
+    _brain_save_first "$dir"
+    return 0
+}
+
+# Keep the first version of a brain just scaffolded (BRAIN_CREATED lists its files).
+_brain_save_first() {
+    local dir="$1"
     [ "$BRAIN_SKIPPED" -gt 0 ] && ui_warn "$BRAIN_SKIPPED starter file(s) could not be added."
     if git -C "$dir" --literal-pathspecs add -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1 \
         && git -C "$dir" -c core.hooksPath=/dev/null --literal-pathspecs commit --only --no-verify --quiet -m 'Start my brain' -- "${BRAIN_CREATED[@]}" >/dev/null 2>&1; then
@@ -365,7 +548,6 @@ _brain_make_in_locked() {
     else
         ui_warn 'I made the folders but could not save the first version. Check your name in Settings, GitHub sign-in.'
     fi
-    return 0
 }
 
 _brain_make_in() {
@@ -427,14 +609,14 @@ _brain_offer_github() {
 
 # A GitHub address is already set up: say whether the notes are really there.
 _brain_copy_status() {
-    local dir="$1" sha
+    local dir="$1" trusted="${2:-}" sha
     sha="$(git -C "$dir" rev-parse --verify -q HEAD)" || { ui_note 'A GitHub address is set up, but nothing is saved in your brain yet.'; return 1; }
     if ! _brain_dest_resolve "$dir"; then _brain_explain_no_dest; return 1; fi
     _brain_dest_state "$dir" "$sha"
     if [ "$BRAIN_DEST_STATE" = same ]; then ui_tick "Everything is already at $BRAIN_DEST_URL"; return 0; fi
     ui_warn "Set to send to: $BRAIN_DEST_URL, but your notes are not all there yet."
     ui_confirm 'Review and send them now?' y || return 1
-    _brain_offer_send "$dir" ''
+    _brain_offer_send "$dir" '' "$trusted"
     [ "$BRAIN_SENT" -eq 1 ]
 }
 
@@ -457,11 +639,120 @@ brain_make_online_copy() {
     _brain_create_online "$dir" "$name"
 }
 
+# ---- a listed brain whose folder is gone --------------------------------------
+
+# Is something at DEST that is not a plain folder (a file, or any link)?
+_brain_in_the_way() { [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; }
+
+# Does any brain on the list still have its folder?
+_brain_any_folder_left() {
+    local i
+    brains_read
+    for ((i = 0; i < ${#BRAINS_DIR[@]}; i++)); do [ -d "${BRAINS_DIR[i]}" ] && return 0; done
+    return 1
+}
+
+# Run the make (fresh) or the link as listed brain ID itself: its own entry is
+# the one that changes, and no pending add is in the way. Nothing else moves.
+_brain_remake_run() {
+    local id="$1" name="$2" dest="$3" how="$4"
+    if [ "$how" = fresh ]; then
+        SOA_WIN_ID="$id" SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME='' \
+            BRAINS_CHOSEN_NAME="$name" _brain_remake_fresh "$dest" "$name"
+    else
+        SOA_WIN_ID="$id" SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME='' \
+            BRAINS_CHOSEN_NAME="$name" BRAIN_CLONE_DEST="$dest" _brain_link_into
+    fi
+}
+
+# "I already have one" for a gone folder: download it into that same folder.
+_brain_link_into() {
+    while :; do
+        printf '\n'
+        ui_menu 'Use a brain you already have' \
+            '1|One of mine on GitHub|pick from a list' \
+            '2|Paste an address|from GitHub' \
+            '' '0|Back|' || return 1
+        case "$UI_CHOICE" in
+            1) _brain_pick_github && return 0 ;;
+            2) _brain_paste_address && return 0 ;;
+            0) return 1 ;;
+        esac
+    done
+}
+
+# A listed brain whose folder is gone. The person chooses; NOTHING changes
+# (the list, the window, the usual brain) until the fresh brain or the download
+# has fully worked. Back, Escape, end of input and any failure leave it all as
+# it was. Status 0 = done (the window is now in it), 1 = nothing was changed.
+_brain_remake_listed() {
+    local id="$1" name="$2" dest="$3" def=-
+    ui_warn "That brain's folder is gone: $dest."
+    _brain_any_folder_left || def=1
+    while :; do
+        printf '\n'
+        UI_MENU_DEFAULT="$def" ui_menu 'That brain' \
+            '1|Make a fresh one there|an empty brain with the starter folders' \
+            '2|I already have one|download it from GitHub into that folder' \
+            '' '0|Back|' || break
+        case "$UI_CHOICE" in
+            1)
+                _brain_remake_run "$id" "$name" "$dest" fresh || break
+                ui_note "I made a fresh one there. Notes that were only in the old folder are not in it. If you have an online copy, choose 'I already have one' instead."
+                brains_switch "$id" || { ui_warn 'I could not switch brain.'; return 1; }
+                return 0 ;;
+            2)
+                _brain_remake_run "$id" "$name" "$dest" link || continue
+                brains_switch "$id" || { ui_warn 'I could not switch brain.'; return 1; }
+                return 0 ;;
+            0) break ;;
+        esac
+    done
+    ui_note 'Nothing was changed.'
+    return 1
+}
+
+# A folder name that is already a brain on the list is never a dead end. Status
+# 0 = used (or remade) it; 1 = not on the list, or the person said no; 2 = it
+# could not be used and nothing was changed (the caller asks again). Inside
+# "Add another brain" (a pending brain) it ENDS the add with nothing added:
+# BRAINS_ADD_USED names the brain the window is in now.
+_brain_use_listed() {
+    local dest i id name
+    [ -n "$1" ] || return 1
+    dest="$(config_get PROJECTS_HOME)/$1"
+    brains_read
+    for ((i = 0; i < ${#BRAINS_ID[@]}; i++)); do
+        _brains_same_dir "${BRAINS_DIR[i]}" "$dest" || continue
+        id="${BRAINS_ID[i]}" name="${BRAINS_NAME[i]}"
+        if _brain_in_the_way "$dest"; then
+            ui_warn "Something is in the way at that folder, so I did not use it: $dest"
+            ui_note 'Nothing was changed.'
+            return 2
+        elif [ ! -d "$dest" ]; then
+            _brain_remake_listed "$id" "$name" "$dest" || return 2
+        elif ! _brains_looks_like_brain "$dest"; then
+            ui_warn "That folder is there, but it is not a working brain, so I did not use it: $dest"
+            ui_note 'Nothing was changed.'
+            return 2
+        else
+            ui_say "That is a brain you already have: $name"
+            ui_confirm 'Use it?' y || return 1
+            brains_switch "$id" || { ui_warn 'I could not switch brain. Nothing was changed.'; return 1; }
+        fi
+        BRAINS_ADD_USED="$name"
+        return 0
+    done
+    return 1
+}
+
 _brain_make_new() {
     local name
     while :; do
         ui_ask 'What should the brain folder be called?' "${BRAINS_SUGGEST:-my-brain}" || return 1
         name="$(_brain_clean_name "$UI_ANSWER")"
+        _brain_use_listed "$name"
+        case $? in 0) return 0 ;; 2) continue ;; esac
         _brain_new_dest "$name" && break
     done
     _brain_make_in "$BRAIN_DEST" "$name" || return 1

@@ -76,6 +76,69 @@ _brains_switch_and_say() {
     return 0
 }
 
+# ---- setup: resume, never start the brain step over ------------------------------
+
+# True when the brain has exactly one save and every file in it is one of the
+# starter files (the fixed list in the template) holding the template's own
+# content, whatever the save is called.
+_brains_only_starter_files() {
+    local dir="$1" tdir f
+    local -A starter=()
+    [ "$(git -C "$dir" rev-list --count HEAD 2>/dev/null)" = 1 ] || return 1
+    tdir="$(_brain_template_dir)"
+    [ -d "$tdir" ] || return 1
+    while IFS= read -r -d '' f; do starter["${f#"$tdir"/}"]=1; done < <(find "$tdir" -type f -print0)
+    while IFS= read -r f; do
+        [ -n "${starter[$f]:-}" ] || return 1
+        cmp -s <(git -C "$dir" cat-file blob "HEAD:$f" 2>/dev/null) "$tdir/$f" || return 1
+    done < <(git -C "$dir" ls-tree -r --name-only HEAD 2>/dev/null)
+    return 0
+}
+
+# Send the saves that are left, or offer the online copy when there is none yet.
+_brains_finish_online() {
+    local dir="$1" name="$2" trusted=''
+    # The one first version that holds only the launcher's own starter files
+    # needs no extra warning (the private scan still runs), as when just made.
+    _brains_only_starter_files "$dir" && trusted="$(git -C "$dir" rev-parse --verify -q HEAD)"
+    if [ -n "$(git -C "$dir" remote 2>/dev/null)" ]; then _brain_copy_status "$dir" "$trusted"; return 0; fi
+    if ! _gh_signed_in; then
+        ui_note 'To keep a copy on GitHub later: Settings, Brain, Make a private copy on GitHub.'
+        return 0
+    fi
+    ui_confirm 'Keep a private copy of this brain on GitHub?' y || return 0
+    _brain_create_online "$dir" "$(_brain_clean_name "${dir##*/}")" "$trusted"
+    return 0
+}
+
+# The setup step for the brain. When the usual brain is already a real brain
+# (this launcher's own marks and its own git folder) it is never started over:
+# keep it and carry on with what had not finished, or add a different one
+# (all or nothing; this one stays on the list).
+brain_setup_step() {
+    local dir name
+    dir="$(brain_root)" || { brain_link_step; return $?; }
+    name="$(brain_name)" || { brain_link_step; return $?; }
+    if [ ! -d "$dir" ]; then
+        ! brains_ever_linked || ui_warn "I cannot find your brain folder: $dir"
+        brain_link_step; return $?
+    fi
+    _brains_looks_like_brain "$dir" || { brain_link_step; return $?; }
+    ui_say "Your brain is already set up: $name, in $dir."
+    while :; do
+        printf '\n'
+        UI_MENU_DEFAULT=1 ui_menu 'Your brain' \
+            '1|Keep it and carry on|' \
+            '2|Choose a different one|this one stays on your list' \
+            '' '0|Back|' || { [ "$UI_EOF" = 1 ] && return 1; return "$SOA_BACK"; }
+        case "$UI_CHOICE" in
+            1) _brains_finish_online "$dir" "$name"; return 0 ;;
+            2) brains_add && return 0 ;;
+            0) return "$SOA_BACK" ;;
+        esac
+    done
+}
+
 # ---- Settings, Brain ----------------------------------------------------------
 
 brain_settings() {
@@ -185,6 +248,7 @@ _brains_add_abort() {
 _brains_add_commit() {
     local id="$1" dir="$SOA_PENDING_DIR" name="$SOA_PENDING_NAME"
     brains_add_row "$id" "$dir" "$name" || return 1
+    brains_mark_linked
     SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     brains_set_default "$id" || { brains_drop_row "$id"; return 1; }
 }
@@ -203,13 +267,20 @@ brains_add() {
     [ -e "$dir" ] || made="$dir"
     SOA_PENDING_ID="$id" SOA_PENDING_DIR="$dir" SOA_PENDING_NAME="$BRAINS_NEW_NAME"
     _brains_window_to "$id"
-    BRAIN_DEST=''
+    BRAIN_DEST='' BRAINS_ADD_USED=''
     trap '_brains_add_abort 130' INT
     trap '_brains_add_abort 143' TERM
     trap '_brains_add_abort 129' HUP
     BRAINS_CHOSEN_NAME="$BRAINS_NEW_NAME" BRAINS_ADD_DIR="$dir" BRAINS_SUGGEST="$id-brain" brain_link_step
     rc=$?
     trap - INT TERM HUP
+    if [ "$rc" -eq 0 ] && [ -n "$BRAINS_ADD_USED" ]; then
+        # Chose a brain already on the list: nothing was added, the window is in it.
+        SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
+        ui_tick "You are now in $BRAINS_ADD_USED."
+        BRAINS_ADD_USED=''
+        return 0
+    fi
     if [ "$rc" -eq 0 ] && _brains_add_commit "$id"; then
         ui_tick "You are now in $BRAINS_NEW_NAME."
         return 0
