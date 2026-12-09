@@ -6,10 +6,10 @@
 
 : "${SOA_ROOT:?SOA_ROOT must be set before loading the launcher}"
 
-SOA_CORE_LIBS=(config state ui ui-input ui-intro node providers sessions opinion chats remote self-update setup menu)
+SOA_CORE_LIBS=(config brains brains-rows brains-win state ui ui-input ui-intro node providers sessions opinion chats remote self-update setup menu)
 # brain-send is sourced again by setup-github, and keys by setup-ai, so both
 # are listed (and checked) here too. selftest.sh is loaded by bin/soa itself.
-SOA_LANE_LIBS=(keys brain-send setup-ai setup-github brain brain-values name projects pair setup-shortcut talk talk-ui scratch space tidy msg-format msg-store msg-cmd helpers-menu)
+SOA_LANE_LIBS=(keys brain-git brain-send setup-ai setup-github brain brain-join brain-join-both brain-join-chat brain-guard brain-cmd brain-values name projects pair setup-shortcut talk talk-ui scratch space tidy msg-format msg-store msg-cmd helpers-menu brains-ui signin-sets)
 # The AI files the launcher expects (providers_load reads whatever is in the
 # providers folder, so a missing one would otherwise just vanish from the menu).
 SOA_PROVIDER_FILES=(claude codex gemini grok antigravity)

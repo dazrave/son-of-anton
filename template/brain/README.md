@@ -5,8 +5,19 @@ add to as they work.
 
 Nothing is saved automatically. When you choose "Save my notes now" in Son of
 Anton, your new notes are kept, with the date, in this folder on this computer.
-Sending them to GitHub is a second, separate step that you are asked about each
-time. Once they are on GitHub they can follow you between computers.
+It then asks before sending them to GitHub. Once they are on GitHub they can
+follow you between computers.
+
+Your AIs save with the command `soa save` after each piece of work. It does the
+same checks as Save my notes now: only the note folders, nothing that looks
+like a password or key. It sends only to the place you said yes to in Save my
+notes now on this computer; until you have done that once, it keeps the notes
+on this computer.
+
+If your notes changed in two places (another computer, or a message from an
+app), the launcher brings them together by itself. If the same note was changed
+in both places it changes nothing, tells you, and asks you to start a chat and
+say "bring my notes together".
 
 Folders:
 

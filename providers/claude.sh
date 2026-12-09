@@ -28,7 +28,7 @@
 #    (lib/keys.sh) and hands it over as ANTHROPIC_API_KEY only.
 #  - Claude's own settings files (user, project, local, managed) can also set
 #    keys, helpers and cloud switches. The launcher deliberately does NOT read
-#    or judge them (decided 8 Dec): it says so once when account or key is
+#    or judge them: it says so once when account or key is
 #    chosen, and "existing" is the way to use whatever they set.
 #  - NOT verified, so not relied on: what Claude does after a person declined
 #    the "use this key?" question earlier, a key saved by Claude's own /login,
@@ -250,7 +250,9 @@ prov_claude_new_chat_id() { new_uuid; }
 
 # Folder where Claude keeps chats for DIR: every non-alphanumeric becomes "-".
 _claude_chat_dir() {
-    printf '%s/projects/%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${1//[^A-Za-z0-9]/-}"
+    local h
+    h="$(signin_value claude CLAUDE_CONFIG_DIR 2>/dev/null)" && [ -n "$h" ] || h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    printf '%s/projects/%s\n' "$h" "${1//[^A-Za-z0-9]/-}"
 }
 
 _claude_chat_title() {
@@ -261,15 +263,24 @@ _claude_chat_title() {
 
 # prov_claude_list_chats DIR -> "id<TAB>epoch<TAB>title" lines, newest first.
 prov_claude_list_chats() {
-    local dir file id
+    local want="$1" real dir file id
+    local -a dirs=()
     need_jq || return 1
-    dir="$(_claude_chat_dir "$1")"
-    [ -d "$dir" ] || return 0
-    for file in "$dir"/*.jsonl; do
-        [ -f "$file" ] || continue
-        id="$(basename "$file" .jsonl)"
-        chat_id_ok "$id" || continue
-        printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_claude_chat_title "$file")")"
+    # The tool names the folder for where it really ran (links resolved), but
+    # a brain reached through a link may be recorded either way: look in both.
+    real="$(resolve_path "$want" 2>/dev/null)" || real="$want"
+    for dir in "$(_claude_chat_dir "$want")" "$(_claude_chat_dir "$real")"; do
+        [ -d "$dir" ] || continue
+        case " ${dirs[*]} " in *" $dir "*) continue ;; esac
+        dirs+=("$dir")
+    done
+    for dir in "${dirs[@]}"; do
+        for file in "$dir"/*.jsonl; do
+            [ -f "$file" ] || continue
+            id="$(basename "$file" .jsonl)"
+            chat_id_ok "$id" || continue
+            printf '%s\t%s\t%s\n' "$id" "$(file_mtime "$file")" "$(short_title "$(_claude_chat_title "$file")")"
+        done
     done | sort -t $'\t' -k2,2nr
 }
 
@@ -278,3 +289,14 @@ prov_claude_chat_since() { prov_claude_list_chats "$1" | only_chat_since "$2"; }
 
 # Phone remote: Claude Code can be followed from the Claude app.
 prov_claude_remote_args() { SOA_ARGS=("--remote-control=$1"); }
+
+# Sign-in sets (docs/SIGNIN-SETS.md): Claude Code keeps its sign-in, settings and chats in this folder (docs/SIGNIN-SETS.md).
+# signin_vars is the only variable the launcher will let signin_env set;
+# signin_clear are the variables removed in a set so no other account comes in.
+prov_claude_signin_vars() { printf '%s\n' CLAUDE_CONFIG_DIR; }
+prov_claude_signin_env() { abs_path_ok "${1:-}" && printf 'CLAUDE_CONFIG_DIR=%s\n' "$1"; }
+# What also picks an account, a project or an endpoint is removed in a set too.
+# What the launcher can honestly say about this AI in a set (see signin_ai_status):
+# first word separate | unproven | notsep, then one plain line.
+prov_claude_signin_status() { printf 'unproven Anthropic documents a separate sign-in for each Claude folder, but this was not tried on this computer. A Console sign-in without a saved key is shared by the tool, so use a saved key for that.\n'; }
+prov_claude_signin_clear() { prov_claude_ambient_key_env; printf '%s\n' ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID; }

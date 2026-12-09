@@ -15,7 +15,7 @@ _pair_second_available() {
 # pair_brief MAIN SECOND [SLUG]: the opening brief for the main AI.
 pair_brief() {
     local main="$1" second="$2" slug="${3:-}" name=brain part common flag='' TALK_BLOCK='' NAME_BLOCK=''
-    common="$(brief_render "$SOA_ROOT/briefs/common.md")" || return 1
+    common="$(brief_render "$SOA_ROOT/briefs/common.md" "SCRATCH=$(_brief_scratch)")" || return 1
     part='No project was chosen. You work in the brain only.'
     if [ -n "$slug" ]; then
         _projects_root && _project_part "$slug" || return 1
@@ -27,9 +27,9 @@ pair_brief() {
     declare -F name_block_load >/dev/null && name_block_load
     brief_render "$SOA_ROOT/briefs/pair.md" "TALK=$TALK_BLOCK" "NAME_LINE=$NAME_BLOCK" \
         "AI_NAME=$(provider_call "$main" label)" "SECOND_NAME=$(provider_call "$second" label)" \
-        "BRAIN_NAME=$(config_get BRAIN_NAME)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
+        "BRAIN_NAME=$(brain_name)" "BRAIN_DIR=$(brain_dir)" "TODAY=$(date +%Y-%m-%d)" \
         "COMMON=$common" "PROJECT_PART=$part" "ASK_FILE=handoff/ASK-$name.md" \
-        "OPINION_FILE=handoff/OPINION-$name.md" \
+        "OPINION_FILE=handoff/OPINION-$name.md" "OPINION_LIMIT=$(_opinion_limit)" \
         "ASK_COMMAND=soa second-opinion --ai $second$flag --ask handoff/ASK-$name.md"
 }
 

@@ -14,6 +14,10 @@ How to ask the second AI. Never run another AI's own command yourself. Use only 
    {{ASK_COMMAND}}
 3. Its answer is printed, and also saved in the brain as {{OPINION_FILE}}.
 
+The second AI gets {{OPINION_LIMIT}} seconds at most. Run the command in the foreground and wait for it (never in the background: a background job cannot be stopped with Ctrl-C). It always returns within about two minutes; if your own command tool gives up sooner, allow it the full time. If the command prints this line, time ran out and nothing was saved:
+   The second AI did not answer in time. Carry on without it, or ask again with a shorter question.
+Tell the person plainly that the second AI did not answer in time, then either carry on without it, or ask again with a shorter question (fewer files, one point at a time).
+
 When to ask:
 - Before you start anything that is not trivial: ask it to check your plan.
 - After you finish: ask it to check the result against the real changes you made.

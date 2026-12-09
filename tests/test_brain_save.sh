@@ -38,8 +38,8 @@ out="$(save 'yn')"
 assert_contains "$out" 'notes/daily/b.md'
 t_case 'save: lists changed existing files too'
 assert_contains "$out" 'notes/daily/a.md'
-t_case 'save: files outside the note folders are not offered'
-assert_not_contains "$out" 'code/app.txt'
+t_case 'save: files outside the note folders are not offered, only named as not saved'
+assert_contains "$out" $'1 other file(s) in this brain are not notes, so they were not saved:\n    code/app.txt'
 t_case 'save: makes one commit'
 assert_eq "$(count)" "$((before + 1))"
 t_case 'save: the commit holds only the note files'
@@ -161,16 +161,16 @@ out="$(save 'yn')"
 assert_not_contains "$out" 's3cretpw'
 git -C "$BR" remote set-url origin "$ORIGIN"
 
-t_case 'send: GitHub ahead of us is a plain warning, never forced'
+t_case 'send: GitHub ahead of us is brought together first, then sent, never forced (A22)'
 new_world
 printf 'remote\n' >"$OTHER/notes/daily/r.md"
 git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m r && git -C "$OTHER" push -q origin main
 remote_head="$(git -C "$ORIGIN" rev-parse main)"
 printf 'local\n' >"$BR/notes/daily/l.md"
 out="$(save 'yy')"
-assert_contains "$out" 'has newer notes'
-t_case 'send: the rejected send left GitHub untouched'
-assert_eq "$(git -C "$ORIGIN" rev-parse main)" "$remote_head"
+assert_contains "$out" 'joined with 1 of yours'
+t_case 'send: GitHub kept what it had, and got ours on top (no history rewritten)'
+git -C "$ORIGIN" merge-base --is-ancestor "$remote_head" main && assert_eq "$(git -C "$ORIGIN" show main:notes/daily/l.md)" local || t_bad 'GitHub lost its save' 
 
 t_case 'send: offline is a plain message, notes stay saved'
 new_world
@@ -243,10 +243,10 @@ sleep 30 & holder=$!
 chat_register "$holder" "$BR" claude
 before="$(count)"
 out="$(save 'yn')"
-t_case 'active: saving is refused while an AI works in the brain'
-assert_contains "$out" 'An AI is working in your brain right now'
-t_case 'active: and nothing was saved'
-assert_eq "$(count)" "$before"
+t_case 'active: saving works while an AI works in the brain (A22)'
+assert_contains "$out" 'Saved 1 file(s)'
+t_case 'active: and the note was saved'
+assert_eq "$(count)" "$((before + 1))"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 rm -rf "$(state_dir)/running"
 t_case 'active: once it has finished, saving works'
@@ -308,8 +308,8 @@ printf '#!/bin/sh\n( flock -n 9 && echo free || echo held ) 9>>"%s" >"%s"\n' "$L
 chmod +x "$ORIGIN/hooks/pre-receive"
 printf 'x\n' >"$BR/notes/daily/l.md"
 save 'yy' >/dev/null
-t_case 'exact: the send happens while the brain lock is held'
-assert_eq "$(cat "$T_TMP/lockstate" 2>/dev/null)" held
+t_case 'exact: the send happens WITHOUT the brain lock (review 2 D9: a chat may start meanwhile)'
+assert_eq "$(cat "$T_TMP/lockstate" 2>/dev/null)" free
 
 new_world
 printf 'x\n' >"$BR/notes/daily/moved.md"
@@ -556,10 +556,10 @@ printf 'x\n' >"$BR/notes/daily/ai-late.md"
 sleep 30 & holder=$!
 start_ai() { case "$1" in Send*) chat_register "$holder" "$BR" claude ;; esac; }
 out="$(save_hooked start_ai 'yy')"
-t_case 'active: an AI appearing during the send question stops the send'
-assert_contains "$out" 'An AI started working in your brain'
-t_case 'active: and nothing reached GitHub'
-assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 1
+t_case 'active: an AI appearing during the send question does not stop the send (an exact save is sent)'
+assert_contains "$out" 'Sent to'
+t_case 'active: and exactly the reviewed save reached GitHub'
+assert_eq "$(git -C "$ORIGIN" rev-list --count main)" 2
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 rm -rf "$(state_dir)/running"
 

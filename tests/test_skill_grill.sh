@@ -50,12 +50,19 @@ done
 
 t_case 'grill: the page is under 60 lines'
 [ "$(wc -l <"$PAGE")" -lt 60 ] && t_ok || t_bad 'too long'
-t_case 'grill: the page names no save command'
+t_case 'grill: the page saves with soa save'
 page="$(cat "$PAGE")"
-assert_not_contains "$page" 'soa save'
-assert_not_contains "$page" 'git push'
-assert_not_contains "$page" 'git commit'
+assert_contains "$page" 'soa save "what was decided"'
+t_case 'grill: the page treats status 7 as read again, redo, save again'
+assert_contains "$page" '(status 7), read the named notes again, redo your change and save'
+assert_contains "$page" 'Never work around it.'
+t_case 'grill: the page forbids running git commit, push and pull'
+assert_contains "$page" 'Do not run `git commit`, `git push` or `git pull` yourself.'
+t_case 'grill: the page does not point at the launcher save button'
 assert_not_contains "$page" 'Save my notes'
+t_case 'grill: the skill files carry no internal labels'
+labels="$(grep -rniE '\blane\b|review [0-9]|\bA[0-9]{2}\b|amendment|contracts?\.md|planner|tier [abc]' "$TPL/skills" "$TPL/.claude" "$TPL/.agents" "$TPL/.grok" "$TPL/.gemini" || true)"
+assert_eq "$labels" ''
 t_case 'grill: the page refers to the house rules for saving'
 assert_contains "$page" 'house rules in `AGENTS.md`'
 t_case 'grill: the page asks one question at a time'

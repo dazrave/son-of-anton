@@ -57,9 +57,9 @@ fresh_home
 keys '\033' | setup_git_name_step >/dev/null
 rc=$?
 assert_eq "$rc|$(git config --global user.name 2>/dev/null)" '1|'
-t_case 'name: end of input skips without looping'
+t_case 'name: end of input asks the wizard to stop (it is the first step; the wizard says so and exits non-zero)'
 fresh_home
-setup_git_name_step </dev/null >/dev/null; assert_rc $? 1
+setup_git_name_step </dev/null >/dev/null; assert_rc $? "$SOA_BACK"
 t_case 'name: change shows the current value as the Enter default'
 git config --global user.name 'Old Name'
 out="$(keys '\n' | setup_git_name_change)"
@@ -493,10 +493,10 @@ start_ai() { case "$1" in Send*|Review*) chat_register "$holder" "$BRN" claude ;
 CONFIRM_HOOK=start_ai
 out="$(keys '\ny' | brain_make_online_copy)"
 CONFIRM_HOOK=''
-t_case 'online: an AI starting while the person decides stops the upload'
-assert_contains "$out" 'An AI started working in your brain'
-t_case 'online: and the copy stays empty'
-assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 0
+t_case 'online: an AI starting while the person decides does not stop the reviewed upload (A22)'
+assert_contains "$out" 'Sent to'
+t_case 'online: and exactly the reviewed first version is in the copy'
+assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 1
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$(state_dir)/running"
 
 t_case 'status: an address that is set up but empty is not called a copy'

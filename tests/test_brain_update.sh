@@ -95,16 +95,16 @@ assert_eq "$out" ''
 t_case 'update: the time limit really cut it short'
 [ "$took" -lt 12 ] && t_ok || t_bad "took ${took}s"
 
-t_case 'update: diverged history is never merged, and a warning is shown'
+t_case 'update: diverged history is brought together (A22), keeping both sides'
 new_world
 remote_change notes/daily/r.md remote
 printf 'local\n' >"$BR/notes/daily/l.md"
 git -C "$BR" add -A && git -C "$BR" commit -q -m local
 before="$(head_of "$BR")"
 out="$(brain_update_at_launch)"
-assert_eq "$(head_of "$BR")" "$before"
-t_case 'update: diverged history warns plainly'
-assert_contains "$out" 'could not add them safely'
+assert_eq "$(git -C "$BR" rev-parse HEAD^1)|$(cat "$BR/notes/daily/r.md" "$BR/notes/daily/l.md" | tr '\n' ' ')" "$before|remote local "
+t_case 'update: diverged history says what happened, plainly'
+assert_contains "$out" 'joined with 1 of yours'
 
 t_case 'update: an ignored file in the way is not overwritten'
 new_world
@@ -224,7 +224,7 @@ new_world
 remote_change notes/daily/h.md eight
 printf 'conflict-in-the-way\n' >"$BR/notes/daily/h.md"
 out="$(brain_update_at_launch)"
-assert_contains "$out" 'could not add them safely'
+assert_contains "$out" 'newer versions of notes you have not saved yet'
 t_case 'warn: my unsaved file in the way survives'
 assert_eq "$(cat "$BR/notes/daily/h.md")" conflict-in-the-way
 

@@ -49,5 +49,8 @@ Then write the outcome into the brain:
 - the first steps
 
 Put it on the project's page if there is one. If not, make a topic note in
-the topics folder. Save it the way the house rules in `AGENTS.md` say.
+the topics folder. Save it with `soa save "what was decided"`, as
+the house rules in `AGENTS.md` say. If it says notes were changed since you
+read them (status 7), read the named notes again, redo your change and save
+again. Never work around it. Do not run `git commit`, `git push` or `git pull` yourself.
 Then ask whether the person wants you to start. Start only on a yes.

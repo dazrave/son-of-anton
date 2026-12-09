@@ -105,8 +105,13 @@ _t_rm_sandbox() {
 t_cleanup() { _t_rm_sandbox "${T_TMP:-}"; }
 
 # Every sandbox this test file made goes when the file ends, however it ends.
+# Only the test's own shell removes sandboxes: a background subshell that is
+# stopped by a signal can run this trap too (seen under load), and it would
+# delete the sandbox out from under the test.
+_T_OWNER_PID=$$
 _t_cleanup_all() {
     local d
+    [ "$BASHPID" = "$_T_OWNER_PID" ] || return 0
     for d in "${T_SANDBOXES[@]}"; do _t_rm_sandbox "$d"; done
 }
 trap _t_cleanup_all EXIT
@@ -352,4 +357,18 @@ t_finish() {
     t_cleanup
     printf '%s: %d passed, %d failed\n' "${0##*/}" "$T_PASS" "$T_FAIL"
     [ "$T_FAIL" -eq 0 ]
+}
+
+# t_stub_wizard_steps: every first-time setup step in SOA_WIZARD_STEPS becomes a
+# function that does nothing and returns 0, so a new step cannot be forgotten.
+# Names given as arguments are left as they are (the step under test).
+# Define a step by hand AFTER this call to change one.
+t_stub_wizard_steps() {
+    local entry fn
+    for entry in "${SOA_WIZARD_STEPS[@]}"; do
+        fn="${entry%%|*}"
+        case " $* " in *" $fn "*) continue ;; esac
+        # shellcheck disable=SC1090
+        source <(printf '%s() { return 0; }\n' "$fn")
+    done
 }

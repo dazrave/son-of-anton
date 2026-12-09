@@ -69,18 +69,21 @@ soa_npm_ai_install zzfake pkg Zed >"$SHOTS/node-foreign.txt" 2>&1
     mkdir -p "$T_TMP/fakebin"; printf '#!/bin/sh\n' | t_stub_in "$T_TMP/fakebin" zzupd
     PATH="$T_TMP/fakebin:$PATH" soa_npm_ai_update zzupd pkg Zed >"$SHOTS/node-update.txt" 2>&1
 )
-# The brain-send messages: a destination that has newer notes (the state line,
-# and a real refused push).
-(BRAIN_DEST_STATE=ahead _brain_explain_state >"$SHOTS/send-state.txt" 2>&1)
-BARE="$T_TMP/bare.git"; git init -q --bare -b main "$BARE"
-git clone -q "$BARE" "$T_TMP/other" 2>/dev/null
-( cd "$T_TMP/other" && git checkout -q -b main 2>/dev/null; printf 'x\n' >f; git add f; git -c user.name=t -c user.email=t@t commit -q -m other; git push -q origin main 2>/dev/null )
-sha="$(git -C "$BR" rev-parse HEAD)"
-_brain_push_exact "$BR" "$BARE" main "$sha" origin main >"$SHOTS/send-push.txt" 2>&1 </dev/null
+# Settings, Update now, after an update with no way to restart: it asks the
+# person to close and open the launcher by its name.
+(
+    selfupdate_launcher() { return "$SOA_UPDATE_RESTART"; }
+    soa_update_whats_new() { return 1; }
+    tools_update_now() { :; }
+    unset SOA_ORIGINAL_ARGS
+    settings_update_now >"$SHOTS/update-close.txt" 2>&1 </dev/null
+)
+# The brain-send "newer notes" lines no longer name the launcher (A22: Save my
+# notes now brings the notes together), so there is no shot for them.
 
 # ---- expected: which shots carry the name --------------------------------------------
 MUST=(header banner opening namescreen setupstep ask saved tidy connect shortcut-noterm shortcut-foreign ready \
-      node-foreign node-window node-update send-state send-push)
+      node-foreign node-window node-update update-close)
 BOXED=(header banner namescreen)    # screens that draw a box next to where the name goes
 LAST=(banner opening namescreen)    # screens where (b) applies: nothing after the name
 
@@ -89,6 +92,8 @@ for id in "${MUST[@]}"; do
     t_case "sentinel [$id]: the screen was rendered and does carry the name"
     grep -aq "$SENT" "$SHOTS/$id.txt"; assert_rc $? 0
 done
+t_case 'sentinel [update-close]: the name is whole, on a plain line of its own sentence'
+assert_eq "$(strip "$SHOTS/update-close.txt" | grep -a "$SENT" | sed -E "s/^ +[^ ]+ //")" "Close and open $SENT to finish the update."
 t_case 'sentinel [original]: going back to the original name shows Son of Anton and no sentinel'
 out="$(strip "$SHOTS/original.txt")"
 case "$out" in *"I will keep the name Son of Anton."*) ;; *) t_bad 'no keep line' ;; esac
@@ -117,8 +122,6 @@ assert_eq "$(strip "$SHOTS/opening.txt" | tr -d '\n')" "$SENT"
 # default-name branch, so its shot must show Son of Anton and no sentinel after it.
 COVERED=(
     'bin/soa|is ready line|ready|must'
-    'lib/brain-send.sh|push refused, newer notes|send-push|must'
-    'lib/brain-send.sh|destination state, newer notes|send-state|must'
     'lib/helpers-menu.sh|Connect another app text|connect|must'
     'lib/name.sh|the question hint (the current name)|ask|must'
     'lib/name.sh|saved: From now on I am called|saved|must'
@@ -128,6 +131,7 @@ COVERED=(
     'lib/node.sh|a file that is not ours|node-foreign|must'
     'lib/node.sh|this window cannot see it|node-window|must'
     'lib/node.sh|not the copy the launcher manages|node-update|must'
+    'lib/setup.sh|Update now: close and open it again|update-close|must'
     'lib/setup-shortcut.sh|a file this setup did not make|shortcut-foreign|must'
     'lib/setup-shortcut.sh|no terminal program found|shortcut-noterm|must'
     'lib/tidy.sh|never deletes any of these|tidy|must'

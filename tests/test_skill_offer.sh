@@ -47,6 +47,8 @@ t_case 'two computers: the second one is not offered what is already online'
 assert_not_contains "$out" 'skills/grill-me.md'
 t_case 'two computers: the second one has the pages from the first, by download'
 assert_file "$B/skills/grill-me.md"
+t_case 'two computers: the wrappers arrive by download too'
+assert_file "$B/.claude/skills/grill-me/SKILL.md"
 t_case 'two computers: no warning on the next launch'
 out="$(brain_update_at_launch 2>&1)"
 assert_not_contains "$out" 'could not add them safely'

@@ -13,6 +13,16 @@ before_helper="${text%%## Setting this up with an AI helper*}"
 t_case 'README has the two-sentence introduction at the top'
 assert_contains "$(head -5 "$README")" 'friendly menu for AI helpers'
 
+t_case 'README has the early-version notice above the first heading after the title'
+top="${text%%$'\n## '*}"
+assert_contains "$top" 'An early version.'
+assert_contains "$top" 'https://github.com/dazrave/son-of-anton/issues'
+assert_contains "$top" 'most of them use stand-ins for the real AI tools and for Windows'
+assert_contains "$top" 'It has not been tried on a Mac at all.'
+assert_not_contains "$top" 'passes its automated tests'
+t_case 'README says plainly the Mac path is untested'
+assert_contains "$text" 'it has not been tested on one yet'
+
 for heading in 'Install in 3 steps' 'On Windows' 'On Linux' 'What each menu item does' 'Adding an AI' \
     'Your brain' 'Adding a project' 'Pair up: a second opinion' 'Careful mode, honestly' \
     'If something goes wrong' 'Setting this up with an AI helper'; do
@@ -30,9 +40,9 @@ lin="${lin%%### On a Mac*}"
 [[ "$lin" == *'**Step 1.'* && "$lin" == *'**Step 2.'* && "$lin" == *'**Step 3.'* ]] && t_ok || t_bad 'steps missing'
 
 t_case 'install lines use the public raw address'
-assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/main/install.sh -o "$f"'
+assert_contains "$text" 'curl -fsSL https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install.sh -o "$f"'
 t_case 'Windows line uses the public raw address'
-assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/main/install-windows.ps1'
+assert_contains "$text" 'https://raw.githubusercontent.com/dazrave/son-of-anton/stable/install-windows.ps1'
 t_case 'README links the public project page'
 assert_contains "$text" 'https://github.com/dazrave/son-of-anton'
 
@@ -100,8 +110,25 @@ t_case 'no first name of the owner'
 scan "$n1$n2" >/dev/null && t_bad "$(scan "$n1$n2" | head -3)" || t_ok
 t_case 'no email addresses'
 scan '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}' >/dev/null && t_bad "$(scan '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}' | head -3)" || t_ok
+# Only things that can be addresses: four parts, each 0 to 255, not directly after the word
+# "version" and not followed by another dot-number (so a dnf version, Windows build
+# numbers and five-part numbers are not addresses). The sample addresses below are built
+# from parts, or this scan would find them in this very file.
+OCT='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+IP_RE="(version[[:space:]:=]*)?(^|[^0-9.])${OCT}\\.${OCT}\\.${OCT}\\.${OCT}([^0-9.]|\\.([^0-9]|\$)|\$)"
+ip_hits() { grep -a -I -o -i -E -- "$IP_RE" | grep -a -v -i '^version' ; }
+A=192; B=8
+t_case 'IP scan: it matches real addresses'
+assert_eq "$(printf 'host %s here\n' "$A.$B.0.1" | ip_hits | wc -l | tr -d ' ')" 1
+assert_eq "$(printf '%s\n' "$B.$B.$B.$B" | ip_hits | wc -l | tr -d ' ')" 1
+t_case 'IP scan: a dnf version, a Windows build and a five-part number are not addresses'
+assert_eq "$(printf 'dnf5 version 5.4.6.0\n' | ip_hits)" ''
+assert_eq "$(printf 'build 10.0.19041.1 ok\n' | ip_hits)" ''
+assert_eq "$(printf 'x 1.2.3.4.5 y\n' | ip_hits)" ''
+assert_eq "$(printf 'x 300.1.1.1 y\n' | ip_hits)" ''
 t_case 'no IP addresses'
-scan '\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b' >/dev/null && t_bad "$(scan '\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b' | head -3)" || t_ok
+ips="$(for f in "${files[@]}"; do [ -f "$f" ] && ip_hits <"$f" | sed "s|^|${f##*/}: |"; done)"
+[ -z "$ips" ] && t_ok || t_bad "$(printf '%s\n' "$ips" | head -3)"
 t_case 'no private paths or machine names'
 pat="${h1}${h2}|An""ton_local|/ho""me/[a-z]|C:.Users.[A-Za-z]|casc""ade|prox""mox|tail""scale"
 scan "$pat" >/dev/null && t_bad "$(scan "$pat" | head -3)" || t_ok

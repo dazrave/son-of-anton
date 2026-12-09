@@ -4,6 +4,9 @@
 
 PROVIDER_IDS=()
 SOA_AI_PROCESS_NAMES=()
+# One entry per rule, "PROCESS-NAME<TAB>TEXT": a process of that name counts as
+# an AI only when its command line holds TEXT (from prov_<id>_process_rules).
+SOA_AI_PROCESS_RULES=()
 SOA_ARGS=()
 SOA_CMD=()
 SOA_CMD_CWD=''
@@ -21,9 +24,10 @@ SOA_QUIET_GATED_FUNCS=' installed signed_in '
 providers_dir() { printf '%s\n' "${SOA_PROVIDERS_DIR:-$SOA_ROOT/providers}"; }
 
 providers_load() {
-    local file id name
+    local file id name rule
     PROVIDER_IDS=()
     SOA_AI_PROCESS_NAMES=()
+    SOA_AI_PROCESS_RULES=()
     for file in "$(providers_dir)"/*.sh; do
         [ -f "$file" ] || continue
         id="$(basename "$file" .sh)"
@@ -32,7 +36,38 @@ providers_load() {
         source "$file" || continue
         PROVIDER_IDS+=("$id")
         for name in $("prov_${id}_process_names" 2>/dev/null); do SOA_AI_PROCESS_NAMES+=("$name"); done
+        provider_has "$id" process_rules || continue
+        while IFS= read -r rule; do
+            [[ "$rule" == *$'\t'?* && "${rule%%$'\t'*}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+            SOA_AI_PROCESS_RULES+=("$rule")
+        done < <("prov_${id}_process_rules" 2>/dev/null)
     done
+}
+
+# provider_rule_matches COMM CMDLINE_FILE: 0 when a process named COMM has, in
+# its command line (a /proc/<pid>/cmdline style file, words split by NUL), a
+# word that ENDS with the text of one of the AIs' rules for that name. Only the
+# end of a word counts, so a folder name that merely holds the AI's name
+# (/home/gemini-fan/app.js) never matches. A file that cannot be read, or that
+# vanished with its process, does not match and says nothing.
+provider_rule_matches() {
+    local comm="$1" rule text word
+    local -a words=()
+    for rule in "${SOA_AI_PROCESS_RULES[@]}"; do
+        [ "${rule%%$'\t'*}" = "$comm" ] && break
+        rule=''
+    done
+    [ -n "$rule" ] || return 1
+    mapfile -d '' -t words < <({ cat -- "$2"; } 2>/dev/null) || return 1
+    [ "${#words[@]}" -gt 0 ] || return 1
+    for rule in "${SOA_AI_PROCESS_RULES[@]}"; do
+        [ "${rule%%$'\t'*}" = "$comm" ] || continue
+        text="${rule#*$'\t'}"
+        for word in "${words[@]:1}"; do
+            case "$word" in *"$text") return 0 ;; esac
+        done
+    done
+    return 1
 }
 
 provider_known() {
@@ -65,7 +100,13 @@ provider_call() {
             return 1
         fi
     fi
-    "prov_${id}_${fn}" "$@"
+    # A non-default sign-in set is applied (in a subshell) to every function
+    # that reads or changes a sign-in; with no set this is the plain call.
+    if [ -n "${SOA_SIGNIN_SET:-}" ] && [[ "$SOA_SIGNIN_FUNCS" == *" $fn "* ]]; then
+        signin_call "$id" "prov_${id}_${fn}" "$@"
+    else
+        "prov_${id}_${fn}" "$@"
+    fi
     rc=$?
     [ "$fn" = command ] && [ "$rc" -eq 0 ] && SOA_CMD_AI="$id"
     return "$rc"
@@ -80,12 +121,18 @@ provider_can() {
 }
 
 # provider_state ID: one answer for how far an AI is, so every screen uses the
-# same words. set_up | needs_signin | not_checked | not_installed | not_available.
+# same words. set_up | needs_signin | not_checked | needs_node | not_installed |
+# not_available. needs_node = installed by the launcher, but the Node on this
+# computer is too old or missing for it (the AI may offer `node_problem`).
 # not_checked = installed and counted as usable, but its sign-in could not be
 # looked at (an AI may offer `signin_unchecked`, status 0 for that case). It is
 # never treated as signed out.
 provider_state() {
     provider_available "$1" || { printf 'not_available\n'; return 0; }
+    if provider_has "$1" node_problem && provider_call "$1" node_problem; then
+        printf 'needs_node\n'
+        return 0
+    fi
     provider_call "$1" installed || { printf 'not_installed\n'; return 0; }
     provider_call "$1" signed_in >/dev/null 2>&1 || { printf 'needs_signin\n'; return 0; }
     if provider_has "$1" signin_unchecked && provider_call "$1" signin_unchecked 2>/dev/null; then

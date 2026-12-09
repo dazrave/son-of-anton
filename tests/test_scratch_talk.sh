@@ -42,7 +42,7 @@ declare -F talk_settings >/dev/null && declare -F tidy_menu >/dev/null && t_ok |
 t_case 'brief: a project chat carries the talk block and the test folder lines'
 talk_save '' plain >/dev/null 2>&1
 brief="$(project_brief site)"
-if [[ "$brief" == *'How to talk to this person:'* ]] && [[ "$brief" == *'$SOA_SCRATCH'* ]] && [[ "$brief" == *'Never keep work you need in $SOA_SCRATCH'* ]]; then t_ok; else t_bad 'a block is missing'; fi
+if [[ "$brief" == *'How to talk to this person:'* ]] && [[ "$brief" == *'printenv SOA_SCRATCH'* ]] && [[ "$brief" == *'Never keep work you need in the test folder'* ]]; then t_ok; else t_bad 'a block is missing'; fi
 
 t_case 'a talk save works with TMPDIR pointing nowhere, as a chat would see it'
 before="$(git -C "$BR" rev-list --count HEAD)"
@@ -61,8 +61,8 @@ talk_save '' plain >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && [ "$tmp_after" = "$T_TMP/tmp" ] && [ -z "${SOA_SCRATCH:-}" ]; then t_ok; else t_bad "rc=$rc tmp=$tmp_after"; fi
 
-L1='- Put throwaway test folders, trial clones and downloads in $SOA_SCRATCH (set for this chat), not in /tmp or the project. It is cleared later.'
-L2='- Never keep work you need in $SOA_SCRATCH. Anything you want to keep goes in the project or the brain.'
+L1='- A test folder is normally made for this chat, and its full path is in SOA_SCRATCH. Check it first (run: printenv SOA_SCRATCH).'
+L2='- Never keep work you need in the test folder: the launcher clears it when it is no longer needed. Never delete it yourself.'
 has_both() { [[ "$1" == *"$L1"* ]] && [[ "$1" == *"$L2"* ]]; }
 
 t_case 'test folder lines: a new chat brief carries both'
@@ -71,10 +71,26 @@ t_case 'test folder lines: a project chat brief carries both'
 has_both "$(project_brief site)" && t_ok || t_bad 'missing in the project brief'
 t_case 'test folder lines: a pair-up main chat brief carries both'
 has_both "$(pair_brief claude codex)" && t_ok || t_bad 'missing in the pair-up brief'
-t_case 'test folder lines: solo.md, common.md and helper.md hold the same two lines, byte for byte'
-a="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/solo.md")"
-b="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/common.md")"
-c="$(grep -F 'SOA_SCRATCH' "$SOA_ROOT/briefs/helper.md")"
-if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && [ "$(printf '%s\n' "$a" | wc -l)" -eq 2 ]; then t_ok; else t_bad 'the lines differ'; fi
+t_case 'test folder lines: solo.md, common.md and helper.md take them from one place'
+for f in solo common helper; do grep -qxF '{{SCRATCH}}' "$SOA_ROOT/briefs/$f.md" || t_bad "$f.md has no {{SCRATCH}} line"; done
+[ "$(grep -l 'SOA_SCRATCH' "$SOA_ROOT"/briefs/*.md | wc -l)" -eq 0 ] && t_ok || t_bad 'a brief still names SOA_SCRATCH itself'
+t_case 'test folder lines: the brief tells the AI to check, and never to use an empty one'
+assert_contains "$(_solo_brief claude)" 'never build a path from an empty SOA_SCRATCH'
+t_case 'test folder lines: the brief no longer promises a folder that is "set for this chat"'
+assert_not_contains "$(_solo_brief claude)$(project_brief site)$(pair_brief claude codex)" 'set for this chat'
+
+# Where no test folder can be made (as on a Mac: no flock), the brief says so.
+scratch_supported() { return 1; }
+for b in '_solo_brief claude' 'project_brief site' 'pair_brief claude codex'; do
+    t_case "no test folder: $b says there is none and to ask first"
+    out="$($b)"
+    if [[ "$out" == *'There is no test folder for this chat'* ]] && [[ "$out" == *'Ask the person before making test copies'* ]] && [[ "$out" != *'printenv SOA_SCRATCH'* ]]; then t_ok; else t_bad 'wrong test folder lines'; fi
+done
+unset -f scratch_supported
+t_load
+
+t_case 'numbers: a hostile SCRATCH_SCAN_WAIT runs nothing'
+SCRATCH_SCAN_WAIT="a[\$(touch $T_TMP/pwned-scan)]" _scratch_cwd_scan >/dev/null 2>&1; SCRATCH_SCAN_WAIT=x _scratch_cwd_scan; t_case "numbers: and the scan still works with the default (0)"; assert_rc $? 0; t_case "numbers: (scan)"
+[ ! -e "$T_TMP/pwned-scan" ] && t_ok || t_bad 'the text was run'
 
 t_finish
