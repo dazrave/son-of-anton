@@ -239,6 +239,7 @@ _brains_add_undo() {
 # on the list, so there is nothing to take back; just stop honestly.
 _brains_add_abort() {
     trap - INT TERM HUP
+    declare -F soa_locks_let_go >/dev/null && soa_locks_let_go
     SOA_PENDING_ID='' SOA_PENDING_DIR='' SOA_PENDING_NAME=''
     exit "$1"
 }

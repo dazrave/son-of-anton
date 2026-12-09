@@ -263,4 +263,21 @@ rmdir "$mark"; rm -f "$lockl"
 assert_rc "$rc" 75
 
 
+# ---- letting go in a signal handler is bounded ---------------------------------
+# A stand-in keeper the stop cannot reach (no such process) whose pipe stays
+# open: soa_locks_let_go must still return within about 2 s in all, never hang.
+t_case 'let go: two keepers that do not stop never hold the handler past about 3 s in all'
+exec {standin1}< <(exec sleep 10)
+standin1_pid=$!
+exec {standin2}< <(exec sleep 10)
+standin2_pid=$!
+SOA_LOCK_KEEPERS=(2147483646 2147483645) SOA_LOCK_FDS=("$standin1" "$standin2")
+start=$SECONDS
+soa_locks_let_go
+took=$((SECONDS - start))
+kill "$standin1_pid" "$standin2_pid" 2>/dev/null
+[ "$took" -le 3 ] && t_ok || t_bad "took $took s"
+t_case 'let go: and the lists are cleared'
+assert_eq "${#SOA_LOCK_KEEPERS[@]}|${#SOA_LOCK_FDS[@]}" '0|0'
+
 t_finish

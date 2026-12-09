@@ -67,23 +67,39 @@ _soa_flock_run() {
     return "$rc"
 }
 
-# _soa_lock_let_go KEEPER FD: end the keeper, then wait for its flock to end
-# (the end of the pipe), so the lock is free by the time this returns.
+# _soa_lock_let_go KEEPER FD [TRIES]: end the keeper, then wait for its flock
+# to end (the end of the pipe), so the lock is free by the time this returns.
+# The wait is bounded: at most TRIES reads of 0.1 s (default 20, about 2 s);
+# what is left is in SOA_LET_GO_LEFT. A signal handler calling this never
+# hangs: past the limit it carries on regardless.
+SOA_LET_GO_LEFT=0
 _soa_lock_let_go() {
-    local fd="$2"
+    local fd="$2" left rc
+    left="$(soa_num "${3:-}" 0 20 20)"
+    SOA_LET_GO_LEFT="$left"
     [[ "$fd" =~ ^[0-9]+$ ]] || return 0
     kill -KILL "$1" 2>/dev/null
-    { while IFS= read -r -u "$fd" _; do :; done; exec {fd}<&-; } 2>/dev/null
+    while [ "$left" -gt 0 ]; do
+        left=$((left - 1))
+        IFS= read -r -t 0.1 -u "$fd" _ 2>/dev/null
+        rc=$?
+        [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ] || break
+    done
+    SOA_LET_GO_LEFT="$left"
+    { exec {fd}<&-; } 2>/dev/null
     return 0
 }
 
 # soa_locks_let_go: let go of every lock this shell holds, at once (newest
 # first). For a signal handler that is about to exit: the keepers would
 # otherwise notice only within a second, and a caller may look straight away.
+# One budget of about 2 s for all of them together.
 soa_locks_let_go() {
-    local i
+    local i left=20
     for ((i = ${#SOA_LOCK_KEEPERS[@]} - 1; i >= 0; i--)); do
-        [ -z "${SOA_LOCK_FDS[i]:-}" ] || _soa_lock_let_go "${SOA_LOCK_KEEPERS[i]}" "${SOA_LOCK_FDS[i]}"
+        [ -n "${SOA_LOCK_FDS[i]:-}" ] || continue
+        _soa_lock_let_go "${SOA_LOCK_KEEPERS[i]}" "${SOA_LOCK_FDS[i]}" "$left"
+        left="$SOA_LET_GO_LEFT"
     done
     SOA_LOCK_KEEPERS=() SOA_LOCK_FDS=()
     return 0
