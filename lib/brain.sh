@@ -21,6 +21,7 @@ _brain_default_rel() {
         PROJECTS_DIR) printf 'projects\n' ;;
         MEMORY_DIR) printf 'memory\n' ;;
         MESSAGES_DIR) printf 'messages\n' ;;
+        SKILLS_DIR) printf 'skills\n' ;;
         *) return 1 ;;
     esac
 }
@@ -46,6 +47,8 @@ _brain_conf_raw() {
 # folder (the caller must then refuse to write).
 brain_conf_get() {
     local key="$1" rel val
+    # skills is a fixed folder, not a setting: brain.conf is never read for it.
+    if [ "$key" = SKILLS_DIR ]; then brain_subdir_check skills; return $?; fi
     rel="$(_brain_default_rel "$key")" || return 1
     if val="$(_brain_conf_raw "$key")"; then
         val="${val%"${val##*[!/]}"}"
@@ -132,34 +135,281 @@ _brain_make_folders() {
     for ((i = 0; i < ${#BRAIN_MISSING[@]}; i++)); do
         dir="${BRAIN_MISSING[i]}"
         rel="${dir#"$root"/}"
-        mkdir -p -- "$dir" || { ui_warn "I could not make the folder $rel."; BRAIN_FAILED=$((BRAIN_FAILED + 1)); continue; }
+        mkdir -p -- "$dir" 2>/dev/null || { ui_warn "I could not make the folder $rel."; BRAIN_FAILED=$((BRAIN_FAILED + 1)); continue; }
         BRAIN_ADDED=$((BRAIN_ADDED + 1))
         [ -f "$tdir/$rel/README.md" ] && _brain_copy_new "$tdir/$rel/README.md" "$dir/README.md"
     done
     [ "$BRAIN_FAILED" -eq 0 ]
 }
 
-# Lists missing folders and adds them after a yes. 0 = all there afterwards.
-brain_check_folders() {
-    local root i key base
+# Brings this brain up to date with the online copy before the offer (the same
+# step as at start-up), so a starter file another computer already sent is
+# not made twice. Says only what that step says. Always returns 0.
+_brain_sync_for_offer() {
+    brain_update_at_launch
+    return 0
+}
+
+# The only files the offer may add: the skill pages, the four wrappers and the
+# top-level rule files. Never notes folders or their READMEs.
+_brain_offer_listed() {
+    case "$1" in
+        skills/*|.claude/*|.agents/*|.grok/*|.gemini/*) return 0 ;;
+        AGENTS.md|CLAUDE.md|GEMINI.md|README.md) return 0 ;;
+    esac
+    return 1
+}
+
+# BRAIN_MISSING_FILES = listed template files this brain lacks. A file that is
+# already in this brain's history or in the online copy as last fetched is
+# skipped (it only needs fetching, and adding it here would block that).
+_brain_find_missing_files() {
+    local tdir src rel dest dir repo=0
+    tdir="$(_brain_template_dir)"
+    BRAIN_MISSING_FILES=()
+    dir="$(brain_root)" || return 0
+    [ -d "$tdir" ] || return 0
+    _brain_is_repo "$dir" && repo=1
+    while IFS= read -r -d '' src; do
+        rel="${src#"$tdir"/}"
+        _brain_offer_listed "$rel" || continue
+        dest="$dir/$rel"
+        { [ -e "$dest" ] || [ -L "$dest" ]; } && continue
+        _brain_dest_safe "$rel" || continue
+        if [ "$repo" -eq 1 ]; then
+            brain_git -C "$dir" --literal-pathspecs cat-file -e "HEAD:$rel" 2>/dev/null && continue
+            brain_git -C "$dir" --literal-pathspecs cat-file -e "@{u}:$rel" 2>/dev/null && continue
+            brain_git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && continue
+        fi
+        BRAIN_MISSING_FILES+=("$rel")
+    done < <(find "$tdir" -type f -print0 | sort -z)
+}
+
+# Under the brain lock: makes the missing folders, then adds the listed files.
+# Never overwrites. BRAIN_ADDED_FILES = what was added, BRAIN_FAILED = misses.
+_brain_apply_offer() {
+    local rel src tdir base folders_added=0
+    tdir="$(_brain_template_dir)"
+    base="$(brain_root)" || return 1
+    BRAIN_ADDED_FILES=()
+    BRAIN_FAILED=0
+    BRAIN_FAILED_FOLDERS=0
+    if [ "${#BRAIN_MISSING[@]}" -gt 0 ]; then
+        _brain_make_folders >/dev/null 2>&1
+        folders_added="$BRAIN_ADDED"
+        BRAIN_FAILED_FOLDERS="$BRAIN_FAILED"
+    fi
+    BRAIN_FAILED="$BRAIN_FAILED_FOLDERS"
+    BRAIN_FOLDERS_ADDED="$folders_added"
+    for rel in "${BRAIN_MISSING_FILES[@]}"; do
+        src="$tdir/$rel"
+        if _brain_dest_safe "$rel" && mkdir -p -- "$(dirname "$base/$rel")" 2>/dev/null \
+            && _brain_copy_new "$src" "$base/$rel"; then
+            BRAIN_ADDED_FILES+=("$rel")
+        else
+            BRAIN_FAILED=$((BRAIN_FAILED + 1))
+        fi
+    done
+    _brain_commit_offer "$base"
+    return 0
+}
+
+# Takes back exactly the paths this step staged, so nothing is left lined up.
+# Never resets more than the named files: no paths, the brain folder itself,
+# or a path that is not a plain path inside it is refused.
+_brain_unstage_offer() {
+    local dir="$1" p
+    shift
+    [ "$#" -gt 0 ] || return 1
+    for p in "$@"; do
+        case "$p" in ''|.|/*|..|../*|*/..|*/../*) return 1 ;; esac
+        [ "$p" != "$dir" ] || return 1
+        _normal_rel_ok "$p" || return 1
+    done
+    brain_git -C "$dir" --literal-pathspecs reset -q -- "$@" >/dev/null 2>&1
+    return 0
+}
+
+# Under the brain lock: keep the files in BRAIN_ADDED_FILES as one save, by
+# explicit path (nothing else is touched or staged), through the same commit
+# step Save my notes uses (so it is recorded as made on this computer and git's
+# own reason is kept). Hooks are off in brain_git, so no --no-verify is needed
+# here. BRAIN_OFFER_SHA = the new save. BRAIN_OFFER_WHY says why none was made:
+# none, first, ai, midway, ignored, lfs, fail. BRAIN_OFFER_IGNORED lists the
+# files the person's own ignore settings keep out of any save.
+_brain_commit_offer() {
+    local dir="$1" rel
+    local -a keep=() old_files=("${BRAIN_SAVE_FILES[@]}")
+    BRAIN_OFFER_SHA='' BRAIN_OFFER_WHY='' BRAIN_OFFER_IGNORED=() BRAIN_OFFER_ERR=''
+    [ "${#BRAIN_ADDED_FILES[@]}" -gt 0 ] || return 0
+    _brain_is_repo "$dir" || { BRAIN_OFFER_WHY=none; return 0; }
+    brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || { BRAIN_OFFER_WHY=first; return 0; }
+    if ai_active_in "$dir"; then BRAIN_OFFER_WHY=ai; return 0; fi
+    if _brain_midway "$dir" || brain_join_chat_open "$dir"; then BRAIN_OFFER_WHY=midway; return 0; fi
+    for rel in "${BRAIN_ADDED_FILES[@]}"; do
+        if brain_git -C "$dir" check-ignore -q --no-index -- "$rel" 2>/dev/null; then BRAIN_OFFER_IGNORED+=("$rel")
+        else keep+=("$rel"); fi
+    done
+    if [ "${#keep[@]}" -eq 0 ]; then BRAIN_OFFER_WHY=ignored; return 0; fi
+    BRAIN_SAVE_FILES=("${keep[@]}")
+    if _brain_save_has_lfs "$dir"; then BRAIN_OFFER_WHY=lfs; BRAIN_SAVE_FILES=("${old_files[@]}"); return 0; fi
+    if ! brain_git -C "$dir" --literal-pathspecs add -- "${keep[@]}" >/dev/null 2>&1; then
+        _brain_unstage_offer "$dir" "${keep[@]}"
+        BRAIN_OFFER_WHY=fail
+    elif ! _brain_commit_files "$dir" 'Add starter files'; then
+        _brain_unstage_offer "$dir" "${keep[@]}"
+        BRAIN_OFFER_WHY=fail
+        if [ "$BRAIN_COMMIT_WHY" = who ]; then BRAIN_OFFER_ERR='Check the name and email in Settings.'
+        else BRAIN_OFFER_ERR="${BRAIN_COMMIT_ERR:-git gave no reason.}"; fi
+    else
+        BRAIN_OFFER_SHA="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
+    fi
+    BRAIN_SAVE_FILES=("${old_files[@]}")
+    return 0
+}
+
+# One plain line about the files just added, then the offer to send them.
+_brain_say_new_files() {
+    local dir="$1"
+    [ "${#BRAIN_ADDED_FILES[@]}" -gt 0 ] || return 0
+    if [ "${#BRAIN_OFFER_IGNORED[@]}" -gt 0 ]; then
+        ui_note "Not saved, because your brain's settings (.gitignore) ignore them: ${BRAIN_OFFER_IGNORED[*]}. They stay on this computer."
+    fi
+    if [ -n "$BRAIN_OFFER_SHA" ]; then
+        ui_tick 'Saved the new files on this computer.'
+        [ -n "$(brain_git -C "$dir" remote 2>/dev/null)" ] && _brain_offer_send "$dir" "$BRAIN_OFFER_SHA" "$BRAIN_OFFER_SHA"
+        return 0
+    fi
+    case "$BRAIN_OFFER_WHY" in
+        ai) ui_note 'An AI is working in your brain, so the new files are on this computer but not saved yet. Run this check again when it has finished.' ;;
+        midway) ui_note 'Your notes are part way through being brought together, so the new files are on this computer but not saved yet. Run this check again when that is finished.' ;;
+        first) ui_note 'The new files are on this computer. Nothing is saved in this brain yet, so use Save my notes now first, then run this check again.' ;;
+        ignored) ;;
+        lfs) ui_note 'The new files are on this computer, but this brain keeps large files in a separate store, so I did not save them. Use your usual git tool for them.' ;;
+        fail) ui_note "The new files are on this computer, but I could not save them: ${BRAIN_OFFER_ERR:-git gave no reason.}" ;;
+        *) ui_note 'The new files are on this computer. This brain is not set up for saving, so they stay here.' ;;
+    esac
+}
+
+# Starter files from an earlier offer that are on disk but in no save: listed,
+# on disk as a plain file, not in HEAD or the online copy, not ignored, and
+# byte for byte the shipped version (one the person edited is theirs).
+# BRAIN_UNSAVED_STARTERS.
+_brain_find_unsaved_starters() {
+    local tdir src rel dir
+    BRAIN_UNSAVED_STARTERS=()
+    tdir="$(_brain_template_dir)"
+    dir="$(brain_root)" || return 0
+    [ -d "$tdir" ] && _brain_is_repo "$dir" || return 0
+    brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 0
+    while IFS= read -r -d '' src; do
+        rel="${src#"$tdir"/}"
+        _brain_offer_listed "$rel" || continue
+        [ -f "$dir/$rel" ] && [ ! -L "$dir/$rel" ] || continue
+        _brain_dest_safe "$rel" || continue
+        cmp -s -- "$src" "$dir/$rel" || continue
+        brain_git -C "$dir" --literal-pathspecs cat-file -e "HEAD:$rel" 2>/dev/null && continue
+        brain_git -C "$dir" --literal-pathspecs cat-file -e "@{u}:$rel" 2>/dev/null && continue
+        brain_git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && continue
+        brain_git -C "$dir" check-ignore -q --no-index -- "$rel" 2>/dev/null && continue
+        BRAIN_UNSAVED_STARTERS+=("$rel")
+    done < <(find "$tdir" -type f -print0 | sort -z)
+}
+
+_brain_save_unsaved_locked() {
+    BRAIN_ADDED_FILES=("${BRAIN_UNSAVED_STARTERS[@]}")
+    _brain_commit_offer "$1"
+}
+
+# After the main offer: starter files left unsaved by an earlier skipped save.
+_brain_offer_unsaved_starters() {
+    local dir i rc
+    [ -z "${BRAIN_OFFER_WHY:-}" ] || return 0
+    dir="$(brain_root)" || return 0
+    _brain_find_unsaved_starters
+    [ "${#BRAIN_UNSAVED_STARTERS[@]}" -gt 0 ] || return 0
+    ui_say 'Some starter files from an earlier offer were never saved:'
+    for ((i = 0; i < ${#BRAIN_UNSAVED_STARTERS[@]}; i++)); do ui_note "  ${BRAIN_UNSAVED_STARTERS[i]}"; done
+    ui_confirm 'Save them now?' y || return 0
+    soa_with_lock brain 10 _brain_save_unsaved_locked "$dir"
+    rc=$?
+    if [ "$rc" -eq 75 ]; then ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 0; fi
+    _brain_say_new_files "$dir"
+    return 0
+}
+
+# Lists missing folders and starter files together, adds them after one yes.
+# A no is remembered for this run. 0 = done or declined, 1 = could not add.
+_brain_check_folders_main() {
+    local root dir i key rc offer_key base
     base="$(brain_root)" || { brain_gone_say; return 1; }
+    dir="$base"
     root="$(resolve_path "$base")" || return 1
+    BRAIN_OFFER_WHY=''
+    _brain_sync_for_offer
     _brain_find_missing
     for key in "${BRAIN_UNSAFE[@]}"; do
         ui_warn "The $(_brain_default_rel "$key") folder points outside your brain, so I will leave it alone."
     done
-    if [ "${#BRAIN_MISSING[@]}" -eq 0 ]; then
+    _brain_find_missing_files
+    if [ "${#BRAIN_MISSING[@]}" -eq 0 ] && [ "${#BRAIN_MISSING_FILES[@]}" -eq 0 ]; then
         [ "${#BRAIN_UNSAFE[@]}" -eq 0 ] && ui_tick 'All the usual brain folders are there.'
+        _brain_note_agents_skills
         return 0
     fi
-    ui_say 'Your brain is missing these folders:'
+    offer_key="$root|${BRAIN_MISSING[*]}|${BRAIN_MISSING_FILES[*]}"
+    if [ "${BRAIN_OFFER_DECLINED:-}" = "$offer_key" ]; then _brain_note_agents_skills; return 0; fi
+    if [ "${#BRAIN_MISSING[@]}" -gt 0 ] && [ "${#BRAIN_MISSING_FILES[@]}" -gt 0 ]; then
+        ui_say 'Your brain is missing these folders and starter files:'
+    elif [ "${#BRAIN_MISSING[@]}" -gt 0 ]; then
+        ui_say 'Your brain is missing these folders:'
+    else
+        ui_say 'Your brain is missing these starter files:'
+    fi
     for ((i = 0; i < ${#BRAIN_MISSING[@]}; i++)); do ui_note "  ${BRAIN_MISSING[i]#"$root"/}"; done
-    ui_confirm 'Add them now? Nothing that exists will be changed.' y || return 1
-    if ! soa_with_lock brain 10 _brain_make_folders; then
-        ui_warn "Only $BRAIN_ADDED folder(s) could be added."
+    for ((i = 0; i < ${#BRAIN_MISSING_FILES[@]}; i++)); do ui_note "  ${BRAIN_MISSING_FILES[i]}"; done
+    if ! ui_confirm 'Add them now? Nothing that exists will be changed.' y; then
+        BRAIN_OFFER_DECLINED="$offer_key"
+        _brain_note_agents_skills
+        return 0
+    fi
+    soa_with_lock brain 10 _brain_apply_offer
+    rc=$?
+    if [ "$rc" -eq 75 ]; then
+        ui_warn 'Your brain is busy right now. Please try again in a moment.'
         return 1
     fi
-    ui_tick "Added $BRAIN_ADDED folder(s)."
+    if [ "$BRAIN_FAILED" -gt 0 ]; then
+        ui_warn 'I could not add everything. Check that your brain folder can be written to.'
+    fi
+    if [ $((BRAIN_FOLDERS_ADDED + ${#BRAIN_ADDED_FILES[@]})) -gt 0 ]; then
+        ui_tick "Added $((BRAIN_FOLDERS_ADDED + ${#BRAIN_ADDED_FILES[@]})) item(s)."
+        _brain_say_new_files "$dir"
+    fi
+    _brain_note_agents_skills
+    [ "$BRAIN_FAILED" -eq 0 ]
+}
+
+brain_check_folders() {
+    local rc
+    _brain_check_folders_main
+    rc=$?
+    _brain_offer_unsaved_starters
+    return "$rc"
+}
+
+# Reads only. If AGENTS.md exists and never mentions the skills folder, says
+# what line to add. The file is never changed. Once per call.
+_brain_note_agents_skills() {
+    local agents base
+    base="$(brain_root)" || return 0
+    agents="$base/AGENTS.md"
+    [ -f "$agents" ] && [ ! -L "$agents" ] || return 0
+    [ -f "$base/skills/grill-me.md" ] || return 0
+    grep -qF 'skills/' -- "$agents" 2>/dev/null && return 0
+    ui_say 'Your AGENTS.md has no line about skills, so saying "grill me" will not work in plain words yet.'
+    ui_note 'I have not changed your file. To switch it on, add this line to AGENTS.md yourself, or ask your AI to:'
+    ui_note "  When the person says \"grill me\" or types /grill-me (in Codex, \$grill-me), follow \`skills/grill-me.md\`."
     return 0
 }
 
@@ -191,7 +441,7 @@ _brain_note_rels() {
     BRAIN_NOTE_RELS=()
     BRAIN_UNSAFE=()
     root="$(resolve_path "$1")" || return 1
-    for key in "${SOA_BRAIN_KEYS[@]}"; do
+    for key in "${SOA_BRAIN_KEYS[@]}" SKILLS_DIR; do
         abs="$(brain_conf_get "$key")"
         rc=$?
         if [ "$rc" -eq 2 ]; then BRAIN_UNSAFE+=("$key"); continue; fi

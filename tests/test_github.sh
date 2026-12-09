@@ -160,8 +160,10 @@ t_case 'link: yes adds the missing folders'
 assert_file "$HOME/Work/my-notes/memory/README.md"
 t_case 'link: existing files are left as they were'
 assert_eq "$(cat "$HOME/Work/my-notes/README.md")" 'my own readme'
-t_case 'link: only missing folders were added, not the starter README'
-assert_eq "$([ -e "$HOME/Work/my-notes/AGENTS.md" ] && echo yes)" ''
+t_case 'link: the missing rule file is added in the same offer'
+assert_eq "$([ -e "$HOME/Work/my-notes/AGENTS.md" ] && echo yes)" yes
+t_case 'link: but not a per-folder README into a folder that already exists'
+assert_eq "$([ -e "$HOME/Work/my-notes/notes/daily/README.md" ] && echo yes)" ''
 
 t_case 'link: a taken folder name is refused, nothing replaced'
 fresh_home; signed_in; make_remote_brain my-notes

@@ -822,6 +822,41 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
 `REDACTED`, `TODO` or a path do not count. Also skip file names `.env*`,
 `*.pem`, `*.key`, `id_rsa*`, `*credentials*`.
 
+#### Skills in the brain template (grill-me)
+
+- `template/brain/skills/grill-me.md` is the one source of the text (under 60
+  lines, names no save command; it points at the house rules in `AGENTS.md`).
+  `skills/grill-me.NOTICE.md` credits the idea (mattpocock/skills, MIT); the
+  text is our own.
+- Wrappers hold no copy, only "read `skills/grill-me.md`":
+  `.claude/skills/grill-me/SKILL.md` (Claude Code, `/grill-me`),
+  `.agents/skills/grill-me/SKILL.md` (Antigravity `/grill-me`; Codex `$grill-me`),
+  `.grok/skills/grill-me/SKILL.md` (Grok, `/grill-me`),
+  `.gemini/commands/grill-me.toml` (Gemini CLI, `/grill-me`).
+- `AGENTS.md` carries a "Skills" line, so any AI can use the phrase "grill me".
+- `skills` is a fixed folder name (not a `brain.conf` key). It joins the saved
+  set through `brain_conf_get SKILLS_DIR`, with the same inside-the-brain and
+  not-a-link-out checks as the keyed folders.
+- Existing brains: `brain_check_folders` (link step and Brain > Check my
+  folders) first fetches and fast-forwards the brain, then lists missing
+  folders and starter files together with ONE yes/no (a no is remembered for
+  this run). The files are a fixed list: `skills/*`, the four wrapper folders
+  and `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`. A file already in
+  `HEAD` or `@{u}`, or present in any form (file, folder, link, dangling link),
+  is never added. It never overwrites; an edited `AGENTS.md` keeps its text and
+  gets a printed hint instead. Files it adds are not committed yet (held).
+- Saving the files it adds: by explicit path through `_brain_commit_files`,
+  after dropping any path the person's ignore settings keep out; any failure
+  unstages exactly those paths (`_brain_unstage_offer` refuses no paths, the
+  brain folder, and any path outside it). Starter files left on disk unsaved
+  by a skipped save are offered again by the next check when they are
+  untracked, in no save, not ignored and byte-identical to the shipped
+  version. When a starter file changes in a later version, that finder must
+  accept the blob id of any shipped version, and that list is kept with the
+  files.
+- Tests: `tests/test_skill_grill.sh`, `tests/test_skill_offer.sh`,
+  `tests/test_skill_save.sh`, `tests/test_skill_commit.sh`.
+
 ### Lane 2c: projects and pair up
 
 Files: `lib/projects.sh`, `lib/pair.sh`, `briefs/` (pair, project,

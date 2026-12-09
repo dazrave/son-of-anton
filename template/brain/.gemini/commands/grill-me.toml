@@ -1,0 +1,5 @@
+description = "Interview me about a plan, one question at a time, before any work starts"
+prompt = """
+Read `skills/grill-me.md` in this brain and follow it exactly.
+What to be grilled about, if anything: {{args}}
+"""
