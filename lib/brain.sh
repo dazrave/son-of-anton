@@ -179,6 +179,7 @@ _brain_find_missing_files() {
         if [ "$repo" -eq 1 ]; then
             brain_git -C "$dir" --literal-pathspecs cat-file -e "HEAD:$rel" 2>/dev/null && continue
             brain_git -C "$dir" --literal-pathspecs cat-file -e "@{u}:$rel" 2>/dev/null && continue
+            brain_git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && continue
         fi
         BRAIN_MISSING_FILES+=("$rel")
     done < <(find "$tdir" -type f -print0 | sort -z)
@@ -214,8 +215,17 @@ _brain_apply_offer() {
 }
 
 # Takes back exactly the paths this step staged, so nothing is left lined up.
+# Never resets more than the named files: no paths, the brain folder itself,
+# or a path that is not a plain path inside it is refused.
 _brain_unstage_offer() {
-    local dir="$1"
+    local dir="$1" p
+    shift
+    [ "$#" -gt 0 ] || return 1
+    for p in "$@"; do
+        case "$p" in ''|.|/*|..|../*|*/..|*/../*) return 1 ;; esac
+        [ "$p" != "$dir" ] || return 1
+        _normal_rel_ok "$p" || return 1
+    done
     brain_git -C "$dir" --literal-pathspecs reset -q -- "$@" >/dev/null 2>&1
     return 0
 }

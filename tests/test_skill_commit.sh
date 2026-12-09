@@ -171,4 +171,84 @@ printf 'y' | brain_check_folders >/dev/null
 t_case 'saved here: the save is recorded as made on this computer'
 assert_contains "$(cat "$(brain_state_home "$BR")/saved-here" 2>/dev/null)" "$(git -C "$BR" rev-parse HEAD)"
 
+# ---- T1: the person's own staged work survives a failed starter save ----
+fresh "$BR"
+printf 'v1\n' >"$BR/notes/topics/s.md"; git -C "$BR" add notes/topics/s.md
+printf 'v2 on disk only\n' >"$BR/notes/topics/s.md"
+index_before="$(git -C "$BR" ls-files -s)"
+git config --global --unset user.name; git config --global --unset user.email
+git config --global user.useConfigOnly true
+saved_env="$(export -p | grep -E 'GIT_(AUTHOR|COMMITTER)_')"
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+printf 'y' | brain_check_folders >/dev/null 2>&1
+git config --global user.name tester; git config --global user.email t@example.invalid
+git config --global --unset user.useConfigOnly
+eval "$saved_env"
+t_case 'staged work: after a failed starter save the staged version is untouched'
+assert_eq "$(git -C "$BR" ls-files -s)" "$index_before"
+t_case 'staged work: and the disk version is untouched too'
+assert_eq "$(cat "$BR/notes/topics/s.md")" 'v2 on disk only'
+t_case 'unstage: no paths is refused'
+_brain_unstage_offer "$BR"; assert_rc $? 1
+t_case 'unstage: the brain folder itself is refused'
+_brain_unstage_offer "$BR" "$BR"; assert_rc $? 1
+t_case 'unstage: a path with .. is refused'
+_brain_unstage_offer "$BR" 'a/../b'; assert_rc $? 1
+t_case 'unstage: an absolute path is refused'
+_brain_unstage_offer "$BR" /etc/passwd; assert_rc $? 1
+t_case 'unstage: a refused call changes nothing'
+assert_eq "$(git -C "$BR" ls-files -s)" "$index_before"
+
+# ---- T2: a starter path the person staged is never written over ----
+fresh "$BR"
+printf 'mine staged\n' >"$BR/skills-draft"; mkdir -p "$BR/skills"; printf 'mine staged\n' >"$BR/skills/grill-me.md"
+git -C "$BR" add skills/grill-me.md; rm -f "$BR/skills/grill-me.md" "$BR/skills-draft"
+out="$(printf 'yn' | brain_check_folders 2>&1)"
+t_case 'staged path: it is not offered'
+assert_not_contains "$out" 'skills/grill-me.md
+'
+t_case 'staged path: the staged version is still the staged version'
+assert_eq "$(git -C "$BR" show :skills/grill-me.md)" 'mine staged'
+t_case 'staged path: nothing was written over it on disk'
+assert_eq "$([ -e "$BR/skills/grill-me.md" ] && echo yes)" ''
+
+# ---- the midway skip with a real stopped rebase ----
+fresh "$BR"
+printf 'two\n' >"$BR/notes/daily/two.md"; git -C "$BR" add -A; git -C "$BR" commit -q -m two
+GIT_SEQUENCE_EDITOR="sed -i 1s/pick/edit/" git -C "$BR" rebase -q -i HEAD~1 >/dev/null 2>&1
+head_mid="$(git -C "$BR" rev-parse HEAD)"
+state_mid="$(find "$BR/.git/rebase-merge" -type f | sort | tr '\n' ' ')"
+out="$(printf 'y' | brain_check_folders 2>&1)"
+t_case 'rebase: nothing is saved into the middle of a stopped rebase'
+assert_eq "$(git -C "$BR" rev-parse HEAD)" "$head_mid"
+t_case 'rebase: the rebase state is untouched'
+assert_eq "$(find "$BR/.git/rebase-merge" -type f | sort | tr '\n' ' ')" "$state_mid"
+t_case 'rebase: it says the notes are part way through being brought together'
+assert_contains "$out" 'part way through being brought together'
+git -C "$BR" rebase --abort >/dev/null 2>&1
+
+# ---- the unsaved-starter finder: index check and online-copy check ----
+fresh "$BR"
+ai_on; printf 'y' | brain_check_folders >/dev/null 2>&1; ai_off
+git -C "$BR" add .grok/skills/grill-me/SKILL.md
+out="$(printf 'n' | brain_check_folders 2>&1)"
+t_case 'unsaved finder: a file the person already staged is not offered again'
+assert_not_contains "$out" '  .grok/skills/grill-me/SKILL.md'
+t_case 'unsaved finder: the others still are'
+assert_contains "$out" '  .claude/skills/grill-me/SKILL.md'
+
+A="$HOME/Work/comp-a2"; B="$HOME/Work/comp-b2"
+fresh "$A" origin
+O2="$ORIGIN"
+git clone -q "$O2" "$B" 2>/dev/null
+config_set BRAIN_DIR "$A"; printf 'yy' | brain_check_folders >/dev/null 2>&1
+config_set BRAIN_DIR "$B"
+for w in "${WRAPPERS[@]}" skills/grill-me.md skills/grill-me.NOTICE.md; do
+    mkdir -p "$B/$(dirname "$w")"; cp "$TPL/$w" "$B/$w"
+done
+git -C "$B" fetch -q origin
+ai_on; out="$(printf 'n' | brain_check_folders 2>&1)"; ai_off
+t_case 'unsaved finder: a file already online is not offered for saving'
+assert_not_contains "$out" 'never saved'
+
 t_finish

@@ -844,8 +844,17 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
   `HEAD` or `@{u}`, or present in any form (file, folder, link, dangling link),
   is never added. It never overwrites; an edited `AGENTS.md` keeps its text and
   gets a printed hint instead. Files it adds are not committed yet (held).
+- Saving the files it adds: by explicit path through `_brain_commit_files`,
+  after dropping any path the person's ignore settings keep out; any failure
+  unstages exactly those paths (`_brain_unstage_offer` refuses no paths, the
+  brain folder, and any path outside it). Starter files left on disk unsaved
+  by a skipped save are offered again by the next check when they are
+  untracked, in no save, not ignored and byte-identical to the shipped
+  version. When a starter file changes in a later version, that finder must
+  accept the blob id of any shipped version, and that list is kept with the
+  files.
 - Tests: `tests/test_skill_grill.sh`, `tests/test_skill_offer.sh`,
-  `tests/test_skill_save.sh`.
+  `tests/test_skill_save.sh`, `tests/test_skill_commit.sh`.
 
 ### Lane 2c: projects and pair up
 
