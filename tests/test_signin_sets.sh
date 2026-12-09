@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign-in sets (A20): the data. Ids, names, folders, keys per set, and the
+# Sign-in sets: the data. Ids, names, folders, keys per set, and the
 # promise that nothing a person types can become a path outside sign-ins/.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# How your AI talks (A16), the people-facing half: the block in the opening
+# How your AI talks, the people-facing half: the block in the opening
 # briefs, the on/off screen, the Settings row and the setup step. Everything
 # happens inside this test's own temp folder.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2059,SC2319
@@ -265,7 +265,7 @@ t_case 'settings: with no brain it says so and changes nothing'
 assert_eq "$([ -e "$no_brain" ] && echo made)-$(printf '%s' "$out" | grep -c 'Your brain is not set up yet')" '-1'
 config_set BRAIN_DIR "$BR"
 
-# ---- a file that clashes, opened in Settings, then Done (round 2, item 3)
+# ---- a file that clashes, opened in Settings, then Done
 new_brain 'A=1\nTALK=detail,summary\n'
 out="$(typed '\n' talk_settings)"
 t_case 'settings: a clashing file opens as the resolved set'

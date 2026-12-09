@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D7: `soa second-opinion` has its own time limit and cleans up on every exit
+# `soa second-opinion` has its own time limit and cleans up on every exit
 # path (time limit, signal, success). Nothing is left in the brain, and the
 # whole process group of the second AI is gone afterwards.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
@@ -115,22 +115,22 @@ t_case 'success: the grandchild the stub left is not our concern, but the group 
 t_wait_for bash -c "! kill -0 \$(cat $T_TMP/grandchild.pid) 2>/dev/null"
 alive "$T_TMP/grandchild.pid" && t_bad 'a leftover process survived' || t_ok
 
-# ---- B1: what the second AI leaves running is stopped when it answers -----------------
+# ---- what the second AI leaves running is stopped when it answers -----------------
 rm -f "$T_TMP/grandchild.pid" "$T_TMP/child.pid"
 out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
-t_case 'B1: the answer came back'
+t_case 'the answer came back'
 assert_rc "$rc" 0
-t_case 'B1: what the second AI left running is gone at once (no waiting)'
+t_case 'what the second AI left running is gone at once (no waiting)'
 alive "$T_TMP/grandchild.pid" && t_bad 'a left-over process is still running' || t_ok
-t_case 'B1: so the next second opinion starts at once'
+t_case 'so the next second opinion starts at once'
 second_lock_free; assert_rc $? 0
 start=$SECONDS
 out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
 assert_rc "$rc" 0
-t_case 'B1: ... and it did not wait for anything'
+t_case '... and it did not wait for anything'
 assert_not_contains "$out" 'still running'
 
-# ---- S6: one limit means one limit ----------------------------------------------------
+# ---- one limit means one limit ----------------------------------------------------
 for lock in second brain; do
     marker="$T_TMP/hold-$lock"
     : >"$marker"
@@ -141,11 +141,11 @@ for lock in second brain; do
     out="$(SOA_OPINION_LIMIT=25 SOA_OPINION_WAIT=60 SOA_BRAIN_LOCK_WAIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
     took=$((SECONDS - start))
     rm -f "$marker"; wait "$holder" 2>/dev/null
-    t_case "S6 $lock busy for ever: the command still returns within the limit"
+    t_case "$lock busy for ever: the command still returns within the limit"
     [ "$took" -le 28 ] && t_ok || t_bad "took $took s"
-    t_case "S6 $lock busy for ever: it gives up while the second AI would still have its minimum time (half of a short limit)"
+    t_case "$lock busy for ever: it gives up while the second AI would still have its minimum time (half of a short limit)"
     [ "$took" -le 19 ] && t_ok || t_bad "took $took s"
-    t_case "S6 $lock busy for ever: it fails with a plain busy line"
+    t_case "$lock busy for ever: it fails with a plain busy line"
     [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
 done
 
@@ -181,7 +181,7 @@ assert_eq "$(grep -c '^BIN=' "$STUB_LOG" 2>/dev/null)" '0'
 t_case 'no cache folder: nothing was made in the root folder'
 assert_eq "$(find / -maxdepth 1 -name 'opinion-answer.*' 2>/dev/null | wc -l)" '0'
 
-# ---- R1: a helper in a NEW session does not hold any launcher lock ---------------------
+# ---- a helper in a NEW session does not hold any launcher lock ---------------------
 t_stub codex <<EOS
 #!/usr/bin/env bash
 case "\${1:-} \${2:-}" in 'login status') exit 0 ;; 'mcp list') echo '[]'; exit 0 ;; esac
@@ -196,19 +196,19 @@ EOS
 rm -f "$T_TMP/stray.pid"
 out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
 t_wait_for test -s "$T_TMP/stray.pid"
-t_case 'R1: the answer came back'
+t_case 'the answer came back'
 assert_rc "$rc" 0
-t_case 'R1: the helper in its own session is still alive (the launcher does not signal it)'
+t_case 'the helper in its own session is still alive (the launcher does not signal it)'
 alive "$T_TMP/stray.pid" && t_ok || t_bad 'it was stopped'
-t_case 'R1: yet the second-opinion lock is free at once'
+t_case 'yet the second-opinion lock is free at once'
 second_lock_free; assert_rc $? 0
-t_case 'R1: the brain lock is free too'
+t_case 'the brain lock is free too'
 soa_with_lock brain 0 true; assert_rc $? 0
-t_case 'R1: the scratch lock of the chat is not held by the helper either'
+t_case 'the scratch lock of the chat is not held by the helper either'
 assert_eq "$(for f in /proc/"$(cat "$T_TMP/stray.pid")"/fd/*; do readlink "$f"; done 2>/dev/null | grep -c '\.lock')" '0'
-t_case 'R1: the second AI itself was given no inherited descriptor above 2'
+t_case 'the second AI itself was given no inherited descriptor above 2'
 assert_eq "$(tr -d ' \n' <"$T_TMP/fds.seen")" ''
-t_case 'R1: so the next second opinion starts at once'
+t_case 'so the next second opinion starts at once'
 start=$SECONDS
 out="$(SOA_OPINION_LIMIT=30 soa_opinion_main --ai codex --ask "$T_TMP/ask.txt" 2>&1)"; rc=$?
 assert_rc "$rc" 0
@@ -233,7 +233,7 @@ t_case 'N-1: the second AI never saw SOA_LIMITED_REAP'
 assert_eq "$(cat "$T_TMP/reap.seen" 2>/dev/null)" 'unset'
 
 rm -f "$(history_file)"
-# ---- S8: a signal during a wait acts within about a second --------------------------------
+# ---- a signal during a wait acts within about a second --------------------------------
 stuck_probe_codex() {
     t_stub codex <<EOS
 #!/usr/bin/env bash
@@ -259,11 +259,11 @@ for sig in TERM INT; do
     t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
     wait "$job" 2>/dev/null; rc=$?
     took=$((SECONDS - start))
-    t_case "S8 $sig during the lock wait: it ends within about a second"
+    t_case "$sig during the lock wait: it ends within about a second"
     [ "$took" -le 3 ] && t_ok || t_bad "took $took s"
-    t_case "S8 $sig during the lock wait: with a failing status"
+    t_case "$sig during the lock wait: with a failing status"
     [ "$rc" -ne 0 ] && t_ok || t_bad "status $rc"
-    t_case "S8 $sig during the lock wait: nothing is left behind"
+    t_case "$sig during the lock wait: nothing is left behind"
     assert_eq "$(leftovers)" '0'
     rm -f "$marker"; wait "$holder" 2>/dev/null
     # (b) during the Codex add-ons check
@@ -278,14 +278,14 @@ for sig in TERM INT; do
     t_wait_for bash -c "! kill -0 $pid 2>/dev/null"
     wait "$job" 2>/dev/null; rc=$?
     took=$((SECONDS - start))
-    t_case "S8 $sig during the add-ons check: it ends within about a second"
+    t_case "$sig during the add-ons check: it ends within about a second"
     [ "$took" -le 3 ] && t_ok || t_bad "took $took s"
-    t_case "S8 $sig during the add-ons check: the stuck check is stopped too"
+    t_case "$sig during the add-ons check: the stuck check is stopped too"
     t_wait_for bash -c "! kill -0 \$(cat $T_TMP/mcp.pid) 2>/dev/null"; assert_rc $? 0
-    t_case "S8 $sig during the add-ons check: nothing is left and the locks are free"
+    t_case "$sig during the add-ons check: nothing is left and the locks are free"
     assert_eq "$(leftovers)" '0'
     second_lock_free; assert_rc $? 0
-    t_case "S8 $sig during the add-ons check: no history line"
+    t_case "$sig during the add-ons check: no history line"
     assert_eq "$(hist_lines)" '0'
 done
 slow_codex

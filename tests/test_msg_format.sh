@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Messages between AIs: names, ids, headers, cleaning, states (lane 2g).
+# Messages between AIs: names, ids, headers, cleaning, states.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox

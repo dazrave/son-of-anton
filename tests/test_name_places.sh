@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18): where the name shows and where the
+# Your own name for the assistant: where the name shows and where the
 # original name stays on purpose. Two explicit lists, so a new "Son of Anton"
 # in the code forces a decision:
 #   USES_NAME  lines that must call soa_name (and must not hold the literal)

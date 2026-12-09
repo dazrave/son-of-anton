@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Every git call in a brain goes through one wrapper (A22 item 4): programs
-# kept in the brain (git hooks) never run (review 2 D6), submodules are never
-# sent along (D5), no background tidy-up, and a static check that the brain
+# Every git call in a brain goes through one wrapper: programs
+# kept in the brain (git hooks) never run, submodules are never
+# sent along, no background tidy-up, and a static check that the brain
 # files call git only through a wrapper.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
@@ -10,7 +10,7 @@ source "$TESTS_DIR/brain_world.sh"
 t_load
 ui_init
 
-# ---- D6: no hook runs at start-up or while sending ------------------------
+# ---- no hook runs at start-up or while sending ------------------------
 new_world
 HOOKLOG="$T_TMP/hooks.log"
 for h in post-merge reference-transaction post-checkout pre-push post-commit pre-commit; do
@@ -32,7 +32,7 @@ assert_eq "$(online_file notes/daily/mine.md)" mine
 t_case 'hooks: no program in the brain ran while saving and sending'
 assert_eq "$(cat "$HOOKLOG")" ''
 
-# ---- D5: a submodule is never sent along ----------------------------------
+# ---- a submodule is never sent along ----------------------------------
 new_world
 SUBORIG="$T_TMP/sub.git"
 git init -q --bare "$SUBORIG"; git -C "$SUBORIG" symbolic-ref HEAD refs/heads/main

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lane 2c review fixes: links that lead out of the brain, untrusted project
+# Fixes: links that lead out of the brain, untrusted project
 # text in briefs, download folders, name collisions, sign-in details in
 # addresses, failed writes, terminal control characters, long lists and
 # plain download errors.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19): a person with ONE brain sees exactly what
+# More than one brain: a person with ONE brain sees exactly what
 # they saw before; the banner rule for brain names (ASCII up to 40 characters
 # in the box, anything else on a plain line); no brain name in a padded row.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154

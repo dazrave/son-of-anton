@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19, round 2): a window never falls back to
+# More than one brain: a window never falls back to
 # another brain; adding a brain is all or nothing; the folder is kept as
 # configured; no brain inside another; removal moves the project list aside;
 # the migration keeps the name; the "stays where it is" line; what "already a

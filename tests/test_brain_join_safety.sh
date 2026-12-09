@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A22 round 2: nothing a person or an AI wrote is thrown away without a copy,
+# Nothing a person or an AI wrote is thrown away without a copy,
 # and "nothing was lost" is only said when it was just proved.
-#  B1 --stop keeps copies first   B2 recovery never undoes later edits
-#  B3 online files cannot choose how notes join; kinds with no marker lines
+#  --stop keeps copies first; recovery never undoes later edits;
+#  online files cannot choose how notes join; kinds with no marker lines
 #     keep both versions; notes joined line by line are named
 #  10 an identical new file is not in the way   7 a chat's stale copy
 #  8  guards for the proof, the recovery check and the Ctrl+C shield
@@ -26,24 +26,24 @@ clash_world() {
     git -C "$BA" commit -q -am 'a side'
 }
 
-# ---- B1: --stop keeps a copy of resolved text, and says so first ------------------
+# ---- --stop keeps a copy of resolved text, and says so first ------------------
 clash_world
 ss --join
-t_case 'B1: --join leaves shared.md marked (6)'
+t_case '--join leaves shared.md marked (6)'
 assert_eq "$T_RC" 6
 printf 'line one\nline two from A and B, resolved by hand\nline three\n' >"$BA/notes/topics/shared.md"
 ss --join --stop
-t_case 'B1: --stop works (0)'
+t_case '--stop works (0)'
 assert_eq "$T_RC" 0
 kept="$(find "$(kept_root)" -name shared.md -type f 2>/dev/null | head -n 1)"
-t_case 'B1: the resolved text is in a kept folder outside the brain'
+t_case 'the resolved text is in a kept folder outside the brain'
 assert_contains "$(cat "$kept" 2>/dev/null)" 'resolved by hand'
-t_case 'B1: the kept folder is private (700)'
+t_case 'the kept folder is private (700)'
 assert_eq "$(stat -c %a "${kept%/notes/topics/shared.md}" 2>/dev/null)" 700
-t_case 'B1: where the copies are is said BEFORE the stopped line'
+t_case 'where the copies are is said BEFORE the stopped line'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -n -e 'are kept in' -e '^Stopped' | cut -d: -f1 | tr '\n' ' ')" '1 2 '
 assert_contains "$T_OUT" "kept in ${kept%/notes/topics/shared.md}"
-t_case 'B1: the note is back to this computer'"'"'s saved version'
+t_case 'the note is back to this computer'"'"'s saved version'
 assert_eq "$(sed -n 2p "$BA/notes/topics/shared.md")" 'line two from A'
 
 clash_world
@@ -52,10 +52,10 @@ printf 'resolved again\n' >"$BA/notes/topics/shared.md"
 mkdir -p "$(dirname "$(kept_root)")"; : >"$(kept_root)"
 before="$(snap_brain "$BA")"
 ss --join --stop
-t_case 'B1: when the copy cannot be made, nothing is stopped (1)'
+t_case 'when the copy cannot be made, nothing is stopped (1)'
 assert_eq "$T_RC" 1
 assert_contains "$T_OUT" 'Nothing was stopped: a copy of the edited notes could not be kept.'
-t_case 'B1: and nothing changed'
+t_case 'and nothing changed'
 assert_eq "$(snap_brain "$BA")" "$before"
 rm -f "$(kept_root)"
 
@@ -71,22 +71,22 @@ assert_eq "$T_RC|$(test -e "$BA/.git/MERGE_HEAD" && echo open)|$(test -e "$BA/no
 t_case '15: and the edit is kept'
 assert_contains "$(cat "$(find "$(kept_root)" -path '*notes/daily/b.md' | tail -n 1)")" 'edited during the join'
 
-# ---- B2: a hard kill, then a chat resolves the note, then soa save -------------------
+# ---- a hard kill, then a chat resolves the note, then soa save -------------------
 clash_world
 git_stub_on
 { ( export STUB_GIT_ON=--abort STUB_GIT_DO="stop KILL $BASHPID"; on a soa_save_main 'a' >/dev/null 2>&1 ); } 2>/dev/null
 git_stub_off
-t_case 'B2: the kill left the join open'
+t_case 'the kill left the join open'
 assert_file "$BA/.git/MERGE_HEAD"
 printf 'line one\nline two from A and from B\nline three\n' >"$BA/notes/topics/shared.md"
 ss 'brought notes together'
-t_case 'B2: the AI'"'"'s resolution was NOT undone; it is saved'
+t_case 'the AI'"'"'s resolution was NOT undone; it is saved'
 assert_eq "$T_RC|$(git -C "$BA" show HEAD:notes/topics/shared.md | sed -n 2p)" '0|line two from A and from B'
-t_case 'B2: soa save says the earlier try was cut short and left as it was'
+t_case 'soa save says the earlier try was cut short and left as it was'
 assert_contains "$T_OUT" 'was cut short, and notes were changed since, so I left them as they are.'
-t_case 'B2: never "nothing was lost" there'
+t_case 'never "nothing was lost" there'
 assert_not_contains "$T_OUT" 'Nothing was lost'
-t_case 'B2: and it went online, joined'
+t_case 'and it went online, joined'
 assert_eq "$(online_file notes/topics/shared.md | sed -n 2p)" 'line two from A and from B'
 
 clash_world
@@ -94,9 +94,9 @@ git_stub_on
 { ( export STUB_GIT_ON=--abort STUB_GIT_DO="stop KILL $BASHPID"; on a soa_save_main 'a' >/dev/null 2>&1 ); } 2>/dev/null
 git_stub_off
 ss 'again'
-t_case 'B2: nothing edited since the kill: soa save says it put everything back'
+t_case 'nothing edited since the kill: soa save says it put everything back'
 assert_contains "$T_OUT" 'was cut short. I put everything back as it was.'
-t_case 'B2: and then reports the clash (5)'
+t_case 'and then reports the clash (5)'
 assert_eq "$T_RC" 5
 
 # 8: the recovery check (a stale launcher marker never undoes another tool's join)
@@ -142,22 +142,22 @@ git_stub_off
 t_case '8: Ctrl+C to the whole window during a join: git finished, the join is whole'
 assert_eq "$(test -e "$BA/.git/MERGE_HEAD" && echo half)|$(git -C "$BA" rev-list --parents -n1 HEAD | wc -w | tr -d ' ')" '|3'
 
-# ---- B3: online rules cannot choose how notes are joined ---------------------------
+# ---- online rules cannot choose how notes are joined ---------------------------
 # (the rule arrives first and is brought in, then the same line changes on both sides)
 new_world
 confirm_place a
 printf '* merge=union\n' >"$BB/.gitattributes"
 git -C "$BB" add .gitattributes; git -C "$BB" commit -qm attrs; git -C "$BB" push -q origin HEAD:main
 on a brain_update_at_launch >/dev/null 2>&1
-t_case 'B3: (set-up) the online rule file is here now'
+t_case '(set-up) the online rule file is here now'
 assert_file "$BA/.gitattributes"
 printf 'line one\nline two from B\nline three\n' >"$BB/notes/topics/shared.md"
 git -C "$BB" commit -qam 'b side'; git -C "$BB" push -q origin HEAD:main
 printf 'line one\nline two from A\nline three\n' >"$BA/notes/topics/shared.md"
 ss 'a'
-t_case 'B3: a ".gitattributes * merge=union" from GitHub does not join the clash silently (5)'
+t_case 'a ".gitattributes * merge=union" from GitHub does not join the clash silently (5)'
 assert_eq "$T_RC" 5
-t_case 'B3: and the launcher wrote its own rules in the git folder'
+t_case 'and the launcher wrote its own rules in the git folder'
 assert_contains "$(cat "$BA/.git/info/attributes" 2>/dev/null)" '* merge=text conflict-marker-size=7 -working-tree-encoding'
 
 # not text: both kept, side by side
@@ -169,16 +169,16 @@ git -C "$BA" pull -q --no-rebase origin main 2>/dev/null
 printf '\0B2' >"$BB/notes/topics/pic.dat"; git -C "$BB" commit -qam b2; git -C "$BB" push -q origin HEAD:main
 printf '\0A2' >"$BA/notes/topics/pic.dat"; git -C "$BA" commit -qam a2
 ss --join
-t_case 'B3: not text: --join keeps both and has nothing to edit by hand (0)'
+t_case 'not text: --join keeps both and has nothing to edit by hand (0)'
 assert_eq "$T_RC" 0
 assert_contains "$T_OUT" 'Some notes could not be joined line by line, so both versions were kept:'
 assert_contains "$T_OUT" "notes/topics/pic.dat: changed in both places, and it cannot be joined line by line. This computer's version stays as notes/topics/pic.dat, and GitHub's version is now notes/topics/pic (from GitHub, $day).dat"
-t_case 'B3: not text: never told to look for marker lines'
+t_case 'not text: never told to look for marker lines'
 assert_not_contains "$T_OUT" '<<<<<<<'
-t_case 'B3: not text: this computer'"'"'s version under its name, GitHub'"'"'s beside it'
+t_case 'not text: this computer'"'"'s version under its name, GitHub'"'"'s beside it'
 assert_eq "$(od -An -c "$BA/notes/topics/pic.dat" | tr -d ' ')|$(od -An -c "$BA/notes/topics/pic (from GitHub, $day).dat" | tr -d ' ')" '\0A2|\0B2'
 ss 'brought notes together'
-t_case 'B3: not text: soa save then finishes and sends both'
+t_case 'not text: soa save then finishes and sends both'
 assert_eq "$T_RC|$(online_file "notes/topics/pic (from GitHub, $day).dat" | od -An -c | tr -d ' ')" '0|\0B2'
 
 # removed online, changed here
@@ -187,7 +187,7 @@ confirm_place a
 git -C "$BB" rm -q notes/daily/a.md; git -C "$BB" commit -qm rm; git -C "$BB" push -q origin HEAD:main
 printf 'hello, changed here\n' >"$BA/notes/daily/a.md"; git -C "$BA" commit -qam ch
 ss --join
-t_case 'B3: removed online, changed here: it stays, and the result says so'
+t_case 'removed online, changed here: it stays, and the result says so'
 assert_contains "$T_RC|$T_OUT" '0|'
 assert_contains "$T_OUT" 'notes/daily/a.md: removed on GitHub but changed here. It stays here as it is.'
 assert_eq "$(cat "$BA/notes/daily/a.md")" 'hello, changed here'
@@ -198,7 +198,7 @@ confirm_place a
 printf 'hello, changed online\n' >"$BB/notes/daily/a.md"; git -C "$BB" commit -qam ch; git -C "$BB" push -q origin HEAD:main
 git -C "$BA" rm -q notes/daily/a.md; git -C "$BA" commit -qm rm
 ss --join
-t_case 'B3: removed here, changed online: GitHub'"'"'s version comes back beside'
+t_case 'removed here, changed online: GitHub'"'"'s version comes back beside'
 assert_contains "$T_OUT" "notes/daily/a.md: removed here but changed on GitHub. GitHub's version is now notes/daily/a (from GitHub, $day).md"
 assert_eq "$(cat "$BA/notes/daily/a (from GitHub, $day).md")|$(test -e "$BA/notes/daily/a.md" && echo back)" 'hello, changed online|'
 
@@ -209,11 +209,11 @@ git -C "$BB" rm -q notes/daily/a.md; mkdir -p "$BB/notes/daily/a.md"; printf 'pa
 git -C "$BB" add -A; git -C "$BB" commit -qm folder; git -C "$BB" push -q origin HEAD:main
 printf 'hello, file here\n' >"$BA/notes/daily/a.md"; git -C "$BA" commit -qam ch
 ss --join
-t_case 'B3: a note here, a folder online: both kept'
+t_case 'a note here, a folder online: both kept'
 assert_contains "$T_OUT" "notes/daily/a.md: a note on one side and a folder on the other. This computer's version stays as notes/daily/a.md, and GitHub's version is now notes/daily/a (from GitHub, $day).md"
 assert_eq "$(cat "$BA/notes/daily/a.md")|$(cat "$BA/notes/daily/a (from GitHub, $day).md/part.md")" 'hello, file here|part'
 ss 'both'
-t_case 'B3: and soa save finishes it'
+t_case 'and soa save finishes it'
 assert_eq "$T_RC|$(test -e "$BA/.git/MERGE_HEAD" && echo open)" '0|'
 
 # changed on both sides, different lines: joined, and named
@@ -222,7 +222,7 @@ confirm_place a
 printf 'line one from B\nline two\nline three\n' >"$BB/notes/topics/shared.md"; git -C "$BB" commit -qam b; git -C "$BB" push -q origin HEAD:main
 printf 'line one\nline two\nline three from A\n' >"$BA/notes/topics/shared.md"
 ss 'a'
-t_case 'B3: notes joined line by line are named, with "read them again"'
+t_case 'notes joined line by line are named, with "read them again"'
 assert_contains "$T_OUT" $'These notes were changed in both places and joined automatically:\n  notes/topics/shared.md\nRead them again.'
 
 # ---- 10: the same new file on both computers ------------------------------------------

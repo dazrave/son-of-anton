@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sign-in sets (A20): only what is known is called separate (S2), and Gemini's
-# key files on the way up from the working folder are caught (S3).
+# Sign-in sets: only what is known is called separate, and Gemini's
+# key files on the way up from the working folder are caught.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
 source "$(dirname "$0")/helpers.sh"
 source "$(dirname "$0")/signin_world.sh"
@@ -9,7 +9,7 @@ root="$HOME/.config/son-of-anton/sign-ins"
 ID1='11111111-1111-4111-8111-111111111111'
 SECRET='SECRET-VALUE-do-not-print-123'
 
-# ---- S2: creating a set says what is known, per AI --------------------------------
+# ---- creating a set says what is known, per AI --------------------------------
 out="$(signin_set_create work Work 2>&1)"
 t_case 'create: Claude rests on the documentation, nothing is said to be checked here'
 assert_contains "$out" 'Claude: meant to be separate, not proven on this computer. Anthropic documents'
@@ -76,63 +76,63 @@ signin_set_select default
 t_case 'in the default set no such line is made'
 assert_eq "$(signin_ai_lines)" ''
 
-# ---- S3: Gemini reads .env files on the way up -------------------------------------
+# ---- Gemini reads .env files on the way up -------------------------------------
 signin_set_select work
 export STUB_ANSWER=''
 : >"$STUB_LOG"
 mkdir -p "$HOME/.gemini"
 printf 'GEMINI_API_KEY=%s\n' "$SECRET" >"$HOME/.gemini/.env"
-t_case 'S3: a key file in the home folder (above the brain) marks Gemini not separate, with its path'
+t_case 'a key file in the home folder (above the brain) marks Gemini not separate, with its path'
 out="$(signin_ai_lines)"
 assert_contains "$out" "Gemini: not separate. Gemini also reads a key from $HOME/.gemini/.env"
-t_case 'S3: the key value is never printed'
+t_case 'the key value is never printed'
 assert_not_contains "$out" "$SECRET"
-t_case 'S3: starting Gemini in the set says so, and with nobody to ask nothing starts'
+t_case 'starting Gemini in the set says so, and with nobody to ask nothing starts'
 : >"$STUB_LOG"
 out="$(SOA_INPUT=none _chat_go new gemini '' "$ID1" hi </dev/null 2>&1)"
 assert_contains "$out" "$HOME/.gemini/.env"
 assert_contains "$out" 'nothing was started'
-t_case 'S3: ... Gemini was not started'
+t_case '... Gemini was not started'
 assert_eq "$(grep -c '^BIN=gemini' "$STUB_LOG")" '0'
-t_case 'S3: the value is not in what was said'
+t_case 'the value is not in what was said'
 assert_not_contains "$out" "$SECRET"
-t_case 'S3: asked, and the answer is no: nothing starts'
+t_case 'asked, and the answer is no: nothing starts'
 : >"$STUB_LOG"
 out="$(printf 'n' | SOA_INPUT=pipe _chat_go new gemini '' "$ID1" hi 2>&1)"
 assert_eq "$(grep -c '^BIN=gemini' "$STUB_LOG")" '0'
-t_case 'S3: asked, and the answer is yes: it starts'
+t_case 'asked, and the answer is yes: it starts'
 : >"$STUB_LOG"
 out="$(printf 'y' | SOA_INPUT=pipe _chat_go new gemini '' "$ID1" hi 2>&1)"
 assert_eq "$(grep -c '^BIN=gemini' "$STUB_LOG")" '1'
-t_case 'S3: a file with no key name in it is no problem'
+t_case 'a file with no key name in it is no problem'
 printf 'SOMETHING_ELSE=1\n' >"$HOME/.gemini/.env"
 assert_not_contains "$(signin_ai_lines)" 'Gemini: not separate'
-t_case 'S3: a plain .env with a Google key name, nearer to the brain, is caught'
+t_case 'a plain .env with a Google key name, nearer to the brain, is caught'
 printf 'export GOOGLE_API_KEY = %s\n' "$SECRET" >"$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
-t_case 'N1: a NAME: value line is caught'
+t_case 'a NAME: value line is caught'
 printf 'GEMINI_API_KEY: %s\n' "$SECRET" >"$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
-t_case 'N1: GOOGLE_CLOUD_PROJECT and GOOGLE_GENAI_USE_VERTEXAI in the file are caught too'
+t_case 'GOOGLE_CLOUD_PROJECT and GOOGLE_GENAI_USE_VERTEXAI in the file are caught too'
 printf 'GOOGLE_CLOUD_PROJECT=p\n' >"$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
 printf 'GOOGLE_GENAI_USE_VERTEXAI=true\n' >"$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini also reads a key from $HOME/Work/.env"
-t_case 'N1: a file that cannot be read means "cannot tell", never clean'
+t_case 'a file that cannot be read means "cannot tell", never clean'
 printf 'GEMINI_API_KEY=%s\n' "$SECRET" >"$HOME/Work/.env"; chmod 000 "$HOME/Work/.env"
 assert_contains "$(signin_ai_lines)" "Gemini: not separate. I cannot read $HOME/Work/.env"
-t_case 'N1: ... and starting Gemini asks, and refuses when nobody can be asked'
+t_case '... and starting Gemini asks, and refuses when nobody can be asked'
 : >"$STUB_LOG"
 out="$(SOA_INPUT=none _chat_go new gemini '' "$ID1" hi </dev/null 2>&1)"
 assert_contains "$out" "I cannot read $HOME/Work/.env"
 assert_eq "$(grep -c '^BIN=gemini' "$STUB_LOG")" '0'
 chmod 600 "$HOME/Work/.env"; rm -f "$HOME/Work/.env"
 printf 'GOOGLE_API_KEY = %s\n' "$SECRET" >"$HOME/Work/.env"
-t_case 'S3: other AIs are not asked about it'
+t_case 'other AIs are not asked about it'
 : >"$STUB_LOG"
 out="$(_chat_go new codex '' "$ID1" hi </dev/null 2>&1)"
 assert_eq "$(grep -c '^BIN=codex' "$STUB_LOG")" '1'
-t_case 'S3: the default set is not asked about it either'
+t_case 'the default set is not asked about it either'
 signin_set_select default
 : >"$STUB_LOG"
 _chat_go new gemini '' "$ID1" hi </dev/null >/dev/null 2>&1

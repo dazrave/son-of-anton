@@ -134,7 +134,7 @@ for mode in in out; do
 done
 SOA_WIZARD_STEPS=('first_step|Ready' 'brain_setup_step|Your brain')
 
-# ---- R2: a listed brain chosen inside an add ends the add with nothing added ---------
+# ---- a listed brain chosen inside an add ends the add with nothing added ---------
 phantom() {   # phantom ENTRY KEYS
     fresh; made_first; brains_settle >/dev/null 2>&1
     printf '%b' "$2" >"$T_TMP/k"
@@ -155,7 +155,7 @@ for entry in brain_setup_step brains_add; do
     assert_eq "$SOA_WIN_ID|$(config_get BRAIN_NAME)|$(config_get BRAIN_DIR)|$SOA_PENDING_ID" "my-brain|my brain|$HOME/Work/my-brain|"
 done
 
-# ---- R3: the "real brain" check and the fresh-start silence -----------------------
+# ---- the "real brain" check and the fresh-start silence -----------------------
 fresh
 mkdir -p "$HOME/Work/plain-folder"
 brains_settle >/dev/null 2>&1

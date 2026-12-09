@@ -15,7 +15,7 @@ virtualization switched off.
 
 Do these first, in this order, in the project folder. All of them use stand-in programs only (never the real
 `wsl.exe`, Windows Terminal or a permission prompt) and are safe to run on the VM. Stop and send the output to
-the builder if any step does not end as described.
+the maintainers if any step does not end as described.
 
 1. Does every PowerShell file parse? (also the fixed text the elevated step runs; needs nothing installed)
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\windows\parse-all.ps1`
@@ -62,7 +62,7 @@ Run on a clean Windows 11 VM with WSL off, in this order. **P** means a person m
 5. **The WSL package present, Virtual Machine Platform off (P to change the feature or firmware).** Check 22,
    once: no "already on", no loop. Write down whether the feature query works without administrator rights and
    how long it takes.
-6. **Record for the builder:** did the elevated window close by itself as soon as WSL said it was done? If a
+6. **Record for the maintainers:** did the elevated window close by itself as soon as WSL said it was done? If a
    switch-on failed, what is in `C:\ProgramData\SonOfAnton-logs\switch-on-*.log` (read it as an administrator),
    and what exit code and words did setup print? Did Windows Defender (default settings) say anything about the
    elevated `powershell -EncodedCommand`?

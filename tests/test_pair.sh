@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lane 2c, Pair up (A13): choose the main AI, the second AI and an optional
+# Pair up: choose the main AI, the second AI and an optional
 # project; the main AI starts as a normal chat in the brain with a brief that
 # sends it to `soa second-opinion`. Stub AIs, no network.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016

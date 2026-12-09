@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D6: an AI process gets only its OWN key and sign-in variables. When the
+# an AI process gets only its OWN key and sign-in variables. When the
 # launcher is started from inside another AI (a second opinion is run by the
 # main AI), the other AIs' key and sign-in folder variables are removed.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034

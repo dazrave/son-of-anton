@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign-in sets (A20): the dispatcher. The default set changes nothing; a
+# Sign-in sets: the dispatcher. The default set changes nothing; a
 # non-default set gives each stub AI exactly its declared variable, in every
 # place an AI is started or checked; nothing leaks into the launcher's shell.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
@@ -204,7 +204,7 @@ assert_eq "$(signin_seen_lines)" "$(printf '%s\nENV_GEMINI_API_KEY=set' "$exp_ge
 t_case 'keys: neither key value is in the log'
 assert_eq "$(grep -c 'KEY-VALUE' "$STUB_LOG")" '0'
 
-# ---- S4: what picks an account, a project or an endpoint is cleared in a set ------
+# ---- what picks an account, a project or an endpoint is cleared in a set ------
 declare -A pick=(
   [claude]='ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_BASE_URL'
   [codex]='OPENAI_ORG_ID OPENAI_PROJECT OPENAI_BASE_URL'

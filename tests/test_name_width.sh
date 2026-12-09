@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18, round 3): the layout never depends on
+# Your own name for the assistant: the layout never depends on
 # how wide the name is. A name is never inside a box, a table or a fixed-width
 # row, never padded, centred or shortened. For a set of odd names every screen
 # that draws a box has box rows byte-identical to the same screen with the

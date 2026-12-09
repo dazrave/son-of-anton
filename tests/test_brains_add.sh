@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19): adding a brain through each existing
+# More than one brain: adding a brain through each existing
 # route, backing out, taking a brain off, and the Settings, Brain screen.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154
 source "$(dirname "$0")/helpers.sh"

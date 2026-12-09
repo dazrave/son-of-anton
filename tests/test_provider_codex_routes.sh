@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Codex: the three ways to sign in (amendment A14). With NO route recorded,
+# Codex: the three ways to sign in. With NO route recorded,
 # everything must behave exactly as before routes existed. A key is stored by
 # Codex itself (`codex login --with-api-key`, key on standard input).
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2119,SC2030,SC2031

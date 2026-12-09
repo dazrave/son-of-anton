@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18), the screens: the setup step, the
+# Your own name for the assistant, the screens: the setup step, the
 # Settings screen, and a name full of odd characters followed through the
 # saved file, the menu header, the Settings row, a warning line and a brief.
 # Also the 80-column fit for a 30-character name. Everything happens inside

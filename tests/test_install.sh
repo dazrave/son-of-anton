@@ -398,7 +398,7 @@ assert_contains "$IO" 'paused-updates flag was cleared'
 t_case 'the paused marker is gone'
 [ ! -e "$SD/updates-paused" ] && [ ! -e "$SD/bad-update" ] && t_ok || t_bad 'still there'
 
-# D2: the person's own AI tools being broken never makes a healthy copy look damaged.
+# the person's own AI tools being broken never makes a healthy copy look damaged.
 mkdir -p "$T_TMP/brokenai"
 for ai in claude codex gemini grok agy antigravity; do
     printf '#!/usr/bin/env bash\nexit 1\n' | t_stub_in "$T_TMP/brokenai" "$ai"
@@ -484,7 +484,7 @@ EXTRA_ENV=(X_UNUSED=1)
 wait "$holder"
 t_cleanup
 
-# ---------------------------------------------------------------- GitHub tool: the guide's commands, exactly (round 5)
+# ---------------------------------------------------------------- GitHub tool: the guide's commands, exactly
 DOC=https://github.com/cli/cli/blob/trunk/docs/install_linux.md
 KEYURL=https://cli.github.com/packages/githubcli-archive-keyring.gpg
 RPMURL=https://cli.github.com/packages/rpm/gh-cli.repo
@@ -648,7 +648,7 @@ t_case 'only node again: says it is already there'
 assert_contains "$IO" 'already installed'
 t_cleanup
 
-# D8: --min N: an older Node does not count, what the package manager would
+# --min N: an older Node does not count, what the package manager would
 # install is asked first (no password), and what gets installed is checked.
 mk_world; mk_apt
 printf '#!/bin/sh\ncat "%s/cand" 2>/dev/null\n' "$T_TMP" | t_stub apt-cache
@@ -679,7 +679,7 @@ cand '(none)'
 run_install --only node --min 20 --can-help
 t_case '--can-help: nothing known about the offer rules nothing out'
 [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
-# N6: --can-help reads the CANDIDATE, from what is on disk, never the network.
+# --can-help reads the CANDIDATE, from what is on disk, never the network.
 # Each stub answers the way the real tool does: the INSTALLED copy comes first.
 probe_pm() { # probe_pm NAME INSTALLED AVAILABLE: only that package manager exists
     local name="$1" inst="$2" avail="$3" body="$T_TMP/probe.body"
@@ -703,24 +703,24 @@ probe_pm() { # probe_pm NAME INSTALLED AVAILABLE: only that package manager exis
 for pm in apt-get dnf zypper pacman; do
     probe_pm "$pm" 18.19.1 22.1.0
     run_install --only node --min 20 --can-help
-    t_case "N6 $pm: Node 18 installed, Node 22 available: the candidate counts, so it can help"
+    t_case "$pm: Node 18 installed, Node 22 available: the candidate counts, so it can help"
     [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
     probe_pm "$pm" 22.1.0 18.19.1
     run_install --only node --min 20 --can-help
-    t_case "N6 $pm: Node 22 installed, only Node 18 available: the candidate counts, so it cannot help"
+    t_case "$pm: Node 22 installed, only Node 18 available: the candidate counts, so it cannot help"
     [ "$IRC" -eq 1 ] && [[ "$IO" == *'only has Node 18'* ]] && t_ok || t_bad "rc=$IRC $IO"
-    t_case "N6 $pm: no installer banner on a can-help question"
+    t_case "$pm: no installer banner on a can-help question"
     assert_not_contains "$IO" 'Son of Anton: installer'
 done
-t_case 'N6 dnf: several versions on offer, the oldest listed first: the highest counts'
+t_case 'dnf: several versions on offer, the oldest listed first: the highest counts'
 probe_pm dnf 16.0.0 18.19.1
 printf '#!/bin/sh\nprintf "Available Packages\\nName : nodejs\\nVersion : 18.19.1\\nRelease : 1\\n\\nName : nodejs\\nVersion : 22.1.0\\nRelease : 1\\n"\n' | t_stub dnf
 run_install --only node --min 20 --can-help
 [ "$IRC" -eq 0 ] && t_ok || t_bad "rc=$IRC $IO"
-t_case 'N6 dnf: asked from the cache only (-C), never the network'
+t_case 'dnf: asked from the cache only (-C), never the network'
 probe_pm dnf 18.19.1 22.1.0; run_install --only node --min 20 --can-help
 assert_contains "$(cat "$T_TMP/pm.log")" 'dnf -C'
-t_case 'N6 zypper: asked without refreshing (--no-refresh)'
+t_case 'zypper: asked without refreshing (--no-refresh)'
 probe_pm zypper 18.19.1 22.1.0; run_install --only node --min 20 --can-help
 assert_contains "$(cat "$T_TMP/pm.log")" '--no-refresh'
 mk_world; mk_apt
@@ -826,7 +826,7 @@ t_case 'setup-only with a soa that has the option: calls it'
 assert_contains "$IO" 'SETUP-ONLY-RAN'
 t_cleanup
 
-# ---------------------------------------------------------------- GitHub helper: trace or no trace (round 3, item 3)
+# ---------------------------------------------------------------- GitHub helper: trace or no trace
 
 # Checksums of every file under the fake /etc, to prove nothing was touched.
 etc_sums() { (cd "$T_TMP/etc" 2>/dev/null && find . -type f -exec cksum {} + 2>/dev/null | sort); }
@@ -953,7 +953,7 @@ foreign_case 'zypper: a disabled or foreign gh-cli repo'
 EXTRA_ENV=(X_UNUSED=1)
 
 
-# The scan must fail closed (round 4, item B).
+# The scan must fail closed.
 if [ "$(id -u)" -ne 0 ]; then
     mk_world; mk_apt
     mkdir -p "$T_TMP/etc/etc/apt/sources.list.d"; chmod 000 "$T_TMP/etc/etc/apt"
@@ -1038,7 +1038,7 @@ if [ "$(id -u)" -ne 0 ]; then
     foreign_case 'scan: a nested folder that can be listed but not entered (0400) counts as a trace'
 fi
 
-# The temporary key file does not outlive an interrupted install (round 6).
+# The temporary key file does not outlive an interrupted install.
 mk_world; mk_apt
 printf '#!/usr/bin/env bash\necho "wget $*" >>"$PM_LOG"\nfor a in "$@"; do case "$a" in -O*) printf KEY >"${a#-O}" ;; esac; done\nkill -TERM "$PPID"\nsleep 1\nexit 0\n' | t_stub wget
 answers y
@@ -1173,7 +1173,7 @@ t_case '--check: a damaged launcher is not healthy and says how to repair'
 [ "$IRC" -ne 0 ] && [[ "$IO" == *'Run the installer again'* ]] && t_ok || t_bad "rc=$IRC"
 t_cleanup
 
-# ---------------------------------------------------------------- login file (round 3)
+# ---------------------------------------------------------------- login file
 # The PATH block goes into the login file bash will really read, never by guessing from text.
 for f in .bash_profile .bash_login .profile; do
     mk_world; mk_apt
@@ -1214,7 +1214,7 @@ fresh="$(env -i HOME="$HOME" TMPDIR="$T_TMP/tmp" PATH=/usr/bin:/bin bash -lic 'c
 assert_eq "$fresh" "$HOME/.local/bin/soa"
 t_cleanup
 
-# ---------------------------------------------------------------- unreadable start-up file (round 3)
+# ---------------------------------------------------------------- unreadable start-up file
 if [ "$(id -u)" -ne 0 ]; then
     mk_world; mk_apt
     printf '# mine\n' >"$HOME/.bashrc"; chmod 000 "$HOME/.bashrc"
@@ -1226,7 +1226,7 @@ if [ "$(id -u)" -ne 0 ]; then
     t_cleanup
 fi
 
-# ---------------------------------------------------------------- unreadable folder at the install path (round 3)
+# ---------------------------------------------------------------- unreadable folder at the install path
 if [ "$(id -u)" -ne 0 ]; then
     mk_world; mk_apt
     INST="$HOME/.local/share/son-of-anton"
@@ -1245,7 +1245,7 @@ if [ "$(id -u)" -ne 0 ]; then
     t_cleanup
 fi
 
-# ---------------------------------------------------------------- dry runs never call the self-check (round 4, D)
+# ---------------------------------------------------------------- dry runs never call the self-check
 mk_world; mk_apt
 answers y
 run_install --no-start

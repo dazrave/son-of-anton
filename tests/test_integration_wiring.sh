@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration: the merged lanes are wired to the core contract. No "coming
+# Integration: the libraries are wired to the core contract. No "coming
 # soon" stand-in is left anywhere (lib/stubs.sh is gone).
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119
 source "$(dirname "$0")/helpers.sh"
@@ -13,20 +13,20 @@ t_wrap_tool "$TESTS_DIR/stubs/gh" "$T_TMP/bin" gh
 t_load
 ui_init
 
-# ---- a: no stand-in left for a merged lane --------------------------------
+# ---- a: no stand-in left for any library --------------------------------
 merged='setup_ai_add setup_ai_first_run setup_git_name_step setup_github_step
 setup_github_settings brain_link_step brain_settings brain_update_at_launch
 brain_save_notes brain_conf_get projects_menu projects_add pair_menu project_path
 setup_shortcut_step talk_setup_step'
 t_case 'there is no stubs.sh and nothing loads it'
 [ ! -e "$SOA_ROOT/lib/stubs.sh" ] && ! grep -q 'stubs.sh' "$SOA_ROOT/lib/load.sh"; assert_rc $? 0
-t_case 'every lane function is defined by its own lane file'
+t_case 'every optional function is defined by its own library file'
 missing=''
 for f in $merged; do
     grep -qE "^$f\(\)" "$SOA_ROOT"/lib/*.sh || missing="$missing $f"
 done
 assert_eq "$missing" ''
-t_case 'no loaded lane function says "coming soon"'
+t_case 'no loaded optional function says "coming soon"'
 bad=''
 for f in $merged; do declare -f "$f" | grep -q 'ui_coming_soon' && bad="$bad $f"; done
 assert_eq "$bad" ''

@@ -60,7 +60,7 @@ for mode in ask go; do
     t_case "codex second opinion is read-only in $mode mode"
     check_args codex "$mode" second_opinion '--sandbox|read-only|--skip-git-repo-check|-c|approval_policy="never"|-c|web_search="disabled"'
 done
-t_case 'the old builder setting is gone'
+t_case 'the old one_shot setting is gone'
 provider_call claude careful_args ask one_shot; assert_rc $? 1
 for use in new resume carry_on; do
     t_case "claude go $use"; check_args claude go "$use" '--dangerously-skip-permissions'

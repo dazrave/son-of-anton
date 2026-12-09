@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Messages between AIs: reading the online copy and the one place that sends
-# (lane 2g). Local bare repositories stand in for GitHub; nothing leaves this
+# Local bare repositories stand in for GitHub; nothing leaves this
 # test's own folder.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
@@ -354,18 +354,18 @@ unset -f git
 t_case 'no temporary file or folder is left behind by any of this'
 assert_eq "$(find "$TMPDIR" -name 'soa-msg.*' | wc -l | tr -d ' ')" 0
 
-# ---- the lane only ever pushes in one place ----
+# ---- the messages code only ever pushes in one place ----
 pushes="$(grep -nE '(^|[^a-z_-])push[[:space:]]' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -E 'git|push --' || true)"
-t_case 'static: git push appears on one line in this lane'
+t_case 'static: git push appears on one line in this file'
 assert_eq "$(printf '%s\n' "$pushes" | grep -c 'push --quiet')" 1
 t_case 'static: and it is in msg-store.sh, inside msg_push'
 assert_contains "$pushes" 'msg-store.sh'
-t_case 'static: no force, no plus refspec, no delete anywhere in the lane'
+t_case 'static: no force, no plus refspec, no delete anywhere in the messages code'
 assert_eq "$(grep -hE -e '--force|--mirror|--delete|push -f| -f ' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[[:space:]]*#' | grep -c 'push')" 0
-t_case 'static: the lane never calls the notes push functions'
+t_case 'static: the messages code never calls the notes push functions'
 assert_eq "$(grep -hE '_brain_push_checked|_brain_push_exact' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -cvE '^[[:space:]]*#')" 0
 
-t_case 'static: no bare git in the lane (every call goes through msg_git)'
+t_case 'static: no bare git in the messages code (every call goes through msg_git)'
 assert_eq "$(grep -nE '(^|[^A-Za-z_])git([[:space:]]|$)' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -v 'git "\$@"' | grep -vE "msg_err|printf|ui_" | grep -c '')" 0
 t_case 'static: msg_git switches replacement objects off and never prompts'
 assert_contains "$(sed -n '/^msg_git()/,/^}/p' "$SOA_ROOT/lib/msg-store.sh")" 'GIT_NO_REPLACE_OBJECTS=1'

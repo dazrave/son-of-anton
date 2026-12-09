@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The saved set (lane 2l, tasks 4 to 6): note folders plus the brain's own
+# The saved set: note folders plus the brain's own
 # top-level files, the honest "not saved" lines, "already on GitHub" only when
 # proven, folders with their own git, and a note replaced by a folder.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2030,SC2031

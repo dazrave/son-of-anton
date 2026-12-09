@@ -52,7 +52,7 @@ t_case 'the detector flags the pattern that failed on Fedora and accepts a marke
 mk() { printf '%s\n' "$1" | awk '$0 ~ /^[[:space:]]*#/ {p=$0; next} $0 ~ ENVIRON["RE"] && $0 !~ /pipe-ok:/ && p !~ /pipe-ok:/ {print "HIT"} {p=$0}'; }
 assert_eq "$(mk $'# pipe-ok: tiny\ncmd | grep -q foo')" ''
 
-# Every shape of the reviewer's probe list must be flagged; the safe ones must not.
+# Every shape of a probe list must be flagged; the safe ones must not.
 for line in \
     'dnf --version | grep -qi dnf5 && x=1' 'cmd | grep -qF foo' 'cmd | grep -qx foo' 'cmd | grep -qE a' \
     'cmd | grep -iq foo' 'cmd | grep -Fxq foo' 'cmd | grep -qaiE foo' 'cmd | grep -m1 foo' 'cmd | grep -m 1 foo' \

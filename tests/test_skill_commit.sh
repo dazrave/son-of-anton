@@ -45,7 +45,7 @@ ai_off() { eval "$real_ai"; }
 
 BR="$HOME/Work/commit brain"
 
-# ---- S1: the person's own ignore settings ----
+# ---- the person's own ignore settings ----
 PRE_COMMIT='printf ".claude/\n" >"$dir/.gitignore"'
 fresh "$BR"; PRE_COMMIT=''
 out="$(printf 'y' | brain_check_folders)"
@@ -66,7 +66,7 @@ t_case 'ignored: Save my notes still saves a note normally'
 assert_not_contains "$out" 'lined up'
 assert_eq "$(head_files "$BR")" 'notes/daily/a.md '
 
-# ---- S1: a failure after the add leaves nothing staged ----
+# ---- a failure after the add leaves nothing staged ----
 fresh "$BR"
 git config --global --unset user.name; git config --global --unset user.email
 git config --global user.useConfigOnly true
@@ -88,7 +88,7 @@ printf 'n\n' >"$BR/notes/daily/b.md"
 out="$(printf 'y' | brain_save_notes 2>&1)"
 assert_not_contains "$out" 'lined up'
 
-# ---- S2: skipped saves are picked up by a later check ----
+# ---- skipped saves are picked up by a later check ----
 fresh "$BR"
 ai_on; out="$(printf 'y' | brain_check_folders)"; ai_off
 t_case 'later: with an AI at work the files are added and not saved'
@@ -171,7 +171,7 @@ printf 'y' | brain_check_folders >/dev/null
 t_case 'saved here: the save is recorded as made on this computer'
 assert_contains "$(cat "$(brain_state_home "$BR")/saved-here" 2>/dev/null)" "$(git -C "$BR" rev-parse HEAD)"
 
-# ---- T1: the person's own staged work survives a failed starter save ----
+# ---- the person's own staged work survives a failed starter save ----
 fresh "$BR"
 printf 'v1\n' >"$BR/notes/topics/s.md"; git -C "$BR" add notes/topics/s.md
 printf 'v2 on disk only\n' >"$BR/notes/topics/s.md"
@@ -199,7 +199,7 @@ _brain_unstage_offer "$BR" /etc/passwd; assert_rc $? 1
 t_case 'unstage: a refused call changes nothing'
 assert_eq "$(git -C "$BR" ls-files -s)" "$index_before"
 
-# ---- T2: a starter path the person staged is never written over ----
+# ---- a starter path the person staged is never written over ----
 fresh "$BR"
 printf 'mine staged\n' >"$BR/skills-draft"; mkdir -p "$BR/skills"; printf 'mine staged\n' >"$BR/skills/grill-me.md"
 git -C "$BR" add skills/grill-me.md; rm -f "$BR/skills/grill-me.md" "$BR/skills-draft"

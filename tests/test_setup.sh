@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First-run wizard order and the Settings screens owned by wave 1.
+# First-run wizard order and the Settings screens owned by core.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -96,7 +96,7 @@ for label in 'Add an AI' 'GitHub sign-in' 'Brain' 'Projects folder' 'Careful mod
 done
 assert_eq "$missing" ''
 
-t_case 'settings items reach the lane screens'
+t_case 'settings items reach the optional screens'
 out="$(printf '1370' | settings_menu)"
 assert_contains "$out" 'FIXTURE add an AI'
 

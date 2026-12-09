@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# How your AI talks (A16): the list of switches, reading and writing TALK and
+# How your AI talks: the list of switches, reading and writing TALK and
 # TALK_NOTE in brain.conf, the opposites rule, the one-file hook-free commit,
 # and the refusals. Everything happens inside this test's own temp folder.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2059,SC2319
@@ -347,7 +347,7 @@ assert_contains "$out" 'Your brain is not ready for saving yet. Nothing was chan
 t_case 'refuse: not a git brain: file untouched'
 assert_eq "$(cat "$CONF")" 'TALK=plain'
 
-# ---- a write that fails must never be reported as success (round 2, item 1)
+# ---- a write that fails must never be reported as success
 # Shims in this test's own bin folder: while SHIM_FULL is set, the temporary
 # file is a link to /dev/full (every write to it fails; SHIM_FULL names a marker
 # file so only the first mktemp is shimmed) and cp does nothing.
@@ -386,7 +386,7 @@ assert_contains "$out" 'Nothing was changed'
 t_case 'failed write: the same save works once writes work again'
 talk_save 'n' teach >/dev/null; assert_rc $? 0
 
-# ---- a brain reached through a linked folder (round 2, item 2)
+# ---- a brain reached through a linked folder
 new_brain 'TALK=plain\n'
 LINK="$T_TMP/linked-brain"
 ln -s "$BR" "$LINK"
@@ -419,7 +419,7 @@ t_case 'linked folder: brain.conf itself a link is still refused'
 assert_eq "$rc-$(cat "$T_TMP/real2.conf")" '1-TALK=plain'
 config_set BRAIN_DIR "$BR"
 
-# ---- opposites never reach the brief together (round 2, item 3)
+# ---- opposites never reach the brief together
 new_brain 'A=1\n'
 for clash in 'detail,summary:summary' 'detail,short:short' 'detail,summary,short:summary short' 'summary,detail,plain:plain summary'; do
     set_conf "TALK=${clash%%:*}\n"; talk_read

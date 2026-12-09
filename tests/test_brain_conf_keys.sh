@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A name or tone change saves only its own line of brain.conf (review 2 D4):
+# A name or tone change saves only its own line of brain.conf:
 # other unsaved edits in brain.conf stay unsaved and untouched.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"

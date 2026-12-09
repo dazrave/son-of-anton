@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Messages between AIs: the Helpers menu, starting a helper, the messages
-# screen, "Connect another app", and the helper brief (lane 2g).
+# screen, "Connect another app", and the helper brief.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -20,7 +20,7 @@ t_stub claude <<STUB
 case "\${1:-}" in auth|--version) ;; *) echo "DESK=\${SOA_DESK:-unset}" >>"\$STUB_LOG" ;; esac
 exec "$TESTS_DIR/stubs/claude" "\$@"
 STUB
-# ---- the menu row, and without this lane ----
+# ---- the menu row, and without messages ----
 t_case 'menu: Helpers is in the main menu'
 out="$(keys '0' | menu_show 2>&1)"
 assert_contains "$out" 'Helpers'
@@ -33,7 +33,7 @@ t_ok
 real_helpers_menu="$(declare -f helpers_menu)"
 unset -f helpers_menu
 out="$(keys '0' | menu_show 2>&1)"
-t_case 'menu: without the lane the row is gone and the menu still works'
+t_case 'menu: without the library the row is gone and the menu still works'
 assert_not_contains "$out" 'Helpers'
 t_case 'menu: ...and the other items remain'; assert_contains "$out" 'Pair up'
 eval "$real_helpers_menu"
@@ -190,7 +190,7 @@ for f in common solo; do
     assert_not_contains "$(cat "$SOA_ROOT/briefs/$f.md")" 'Before you finish, save your notes'
 done
 
-# ---- joins with the other lanes: tone, test folder, the chat's own temporary folder ----
+# ---- joins with the other features: tone, test folder, the chat's own temporary folder ----
 new_world
 printf 'TALK=short\nTALK_NOTE=Call me Sam\n' >>"$BR/brain.conf"
 hb="$(on_computer 1 _helper_brief tricky claude 'A job.')"
@@ -290,7 +290,7 @@ t_case 'words: no long dashes or jargon in the connect text'
 assert_eq "$(helpers_connect_text messages | grep -ciE '—|\b(remote|commit|repo|upstream|origin|hash|sha)\b')" 0
 t_case 'words: the README says the app needs to add files to the GitHub repository'
 assert_contains "$(cat "$SOA_ROOT/template/brain/messages/README.md")" 'add files to this brain'"'"'s GitHub repository'
-t_case 'words: the lane has no long dashes anywhere in its code'
+t_case 'words: the messages code has no long dashes anywhere'
 assert_eq "$(grep -c '—' "$SOA_ROOT"/lib/msg-*.sh "$SOA_ROOT"/lib/helpers-menu.sh | grep -vc ':0$')" 0
 
 t_finish

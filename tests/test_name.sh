@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18), the logic half: cleaning and the
+# Your own name for the assistant, the logic half: cleaning and the
 # checks, reading NAME from the brain (with the fallbacks), saving it through
 # the shared brain.conf writer, and that writer's own rules. The screens are in
 # test_name_screens.sh, the briefs in test_name_briefs.sh and the list of places
@@ -50,7 +50,7 @@ for s in 'a=b' 'x # y' 'cost $5 and $(id)' 'back`tick`' 'say "hi" and '"'"'bye'"
     assert_eq "$(cleaned "$s")" "$s"
 done
 
-# ---- the checks, in the order the planner gave: clean, then length, then letters
+# ---- the checks, in this order: clean, then length, then letters
 t_case 'check: a name of exactly 30 characters is fine'
 assert_eq "$(why "$(chars 30)")" ''
 t_case 'check: 31 characters is too long, and the line says 30'

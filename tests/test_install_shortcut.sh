@@ -7,8 +7,8 @@ unset SOA_EXTRA_LIB
 t_load
 ui_init
 config_set BRAIN_NAME 'Tom & Jerry notes'
-# Lane files replace the stubs only when they load.
-t_case 'the lane file defines the step'
+# Optional library files replace the stubs only when they load.
+t_case 'the library file defines the step'
 grep -q '^setup_shortcut_step()' "$SOA_ROOT/lib/setup-shortcut.sh" && t_ok || t_bad 'missing'
 
 apps="$HOME/.local/share/applications"
@@ -87,7 +87,7 @@ t_case 'end of input counts as no'
 setup_shortcut_step </dev/null >/dev/null 2>&1
 [ $? -eq 1 ] && [ ! -e "$entry" ] && t_ok || t_bad 'made one'
 
-# ---- never clobber (review item 6) ----
+# ---- never clobber ----
 rm -rf "$apps" "$HOME/Desktop"; mkdir -p "$HOME/Desktop"
 printf 'someone elses\n' >"$HOME/Desktop/son-of-anton.desktop"
 printf 'yn' | setup_shortcut_step >/dev/null 2>&1

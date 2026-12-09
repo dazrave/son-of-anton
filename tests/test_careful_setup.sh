@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The "How careful" wizard step (A23): the same screen as Settings, Careful
+# The "How careful" wizard step: the same screen as Settings, Careful
 # mode, asked during first-time setup. Inside this test's own temp folder only.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Review round 2: Carry on and second opinions, typed-ahead input, saving
+# Carry on and second opinions, typed-ahead input, saving
 # setup, stale AI ids, an interrupted self-check, empty placeholders.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2317,SC2030,SC2031
 source "$(dirname "$0")/helpers.sh"

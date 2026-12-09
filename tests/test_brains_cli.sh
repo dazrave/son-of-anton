@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19): --brain, SOA_BRAIN inherited by a chat's
+# More than one brain: --brain, SOA_BRAIN inherited by a chat's
 # `soa msg` and `soa second-opinion`, and what is refused.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154
 source "$(dirname "$0")/helpers.sh"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18, round 4): the dynamic proof that the name
+# Your own name for the assistant: the dynamic proof that the name
 # never sits in a box or a menu row. The name is set to a sentinel that cannot
 # occur anywhere else; every screen and message of the launcher that can carry
 # the name is rendered, and for each one:
@@ -78,7 +78,7 @@ soa_npm_ai_install zzfake pkg Zed >"$SHOTS/node-foreign.txt" 2>&1
     unset SOA_ORIGINAL_ARGS
     settings_update_now >"$SHOTS/update-close.txt" 2>&1 </dev/null
 )
-# The brain-send "newer notes" lines no longer name the launcher (A22: Save my
+# The brain-send "newer notes" lines no longer name the launcher (Save my
 # notes now brings the notes together), so there is no shot for them.
 
 # ---- expected: which shots carry the name --------------------------------------------

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# brain.conf parsing, safe folders, starter files (lane 2b, cases 1-4, 7, 9, 17).
+# brain.conf parsing, safe folders, starter files.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -159,9 +159,9 @@ t_case 'law: no hard reset, shelving, deleting untracked files or forced send'
 bad="$(grep -nEi 'reset[[:space:]]+(--|-)hard|stash|git[^|]*[[:space:]]clean|push[^|]*(--force|-f[[:space:]]|--force-with-lease)|\+refs|--mirror' \
     "$SOA_ROOT/lib/brain.sh" "$SOA_ROOT/lib/setup-github.sh" || true)"
 assert_eq "$bad" ''
-t_case 'law: no eval in the lane files'
+t_case 'law: no eval in the library files'
 assert_eq "$(grep -nE '(^|[[:space:];])eval[[:space:]]' "$SOA_ROOT/lib/brain.sh" "$SOA_ROOT/lib/setup-github.sh" || true)" ''
-t_case 'law: no awk or sed on user text in the lane files'
+t_case 'law: no awk or sed on user text in the library files'
 assert_eq "$(grep -nE '(^|[|[:space:]])(awk|sed)[[:space:]]' "$SOA_ROOT/lib/brain.sh" "$SOA_ROOT/lib/setup-github.sh" || true)" ''
 
 t_finish

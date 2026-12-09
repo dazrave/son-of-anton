@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared set-up for the message tests (lane 2g). Not a test itself: the
+# Shared set-up for the message tests. Not a test itself: the
 # message tests source it after helpers.sh. Everything lives inside the test's
 # own temporary folder; a local bare repository stands in for GitHub.
 # shellcheck disable=SC2034,SC2154
@@ -7,7 +7,7 @@
 # Source this after t_sandbox: every path below is inside the test's own folder.
 : "${T_TMP:?source msg_world.sh after t_sandbox}"
 
-# Keep the real lane libraries and providers (these tests do not use stand-ins).
+# Keep the real libraries and providers (these tests do not use stand-ins).
 unset SOA_EXTRA_LIB SOA_PROVIDERS_DIR
 export GIT_CONFIG_NOSYSTEM=1 SOA_NET_TIMEOUT=5 SOA_BRAIN_LOCK_WAIT=2
 

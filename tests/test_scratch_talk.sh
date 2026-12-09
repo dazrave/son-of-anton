@@ -37,7 +37,7 @@ out="$(settings_menu 2>&1 <<<$'T00')"
 assert_contains "$out" 'Free space on this computer'
 
 t_case 'both libraries are loaded'
-declare -F talk_settings >/dev/null && declare -F tidy_menu >/dev/null && t_ok || t_bad 'a lane is missing'
+declare -F talk_settings >/dev/null && declare -F tidy_menu >/dev/null && t_ok || t_bad 'an optional library is missing'
 
 t_case 'brief: a project chat carries the talk block and the test folder lines'
 talk_save '' plain >/dev/null 2>&1

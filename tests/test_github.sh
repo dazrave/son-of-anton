@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Git name, GitHub sign-in and linking or making a brain (lane 2b, cases 5-9, 18).
+# Git name, GitHub sign-in and linking or making a brain.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -493,7 +493,7 @@ start_ai() { case "$1" in Send*|Review*) chat_register "$holder" "$BRN" claude ;
 CONFIRM_HOOK=start_ai
 out="$(keys '\ny' | brain_make_online_copy)"
 CONFIRM_HOOK=''
-t_case 'online: an AI starting while the person decides does not stop the reviewed upload (A22)'
+t_case 'online: an AI starting while the person decides does not stop the reviewed upload'
 assert_contains "$out" 'Sent to'
 t_case 'online: and exactly the reviewed first version is in the copy'
 assert_eq "$(git -C "$STUB_GH_REMOTES/brain.git" for-each-ref | wc -l | tr -d ' ')" 1

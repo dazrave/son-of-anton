@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# `soa save` (A22 item 2): every outcome and its exit status, private text,
+# `soa save`: every outcome and its exit status, private text,
 # busy, several chats at once, started early from bin/soa with no questions.
-# Also review 2 D8 (Back at "Which GitHub copy") and D9 (no lock held while
-# sending).
+# Also Back at "Which GitHub copy" and no lock held while sending.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2030,SC2031
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -135,33 +134,33 @@ t_case 'outside: a waiting save that holds more than notes is kept for the perso
 assert_contains "$T_RC|$T_OUT" '0|Saved 1 note file(s). Kept on this computer: some saves waiting to go hold more than notes'
 assert_eq "$(online_file script.sh)" ''
 
-# ---- D8: Back at "Which GitHub copy should the notes go to?" -------------------------
+# ---- Back at "Which GitHub copy should the notes go to?" -------------------------
 new_world
 git -C "$BA" remote add second "$T_TMP/second.git"
 git -C "$BA" branch -q --unset-upstream
 printf 'd8\n' >"$BA/notes/daily/d8.md"
 out="$(on a brain_save_notes <<<'y0' 2>&1)"; rc=$?
-t_case 'D8: Back at the choice does not say the brain is not linked'
+t_case 'Back at the choice does not say the brain is not linked'
 assert_not_contains "$out" 'not linked'
-t_case 'D8: Back returns "not done" (1)'
+t_case 'Back returns "not done" (1)'
 assert_eq "$rc" 1
 
-# ---- D9: no lock is held while the notes travel ----------------------------------------
+# ---- no lock is held while the notes travel ----------------------------------------
 new_world
 git_stub_on
 printf 'slow\n' >"$BA/notes/daily/slow.md"
 : >"$T_TMP/stubgit.log"
 ( export STUB_GIT_ON=push STUB_GIT_DO='sleep 4' STUB_GIT_LOG="$T_TMP/stubgit.log"; on a brain_save_notes <<<'yy' >"$T_TMP/slow.out" 2>&1 ) & slow=$!
 t_wait_for grep -q push "$T_TMP/stubgit.log"
-t_case 'D9: while a slow send runs, a chat can start in another window'
+t_case 'while a slow send runs, a chat can start in another window'
 SOA_BRAIN_LOCK_WAIT=1 on a soa_with_lock brain 1 true; assert_rc $? 0
 wait "$slow"
-t_case 'D9: and the slow send still went through'
+t_case 'and the slow send still went through'
 assert_eq "$(online_file notes/daily/slow.md)" slow
 printf 'slow2\n' >"$BA/notes/daily/slow2.md"
 ( export STUB_GIT_ON=push STUB_GIT_DO='sleep 4' STUB_GIT_LOG="$T_TMP/stubgit.log"; on a soa_save_main slow2 >/dev/null 2>&1 ) & slow=$!
 t_wait_for test "$(grep -c push "$T_TMP/stubgit.log")" -ge 2
-t_case 'D9: the same for soa save'
+t_case 'the same for soa save'
 on a soa_with_lock brain 1 true; assert_rc $? 0
 wait "$slow"
 git_stub_off

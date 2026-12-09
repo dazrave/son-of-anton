@@ -199,7 +199,7 @@ $StageProof['ubuntu'] = { $true }
 "skip-ubuntu-true-proof=" + (Test-CanSkip @{ done = 'checks,ubuntu' } 'ubuntu')
 "skip-not-done=" + (Test-CanSkip @{ done = 'checks' } 'ubuntu')
 
-# ---- second review round: status, output pollution, write path, state ----
+# ---- status, output pollution, write path, state ----
 $c = Invoke-Native 'powershell.exe' @('-NoProfile', '-Command', 'Write-Output hello; exit 3')
 "native-code=" + $c + " type=" + $c.GetType().Name
 function Invoke-Native { Write-Output 'noise line'; Write-Output 'more noise'; return 3 }

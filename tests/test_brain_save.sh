@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Save my notes now (lane 2b, cases 14-16 and the safety rules around them).
+# Save my notes now.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -59,7 +59,7 @@ t_case 'nothing: with nothing new it says so'
 git -C "$BR" add notes/daily/c.md && git -C "$BR" commit -q -m c
 assert_contains "$(save 'n')" 'Nothing new to save'
 
-# ---- A1: staged work outside the notes ----
+# ---- staged work outside the notes ----
 new_world
 printf 'staged code\n' >"$BR/code/app.txt"
 git -C "$BR" add code/app.txt
@@ -161,7 +161,7 @@ out="$(save 'yn')"
 assert_not_contains "$out" 's3cretpw'
 git -C "$BR" remote set-url origin "$ORIGIN"
 
-t_case 'send: GitHub ahead of us is brought together first, then sent, never forced (A22)'
+t_case 'send: GitHub ahead of us is brought together first, then sent, never forced'
 new_world
 printf 'remote\n' >"$OTHER/notes/daily/r.md"
 git -C "$OTHER" add -A && git -C "$OTHER" commit -q -m r && git -C "$OTHER" push -q origin main
@@ -243,7 +243,7 @@ sleep 30 & holder=$!
 chat_register "$holder" "$BR" claude
 before="$(count)"
 out="$(save 'yn')"
-t_case 'active: saving works while an AI works in the brain (A22)'
+t_case 'active: saving works while an AI works in the brain'
 assert_contains "$out" 'Saved 1 file(s)'
 t_case 'active: and the note was saved'
 assert_eq "$(count)" "$((before + 1))"
@@ -308,7 +308,7 @@ printf '#!/bin/sh\n( flock -n 9 && echo free || echo held ) 9>>"%s" >"%s"\n' "$L
 chmod +x "$ORIGIN/hooks/pre-receive"
 printf 'x\n' >"$BR/notes/daily/l.md"
 save 'yy' >/dev/null
-t_case 'exact: the send happens WITHOUT the brain lock (review 2 D9: a chat may start meanwhile)'
+t_case 'exact: the send happens WITHOUT the brain lock  (a chat may start meanwhile)'
 assert_eq "$(cat "$T_TMP/lockstate" 2>/dev/null)" free
 
 new_world

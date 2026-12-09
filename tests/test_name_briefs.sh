@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18), the briefs: a custom name adds one
+# Your own name for the assistant, the briefs: a custom name adds one
 # line to the new chat, project, pair-up main and helper briefs, and the
 # original name leaves every brief exactly as it was. The second AI never
 # gets the line. Everything happens inside this test's own temp folder.
@@ -30,9 +30,9 @@ mkdir -p "$proj" && git -C "$proj" init -q -b main && printf 'a\n' >"$proj/a.txt
     git -C "$proj" add a.txt && git -C "$proj" commit -q -m 'fixture commit'
 norm() { printf '%s' "$1" | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/MARK/g'; }
 
-# Every brief this lane touches, by name. Each runs against SOA_ROOT as it is
+# Every brief this feature touches, by name. Each runs against SOA_ROOT as it is
 # set in the call, so the same code can be run on a copy of briefs/ with the
-# name line taken out (the lane's code "switched off").
+# name line taken out (the feature's code "switched off").
 all_briefs() {
     printf '%s\n' "solo:$(_solo_brief claude)"
     printf '%s\n' "project:$(norm "$(project_brief site)")"

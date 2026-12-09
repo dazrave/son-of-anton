@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# README (A11) and the whole lane: real commands only, real menu, no private
+# README and the whole install: real commands only, real menu, no private
 # details anywhere, no commit trailers.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329
 source "$(dirname "$0")/helpers.sh"
@@ -101,7 +101,7 @@ if printf '%s' "$before_helper" | grep -qiE '\brepos?\b|\bCLI\b|\bauth\b|reposit
 t_case 'README does not promise things that are not built (no TODO or coming soon)'
 if printf '%s' "$text" | grep -qiE 'TODO|coming soon|not yet built'; then t_bad 'found'; else t_ok; fi
 
-# ---- no private details in anything this lane owns -----------------------
+# ---- no private details in anything this install part owns -----------------------
 files=("$SOA_ROOT/install.sh" "$SOA_ROOT/install-windows.ps1" "$SOA_ROOT/Setup-Windows.bat" "$SOA_ROOT/README.md"
     "$SOA_ROOT/lib/setup-shortcut.sh" "$SOA_ROOT"/windows/* "$SOA_ROOT"/linux/* "$SOA_ROOT"/tests/test_install*.sh)
 scan() { grep -a -I -n -i -E -- "$1" "${files[@]}" 2>/dev/null; }
@@ -137,7 +137,7 @@ pat='ghp_[A-Za-z0-9]{10}|sk-[A-Za-z0-9]{16}|AKIA[0-9A-Z]{12}|BEGIN [A-Z ]*PRIVAT
 scan "$pat" >/dev/null && t_bad "$(scan "$pat" | head -3)" || t_ok
 
 # ---- code rules ------------------------------------------------------------------
-t_case 'no eval in the shell files of this lane'
+t_case 'no eval in the shell files of the installer'
 grep -nE '(^|[^a-z_])eval[[:space:]]' "$SOA_ROOT/install.sh" "$SOA_ROOT/lib/setup-shortcut.sh" >/dev/null && t_bad 'eval found' || t_ok
 
 t_case 'no commit in this repository carries a trailer or session link'
@@ -145,7 +145,7 @@ if git -C "$SOA_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
     if git -C "$SOA_ROOT" log --format=%B | grep -qiE 'Co-Authored-By|Claude-Session|claude\.ai/code'; then t_bad 'trailer found'; else t_ok; fi
 else t_ok; fi
 
-# ---- review fixes ---------------------------------------------------------------
+# ---- fixes ---------------------------------------------------------------
 t_case 'no pipe straight into bash (a cut-off download could run)'
 if grep -E '\| *bash' "$README" | grep -qv 'bash -s'; then t_bad 'found'; else t_ok; fi
 t_case 'no predictable temp file name'

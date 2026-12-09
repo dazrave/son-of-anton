@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lane 2c, projects: the brain's project pages, projects.tsv, downloading,
+# projects: the brain's project pages, projects.tsv, downloading,
 # starting a project chat, and adding a project. Stub AIs, local repos as
 # "GitHub", no network.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016
@@ -13,7 +13,7 @@ brain="$HOME/Work/brain"
 mkdir -p "$brain/projects"
 config_set BRAIN_DIR "$brain"
 nl=$'\n'
-# Fixture for lane 2b's real function.
+# Fixture for the real function.
 brain_conf_get() {
     [ "$1" = PROJECTS_DIR ] || return 1
     [ -z "${FIX_UNSAFE:-}" ] || return 2

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign-in sets (A20): a SOA_SIGNIN_SET that is not a set that exists is refused
+# Sign-in sets: a SOA_SIGNIN_SET that is not a set that exists is refused
 # everywhere, in one plain line, and nothing starts (never the default sign-ins).
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034
 source "$(dirname "$0")/helpers.sh"
@@ -28,7 +28,7 @@ t_case 'default word: second-opinion is not refused for "default"'
 out="$(SOA_SIGNIN_SET=default STUB_ANSWER=fine "$SOA_ROOT/bin/soa" second-opinion --ai codex --ask "$T_TMP/ask.txt" 2>&1)"
 assert_not_contains "$out" "$refusal"
 
-# ---- S1: an unknown set refuses everywhere (colour on: the screen clear is real) ----
+# ---- an unknown set refuses everywhere (colour on: the screen clear is real) ----
 ESC=$'\033'
 for args in '--no-update' '--setup-only'; do
     : >"$STUB_LOG"

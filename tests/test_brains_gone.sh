@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19, round 3): when this window's brain is taken
+# More than one brain: when this window's brain is taken
 # off the list from another window, NOTHING that builds a path or runs git from
 # the brain folder may land in the current folder (or anywhere else). Each
 # action below is tried from a folder that is a git repository top level and

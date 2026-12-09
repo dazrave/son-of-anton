@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bringing notes together (A22, review 2 D1): the stories with three
+# Bringing notes together: the stories with three
 # computers, the "same note changed in two places" case, and Ctrl+C or a hard
 # kill in the middle of a join.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2030,SC2031

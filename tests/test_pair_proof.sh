@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Amendment A13 proof, end to end with stubs: in a pair-up the main AI does
+# Proof, end to end with stubs: in a pair-up the main AI does
 # the work in the brain and asks a second AI through `soa second-opinion`.
 # The second AI runs read-only, in the project folder, with no extra
 # folders, reads the question on standard input; its answer is printed and

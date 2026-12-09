@@ -161,7 +161,7 @@ EOS
 SOA_EXTRA_LIB="$T_TMP/ai-lane.sh" t_run_keys '0'
 t_case 'first launch with no AI says the line once'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -ac 'You have no AI set up yet')" 1
-t_case 'first launch with no AI and the lane stub says it once'
+t_case 'first launch with no AI and the stand-in says it once'
 unset SOA_EXTRA_LIB
 t_run_keys '0'
 assert_eq "$(printf '%s\n' "$T_OUT" | grep -ac 'You have no AI set up yet')" 1
@@ -215,7 +215,7 @@ chmod 600 "$HOME/.codex/config.toml"
 t_sandbox
 mkdir -p "$HOME/.config/son-of-anton" "$HOME/Work/brain"
 printf 'SETUP_DONE=yes\n' >"$HOME/.config/son-of-anton/config"
-t_case 'keys is the first optional lane lib'
+t_case 'keys is the first optional lib'
 # shellcheck source=/dev/null
 source "$SOA_ROOT/lib/load.sh"
 assert_eq "${SOA_LANE_LIBS[0]}" keys
@@ -244,7 +244,7 @@ printf 'a question\n' >"$T_TMP/q.md"
 # (the sign-in status check now goes through the hook too, so the opinion's own run is not the first line)
 assert_contains "$(cat "$T_TMP/keys.log" 2>/dev/null)" 'KEYS codex codex exec'
 
-# The real lane files define these hooks; the "absent" cases hide them.
+# The real library files define these hooks; the "absent" cases hide them.
 cat >"$T_TMP/no-hooks.sh" <<EOS
 source "$TESTS_DIR/fixtures/lanes.sh"
 unset -f keys_run_with setup_ai_remove_key
@@ -268,7 +268,7 @@ assert_contains "$T_OUT" 'Remove a saved key'
 t_case 'settings: the row calls setup_ai_remove_key'
 SOA_EXTRA_LIB="$T_TMP/rm-lane.sh" t_run_keys 's900'
 assert_contains "$T_OUT" 'FIXTURE remove key'
-t_case 'settings: the lane function owns the messages, core adds no line of its own'
+t_case 'settings: the library function owns the messages, core adds no line of its own'
 assert_not_contains "$T_OUT" 'There is no saved key to remove.'
 t_case 'settings: a removed key is not followed by the nothing-to-remove line'
 RM_RC=0 SOA_EXTRA_LIB="$T_TMP/rm-lane.sh" t_run_keys 's900'

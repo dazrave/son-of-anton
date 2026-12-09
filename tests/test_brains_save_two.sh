@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# soa save with more than one brain (A22 with A19): two windows, each in its
+# soa save with more than one brain: two windows, each in its
 # own brain, each saves only its own notes; kept copies and approved send
 # places live in that brain's own settings folder (brains/<id>/), so two
 # brains never share them, and a brain taken off the list takes them along.

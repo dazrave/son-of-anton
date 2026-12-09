@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19): a window is in one brain; switching;
+# More than one brain: a window is in one brain; switching;
 # the Tab key; the command line; history stays with its brain.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034,SC2154
 source "$(dirname "$0")/helpers.sh"

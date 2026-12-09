@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign-in sets (A20): history knows which set a chat was started in (S5). Carry
+# Sign-in sets: history knows which set a chat was started in. Carry
 # on, "last time" and resume only offer chats from the current set; old lines
 # with no such field count as the default sign-ins.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2034

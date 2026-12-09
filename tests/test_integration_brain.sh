@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration: wording carried from review for the send-time large-file stop.
+# Integration: wording for the send-time large-file stop.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox

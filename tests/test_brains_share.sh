@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# More than one brain (lane 2i, A19), section 7: two computers share one brain
+# More than one brain, section 7: two computers share one brain
 # on GitHub (a local bare repository stands in for it). This pins what a person
 # sees when (a) only the other computer saved, (b) both saved different
-# notes, (c) both changed the same note. Since A22 (lane 2l) the launcher
+# notes, (c) both changed the same note. The launcher
 # brings different notes together by itself and sends them when asked; the
 # same note changed in two places is named, nothing is changed, and a chat
 # is asked to bring them together.

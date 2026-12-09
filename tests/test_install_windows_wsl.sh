@@ -124,7 +124,7 @@ assert_contains "$CODE" 'PositionalBinding = $false'
 assert_not_contains "$(tr -d '\r' <"$SETUP")" '%*'
 t_case 'setup compiles nothing and the windows files carry no review labels or planning words'
 assert_eq "$(grep -cE '\b[A-Z][0-9]{1,2}:|\b(lane|wave|round) [0-9]' "$PS1" "$LAUNCH" "$SETUP" "$SOA_ROOT/docs/WINDOWS-VM-CHECKS.md" "$SOA_ROOT/tests/test_install_windows.sh" "$SOA_ROOT/tests/test_install_windows_wsl.sh" "$FIX"/*.ps1 | awk -F: '{s+=$2} END {print s+0}')" 0
-CT="$(sed -n '/^12\. Windows setup and awkward names/,/^### Lane 2f/p' "$SOA_ROOT/docs/CONTRACTS.md")"
+CT="$(sed -n '/^12\. Windows setup and awkward names/,/^### How your AI talks/p' "$SOA_ROOT/docs/CONTRACTS.md")"
 [ "${#CT}" -gt 3000 ] && t_ok || t_bad "the Windows part of the contracts file was not found (${#CT} characters)"
 assert_eq "$(printf '%s\n' "$CT" | grep -cE '\b[A-Z][0-9]{1,2}:|\b(lane|wave|round) [0-9]|\b[NVSMBUD][0-9]{1,2}\b')" 0
 t_case 'programs in /usr/sbin are run by full path, and no bare adduser/usermod is left'

@@ -212,7 +212,7 @@ assert_rc "$IRC" 2
 
 # ---- a missing launcher file: refused, self-check fails, installer check flags it
 # (and a re-run repairs it). Done on the installed copy, inside the temp home.
-# lib/setup-shortcut.sh is a lane file, lib/brain-send.sh is loaded indirectly
+# lib/setup-shortcut.sh is an optional library file, lib/brain-send.sh is loaded indirectly
 # (by setup-github.sh), lib/load.sh is the loader itself, providers/gemini.sh
 # is an AI file the launcher expects.
 WANT='Part of Son of Anton is missing. Please run the Son of Anton installer again.'

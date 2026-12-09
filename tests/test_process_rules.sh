@@ -71,11 +71,11 @@ t_case 'node running the Gemini package entry file in the brain does block'
 spawn_node /x/node_modules/@google/gemini-cli/bundle/gemini.js
 ai_active_in "$brain" && t_ok || t_bad 'not seen'
 reap
-t_case 'N7: node running the older package entry file (dist/index.js) does block'
+t_case 'node running the older package entry file (dist/index.js) does block'
 spawn_node /x/node_modules/@google/gemini-cli/dist/index.js
 ai_active_in "$brain" && t_ok || t_bad 'not seen'
 reap
-t_case 'N7: a folder named gemini-cli with another file does not block'
+t_case 'a folder named gemini-cli with another file does not block'
 spawn_node /x/node_modules/@google/gemini-cli/dist/other.js
 ai_active_in "$brain" && t_bad 'blocked' || t_ok
 reap

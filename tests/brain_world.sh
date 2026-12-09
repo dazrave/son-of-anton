@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared set-up for the "bringing notes together" tests (A22). Not a test
+# Shared set-up for the "bringing notes together" tests. Not a test
 # itself: those tests source it after helpers.sh and t_sandbox. A local bare
 # repository stands in for GitHub; computers A, B and C are clones of it, each
 # with its own settings and state folder. Nothing outside the test's folder.

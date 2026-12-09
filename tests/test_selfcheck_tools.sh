@@ -27,27 +27,27 @@ out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"
 assert_contains "$out" 'Self-check passed.'
 
 t_break_tools fail
-t_case 'D2: every AI tool fails every argument: the self-check still passes'
+t_case 'every AI tool fails every argument: the self-check still passes'
 start=$SECONDS
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"; rc=$?
 assert_eq "$rc:$out" '0:Self-check passed.'
 
 t_break_tools hang
-t_case 'D2: a hanging codex does not hold the self-check up'
+t_case 'a hanging codex does not hold the self-check up'
 start=$SECONDS
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"; rc=$?
 assert_eq "$rc:$out" '0:Self-check passed.'
-t_case 'D2: and it did not wait for the hang'
+t_case 'and it did not wait for the hang'
 [ $((SECONDS - start)) -lt 10 ] && t_ok || t_bad "took $((SECONDS - start)) s"
 
-t_case 'D2: the self-check never starts any AI tool (no tool is run at all)'
+t_case 'the self-check never starts any AI tool (no tool is run at all)'
 for name in claude codex gemini grok agy antigravity; do
     printf '#!/usr/bin/env bash\necho "%s" >>"%s/calls"\nexit 1\n' "$name" "$T_TMP" | t_stub "$name"
 done
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"
 assert_eq "$(cat "$T_TMP/calls")" ''
 
-t_case 'D2: without jq the self-check still passes (it does not lean on a program the person installed)'
+t_case 'without jq the self-check still passes (it does not lean on a program the person installed)'
 _t_hide_jq
 out="$(timeout 30 "$SOA_ROOT/bin/soa" --selftest 2>&1)"
 assert_contains "$out" 'Self-check passed.'
@@ -81,12 +81,12 @@ assert_contains "$out" 'it started a program that belongs to you'
 
 mkcopy c6
 sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npm --version >\/dev\/null 2>\&1/' "$T_TMP/c6/providers/gemini.sh"
-t_case 'N8: a command builder that runs npm is caught by the npm stand-in, and names it'
+t_case 'a command builder that runs npm is caught by the npm stand-in, and names it'
 out="$(selfcheck_copy c6)"
 [[ "$out" == *'belongs to you ('*npm*')'* ]] && t_ok || t_bad "not named: $out"
 mkcopy c7
 sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npx --version >\/dev\/null 2>\&1/' "$T_TMP/c7/providers/gemini.sh"
-t_case 'N8: a command builder that runs npx is caught by the npx stand-in, and names it'
+t_case 'a command builder that runs npx is caught by the npx stand-in, and names it'
 out="$(selfcheck_copy c7)"
 [[ "$out" == *'belongs to you ('*npx*')'* ]] && t_ok || t_bad "not named: $out"
 mkcopy c4
@@ -111,8 +111,8 @@ t_break_tools fail
 printf '# remote tweak\n' >>"$seed/lib/remote.sh"
 git -C "$seed" add -A && git -C "$seed" commit -q -m tweak && git -C "$seed" push -q origin main
 T_OUT="$(printf '0' | timeout 40 "$installed/bin/soa" 2>&1)"
-t_case 'D2: a self-update goes through while every AI tool is broken'
+t_case 'a self-update goes through while every AI tool is broken'
 assert_eq "$(git -C "$installed" rev-parse HEAD)" "$(git -C "$seed" rev-parse HEAD)"
-t_case 'D2: and no "did not pass its self-check" line'
+t_case 'and no "did not pass its self-check" line'
 assert_not_contains "$T_OUT" 'self-check'
 t_cleanup

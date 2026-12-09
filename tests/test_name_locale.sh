@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (A18, round 2): checking a name gives the
+# Your own name for the assistant: checking a name gives the
 # same answer on every computer, whatever its locale. Each case runs under
 # LC_ALL=C, LC_ALL=C.UTF-8 and with every locale variable unset, and must give
 # the same result. Everything happens inside this test's own temp folder.

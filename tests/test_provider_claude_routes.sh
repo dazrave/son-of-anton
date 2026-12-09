@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Claude: the three ways to sign in (amendment A14). With NO route recorded,
+# Claude: the three ways to sign in. With NO route recorded,
 # everything must behave exactly as before routes existed.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2119,SC2030,SC2031
 source "$(dirname "$0")/helpers.sh"

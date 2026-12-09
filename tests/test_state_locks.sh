@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Locks (lib/state.sh): a lock handle never leaks into programs started while
-# it is held (review 1 D5, review 2 D7), and the lock folder used where flock
-# is missing is taken over once its holder is gone (review 1 D4).
+# it is held, and the lock folder used where flock
+# is missing is taken over once its holder is gone.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox

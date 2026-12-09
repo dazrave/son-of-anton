@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch-time brain update (lane 2b, cases 10-13).
+# Launch-time brain update.
 # shellcheck source=tests/helpers.sh disable=SC2015,SC2016,SC2329,SC2119,SC2034
 source "$(dirname "$0")/helpers.sh"
 t_sandbox
@@ -95,7 +95,7 @@ assert_eq "$out" ''
 t_case 'update: the time limit really cut it short'
 [ "$took" -lt 12 ] && t_ok || t_bad "took ${took}s"
 
-t_case 'update: diverged history is brought together (A22), keeping both sides'
+t_case 'update: diverged history is brought together, keeping both sides'
 new_world
 remote_change notes/daily/r.md remote
 printf 'local\n' >"$BR/notes/daily/l.md"
