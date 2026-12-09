@@ -213,23 +213,48 @@ _brain_apply_offer() {
     return 0
 }
 
-# Under the brain lock: keep the files the offer just added as one save, by
-# explicit path (nothing else is touched or staged). BRAIN_OFFER_SHA = the new
-# save; BRAIN_OFFER_WHY says why none was made: none, ai, midway, first, fail.
-_brain_commit_offer() {
+# Takes back exactly the paths this step staged, so nothing is left lined up.
+_brain_unstage_offer() {
     local dir="$1"
-    BRAIN_OFFER_SHA='' BRAIN_OFFER_WHY=''
+    brain_git -C "$dir" --literal-pathspecs reset -q -- "$@" >/dev/null 2>&1
+    return 0
+}
+
+# Under the brain lock: keep the files in BRAIN_ADDED_FILES as one save, by
+# explicit path (nothing else is touched or staged), through the same commit
+# step Save my notes uses (so it is recorded as made on this computer and git's
+# own reason is kept). Hooks are off in brain_git, so no --no-verify is needed
+# here. BRAIN_OFFER_SHA = the new save. BRAIN_OFFER_WHY says why none was made:
+# none, first, ai, midway, ignored, lfs, fail. BRAIN_OFFER_IGNORED lists the
+# files the person's own ignore settings keep out of any save.
+_brain_commit_offer() {
+    local dir="$1" rel
+    local -a keep=() old_files=("${BRAIN_SAVE_FILES[@]}")
+    BRAIN_OFFER_SHA='' BRAIN_OFFER_WHY='' BRAIN_OFFER_IGNORED=() BRAIN_OFFER_ERR=''
     [ "${#BRAIN_ADDED_FILES[@]}" -gt 0 ] || return 0
     _brain_is_repo "$dir" || { BRAIN_OFFER_WHY=none; return 0; }
     brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || { BRAIN_OFFER_WHY=first; return 0; }
     if ai_active_in "$dir"; then BRAIN_OFFER_WHY=ai; return 0; fi
     if _brain_midway "$dir" || brain_join_chat_open "$dir"; then BRAIN_OFFER_WHY=midway; return 0; fi
-    if brain_git -C "$dir" --literal-pathspecs add -- "${BRAIN_ADDED_FILES[@]}" >/dev/null 2>&1 \
-        && brain_git -C "$dir" --literal-pathspecs commit --only --no-verify --quiet -m 'Add starter files' -- "${BRAIN_ADDED_FILES[@]}" >/dev/null 2>&1; then
-        BRAIN_OFFER_SHA="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
-    else
+    for rel in "${BRAIN_ADDED_FILES[@]}"; do
+        if brain_git -C "$dir" check-ignore -q --no-index -- "$rel" 2>/dev/null; then BRAIN_OFFER_IGNORED+=("$rel")
+        else keep+=("$rel"); fi
+    done
+    if [ "${#keep[@]}" -eq 0 ]; then BRAIN_OFFER_WHY=ignored; return 0; fi
+    BRAIN_SAVE_FILES=("${keep[@]}")
+    if _brain_save_has_lfs "$dir"; then BRAIN_OFFER_WHY=lfs; BRAIN_SAVE_FILES=("${old_files[@]}"); return 0; fi
+    if ! brain_git -C "$dir" --literal-pathspecs add -- "${keep[@]}" >/dev/null 2>&1; then
+        _brain_unstage_offer "$dir" "${keep[@]}"
         BRAIN_OFFER_WHY=fail
+    elif ! _brain_commit_files "$dir" 'Add starter files'; then
+        _brain_unstage_offer "$dir" "${keep[@]}"
+        BRAIN_OFFER_WHY=fail
+        if [ "$BRAIN_COMMIT_WHY" = who ]; then BRAIN_OFFER_ERR='Check the name and email in Settings.'
+        else BRAIN_OFFER_ERR="${BRAIN_COMMIT_ERR:-git gave no reason.}"; fi
+    else
+        BRAIN_OFFER_SHA="$(brain_git -C "$dir" rev-parse --verify -q HEAD)"
     fi
+    BRAIN_SAVE_FILES=("${old_files[@]}")
     return 0
 }
 
@@ -237,6 +262,9 @@ _brain_commit_offer() {
 _brain_say_new_files() {
     local dir="$1"
     [ "${#BRAIN_ADDED_FILES[@]}" -gt 0 ] || return 0
+    if [ "${#BRAIN_OFFER_IGNORED[@]}" -gt 0 ]; then
+        ui_note "Not saved, because your brain's settings (.gitignore) ignore them: ${BRAIN_OFFER_IGNORED[*]}. They stay on this computer."
+    fi
     if [ -n "$BRAIN_OFFER_SHA" ]; then
         ui_tick 'Saved the new files on this computer.'
         [ -n "$(brain_git -C "$dir" remote 2>/dev/null)" ] && _brain_offer_send "$dir" "$BRAIN_OFFER_SHA" "$BRAIN_OFFER_SHA"
@@ -244,19 +272,70 @@ _brain_say_new_files() {
     fi
     case "$BRAIN_OFFER_WHY" in
         ai) ui_note 'An AI is working in your brain, so the new files are on this computer but not saved yet. Run this check again when it has finished.' ;;
-        midway) ui_note 'Your notes are part way through being brought together, so the new files are on this computer but not saved yet.' ;;
-        fail) ui_note 'The new files are on this computer, but I could not save them. Check your name in Settings, GitHub sign-in.' ;;
+        midway) ui_note 'Your notes are part way through being brought together, so the new files are on this computer but not saved yet. Run this check again when that is finished.' ;;
+        first) ui_note 'The new files are on this computer. Nothing is saved in this brain yet, so use Save my notes now first, then run this check again.' ;;
+        ignored) ;;
+        lfs) ui_note 'The new files are on this computer, but this brain keeps large files in a separate store, so I did not save them. Use your usual git tool for them.' ;;
+        fail) ui_note "The new files are on this computer, but I could not save them: ${BRAIN_OFFER_ERR:-git gave no reason.}" ;;
         *) ui_note 'The new files are on this computer. This brain is not set up for saving, so they stay here.' ;;
     esac
 }
 
+# Starter files from an earlier offer that are on disk but in no save: listed,
+# on disk as a plain file, not in HEAD or the online copy, not ignored, and
+# byte for byte the shipped version (one the person edited is theirs).
+# BRAIN_UNSAVED_STARTERS.
+_brain_find_unsaved_starters() {
+    local tdir src rel dir
+    BRAIN_UNSAVED_STARTERS=()
+    tdir="$(_brain_template_dir)"
+    dir="$(brain_root)" || return 0
+    [ -d "$tdir" ] && _brain_is_repo "$dir" || return 0
+    brain_git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 0
+    while IFS= read -r -d '' src; do
+        rel="${src#"$tdir"/}"
+        _brain_offer_listed "$rel" || continue
+        [ -f "$dir/$rel" ] && [ ! -L "$dir/$rel" ] || continue
+        _brain_dest_safe "$rel" || continue
+        cmp -s -- "$src" "$dir/$rel" || continue
+        brain_git -C "$dir" --literal-pathspecs cat-file -e "HEAD:$rel" 2>/dev/null && continue
+        brain_git -C "$dir" --literal-pathspecs cat-file -e "@{u}:$rel" 2>/dev/null && continue
+        brain_git -C "$dir" --literal-pathspecs ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && continue
+        brain_git -C "$dir" check-ignore -q --no-index -- "$rel" 2>/dev/null && continue
+        BRAIN_UNSAVED_STARTERS+=("$rel")
+    done < <(find "$tdir" -type f -print0 | sort -z)
+}
+
+_brain_save_unsaved_locked() {
+    BRAIN_ADDED_FILES=("${BRAIN_UNSAVED_STARTERS[@]}")
+    _brain_commit_offer "$1"
+}
+
+# After the main offer: starter files left unsaved by an earlier skipped save.
+_brain_offer_unsaved_starters() {
+    local dir i rc
+    [ -z "${BRAIN_OFFER_WHY:-}" ] || return 0
+    dir="$(brain_root)" || return 0
+    _brain_find_unsaved_starters
+    [ "${#BRAIN_UNSAVED_STARTERS[@]}" -gt 0 ] || return 0
+    ui_say 'Some starter files from an earlier offer were never saved:'
+    for ((i = 0; i < ${#BRAIN_UNSAVED_STARTERS[@]}; i++)); do ui_note "  ${BRAIN_UNSAVED_STARTERS[i]}"; done
+    ui_confirm 'Save them now?' y || return 0
+    soa_with_lock brain 10 _brain_save_unsaved_locked "$dir"
+    rc=$?
+    if [ "$rc" -eq 75 ]; then ui_warn 'Your brain is busy right now. Please try again in a moment.'; return 0; fi
+    _brain_say_new_files "$dir"
+    return 0
+}
+
 # Lists missing folders and starter files together, adds them after one yes.
 # A no is remembered for this run. 0 = done or declined, 1 = could not add.
-brain_check_folders() {
+_brain_check_folders_main() {
     local root dir i key rc offer_key base
     base="$(brain_root)" || { brain_gone_say; return 1; }
     dir="$base"
     root="$(resolve_path "$base")" || return 1
+    BRAIN_OFFER_WHY=''
     _brain_sync_for_offer
     _brain_find_missing
     for key in "${BRAIN_UNSAFE[@]}"; do
@@ -299,6 +378,14 @@ brain_check_folders() {
     fi
     _brain_note_agents_skills
     [ "$BRAIN_FAILED" -eq 0 ]
+}
+
+brain_check_folders() {
+    local rc
+    _brain_check_folders_main
+    rc=$?
+    _brain_offer_unsaved_starters
+    return "$rc"
 }
 
 # Reads only. If AGENTS.md exists and never mentions the skills folder, says
