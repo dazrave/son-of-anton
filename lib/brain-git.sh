@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one way the launcher runs git in a brain (and in the messages lane,
+# The one way the launcher runs git in a brain (and in the messages library,
 # through msg_git). A brain is a folder AIs and other tools write to, so
 # nothing kept in it may decide what git does for the launcher:
 #  - no program kept in the brain runs (hooks: core.hooksPath=/dev/null,

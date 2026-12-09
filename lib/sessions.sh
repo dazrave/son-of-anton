@@ -222,7 +222,7 @@ _session_child() {
     (
         trap - INT
         _close_inherited_fds
-        # A saved key (if any) is added by the keys lane; core never touches it.
+        # A saved key (if any) is added by keys.sh; core never touches it.
         if declare -F keys_run_with >/dev/null; then
             keys_run_with "${SOA_CMD_AI:-$ai}" "${SOA_CMD[@]}"
             exit $?
@@ -311,7 +311,7 @@ session_after() {
 }
 
 # pair_notes MAIN SECOND: before a pair-up starts, say plainly what each AI
-# may do without asking. For lane 2c's pair_menu.
+# may do without asking. For pair_menu.
 pair_notes() {
     local careful
     careful="$(config_get CAREFUL)"

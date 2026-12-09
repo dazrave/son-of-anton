@@ -35,7 +35,7 @@ soa_load_libs() {
         # shellcheck source=/dev/null
         source "$SOA_ROOT/lib/$name.sh" || return 1
     done
-    # For tests only: a file of stand-in lane functions, loaded last.
+    # For tests only: a file of stand-in functions, loaded last.
     if [ -n "${SOA_EXTRA_LIB:-}" ] && [ -f "$SOA_EXTRA_LIB" ]; then
         # shellcheck source=/dev/null
         source "$SOA_EXTRA_LIB" || return 1

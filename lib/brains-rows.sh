@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (A19), part 1b: writing the list (add, drop, migrate,
+# More than one brain, part 1: writing the list (add, drop, migrate,
 # adopt). Reading the list and the window's brain are in brains.sh. Every write
 # is a new file moved into place, under the `config` lock.
 # shellcheck disable=SC2153  # BRAINS_* names are set in brains.sh

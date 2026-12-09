@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # First-run wizard order and the Settings screens. The steps themselves
-# belong to lane files (see load.sh); the simple settings live here.
+# belong to their own library files (see load.sh); the simple settings live here.
 
 # Step functions return 0 = done, SOA_BACK = go back a step, other = skipped.
 SOA_BACK=10
@@ -69,7 +69,7 @@ settings_menu() {
         brains_window_guard || return 0
         printf '\n'
         rows=()
-        # Only shown when the keys lane is installed.
+        # Only shown when keys.sh is installed.
         declare -F setup_ai_remove_key >/dev/null && rows=('9|Remove a saved key|forget a key you pasted')
         declare -F talk_settings >/dev/null && rows+=("V|How your AI talks|$(talk_summary)")
         # The name itself is never drawn in a row (see CONTRACTS 21); it is shown on the Name screen.

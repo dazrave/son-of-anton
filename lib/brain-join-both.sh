@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# When the same note was changed in two places (A22 round 2):
+# When the same note was changed in two places:
 #  - the launcher's own rules for joining go in the brain's git folder
 #    (info/attributes, which outranks any .gitattributes that arrives from
 #    GitHub), written again before every join;

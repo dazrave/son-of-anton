@@ -1,4 +1,4 @@
-# Sign-in sets: research (lane 2j, plan amendment A20)
+# Sign-in sets: research
 
 Question: can each AI keep its sign-in (and settings) in a folder the caller
 chooses, so one computer can hold several accounts side by side?

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two guards for notes a person or an AI wrote (A22 round 2):
+# Two guards for notes a person or an AI wrote:
 #  - kept copies: before anything the launcher does would replace text that is
 #    not saved anywhere, a copy goes to a kept folder OUTSIDE the brain:
 #      <brain_state_home>/kept/<date-time>/<same relative path>   (mode 700)

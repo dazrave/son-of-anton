@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (A19): the screens. Settings, Brain; the switch screen;
+# More than one brain: the screens. Settings, Brain; the switch screen;
 # adding and taking off a brain.
 #
 # A brain's name is free text. It always comes LAST on its line and is never

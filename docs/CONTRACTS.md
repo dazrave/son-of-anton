@@ -35,9 +35,9 @@ change it here and in the code together. Everything here is tested in `tests/`.
   `HOME`; stub AIs in `tests/stubs/` (`claude`, `codex`, `gemini`, `grok`, `agy`) and the GitHub tool (`gh`) log `BIN=`, `CWD=`,
   one `ARG=` per argument, then `END` to `$STUB_LOG`. `t_sandbox` points
   `SOA_PROVIDERS_DIR` at copies of the two core providers and
-  `SOA_EXTRA_LIB` at `tests/fixtures/lanes.sh` (stand-in lane functions that
-  print `FIXTURE ...`), so core tests never depend on lane files or the real
-  provider list. Lane tests may unset both to test their own files. Never start a real AI,
+  `SOA_EXTRA_LIB` at `tests/fixtures/lanes.sh` (stand-in functions that
+  print `FIXTURE ...`), so core tests never depend on the optional library files or the real
+  provider list. Tests of those files may unset both to test their own files. Never start a real AI,
   never run a real installer, never touch the network. `bash -n` and
   `shellcheck` clean (`tests/run.sh` runs both).
 
@@ -45,25 +45,25 @@ change it here and in the code together. Everything here is tested in `tests/`.
 
 `lib/load.sh` sources, in order: `config brains brains-win state ui ui-input ui-intro node
 providers sessions opinion chats remote self-update setup menu` (`brains` and
-`brains-win` are lane 2i, section 22; they hold `brain_dir`, `brain_name` and
+`brains-win` are described in section 22; they hold `brain_dir`, `brain_name` and
 `projects_tsv`, which used to be in `config`), then
-each lane file (all required): `keys setup-ai setup-github
+each optional-feature file (all required): `keys setup-ai setup-github
 brain projects pair setup-shortcut` (and, last, `brains-ui`) (`keys` first, so `keys_run_with` and
-the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every lane has merged and `lib/stubs.sh` is gone, so every file named above is required. If one is missing, `soa_load_libs` prints `Part of Son of Anton is missing. Please run the Son of Anton installer again.` to standard error and returns 1, `bin/soa` exits 1 (so `soa --selftest` fails and `install.sh --check` reports a damaged copy), and a re-run of the installer repairs it. `lib/selftest.sh` is
+the key store exist before `setup-ai`), then (tests only) `SOA_EXTRA_LIB`. There are no stand-ins left: every library is real and `lib/stubs.sh` is gone, so every file named above is required. If one is missing, `soa_load_libs` prints `Part of Son of Anton is missing. Please run the Son of Anton installer again.` to standard error and returns 1, `bin/soa` exits 1 (so `soa --selftest` fails and `install.sh --check` reports a damaged copy), and a re-run of the installer repairs it. `lib/selftest.sh` is
 loaded by `bin/soa` only.
 
-| Lane | Owns (only these) |
+| Area | Owns (only these) |
 |---|---|
-| Core (wave 1) | `bin/soa`, every `lib/*.sh` not listed below, `providers/claude.sh`, `providers/codex.sh`, `briefs/solo.md`, `tests/run.sh`, `tests/helpers.sh`, `tests/stubs/`, core `tests/test_*.sh`, CI |
-| 2a | `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`, `lib/keys.sh`, `lib/setup-ai.sh`, `tests/test_setup_ai*.sh`, `tests/test_provider_gemini*.sh`, `tests/test_provider_grok*.sh`, `tests/test_provider_antigravity*.sh`, `tests/test_vendor_flags.sh`, `tests/fixtures/vendor-help/`, extra stubs `tests/stubs/gemini`, `tests/stubs/grok`, `tests/stubs/agy` |
-| 2b | `lib/brain.sh`, `lib/brain-send.sh`, `lib/setup-github.sh`, `template/brain/`, `tests/test_brain*.sh`, `tests/test_github*.sh`, stub `tests/stubs/gh` |
-| 2c | `lib/projects.sh`, `lib/pair.sh`, `briefs/` (`common.md`, `pair.md`, `project.md`, `project-part.md`; `solo.md` stays core), `tests/test_projects*.sh`, `tests/test_pair*.sh` (not `test_pair_proof.sh`) |
-| 2i | `lib/brains.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`, `tests/test_brains*.sh`, `tests/brains_lib.sh`, `tests/fixtures/one-brain/` |
-| 2d | `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`, `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`, `tests/test_install*.sh` |
+| Core | `bin/soa`, every `lib/*.sh` not listed below, `providers/claude.sh`, `providers/codex.sh`, `briefs/solo.md`, `tests/run.sh`, `tests/helpers.sh`, `tests/stubs/`, core `tests/test_*.sh`, CI |
+| More AIs and keys | `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`, `lib/keys.sh`, `lib/setup-ai.sh`, `tests/test_setup_ai*.sh`, `tests/test_provider_gemini*.sh`, `tests/test_provider_grok*.sh`, `tests/test_provider_antigravity*.sh`, `tests/test_vendor_flags.sh`, `tests/fixtures/vendor-help/`, extra stubs `tests/stubs/gemini`, `tests/stubs/grok`, `tests/stubs/agy` |
+| Brain and GitHub | `lib/brain.sh`, `lib/brain-send.sh`, `lib/setup-github.sh`, `template/brain/`, `tests/test_brain*.sh`, `tests/test_github*.sh`, stub `tests/stubs/gh` |
+| Projects and pair up | `lib/projects.sh`, `lib/pair.sh`, `briefs/` (`common.md`, `pair.md`, `project.md`, `project-part.md`; `solo.md` stays core), `tests/test_projects*.sh`, `tests/test_pair*.sh` (not `test_pair_proof.sh`) |
+| More than one brain | `lib/brains.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`, `tests/test_brains*.sh`, `tests/brains_lib.sh`, `tests/fixtures/one-brain/` |
+| Installers and README | `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`, `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`, `tests/test_install*.sh` |
 
-Integration tests that cross lanes (`tests/test_integration_*.sh`,
-`tests/test_gemini_copy.sh`) belong to the integrator. New core helpers a lane
-needs: ask the integrator; do not add them to core files from a lane branch.
+Integration tests that cross areas (`tests/test_integration_*.sh`,
+`tests/test_gemini_copy.sh`) are owned jointly. New core helpers an area
+needs: ask the maintainers; do not add them to core files from a feature branch.
 
 ## 3. Providers (one file per AI)
 
@@ -106,11 +106,11 @@ Optional:
 | `sign_in_methods` | | Prints `id\|Label\|note` lines for the ways to sign in (`account`, `key`, `existing`). Add an AI asks which one when there is more than one, remembers the choice (`routes_set`) and calls `sign_in ROUTE`. |
 | `key_env` | | Prints the names of the variables that hold this AI's key (for example `GEMINI_API_KEY`). The saved key is handed to the AI as one of these, only on the `key` route (9.2). |
 | `ambient_key_env` | | Prints every variable that could make the AI sign in differently from the chosen route; they are removed from its environment on the `key` and `account` routes. Defaults to `key_env`. |
-| `sign_in_replaces` | | Status 0 when a sign-in attempt can sign the person out first. Add an AI then checks the real state after a failed attempt (see the A14 section). |
+| `sign_in_replaces` | | Status 0 when a sign-in attempt can sign the person out first. Add an AI then checks the real state after a failed attempt (see the sign-in routes part of section 3.3). |
 | `refresh_signin` | | Re-checks a sign-in that is expensive to look at (Antigravity). Run only when a person picks that AI in Add an AI, never while a menu is drawn. |
 | `signin_unchecked` | | Status 0 when `signed_in` said yes only because the check could not be made (Antigravity's cached "unknown"). Used by `provider_state` (3.4) so screens say "not checked yet". Never means signed out. |
 | `signin_vars`, `signin_env FOLDER`, `signin_clear` | | OPTIONAL, one feature (sign-in sets, section 24). A provider that has both `signin_vars` and `signin_env` keeps a sign-in of its own per set. `signin_vars` prints the only variable names `signin_env` may set. `signin_env FOLDER` prints `NAME=value` lines (the value must be FOLDER or inside it). `signin_clear` (optional) prints variables removed in a set so no other account comes in (it defaults to nothing). A provider without the pair is "shared only". |
-| `available` | | Lane 2a may add this to a provider whose official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
+| `available` | | A provider may add this when its official CLI could not be verified: status 1 = "not available yet" (shown greyed in Add an AI, never installed). Absent = available. For an unavailable AI `provider_call` refuses `install sign_in update command careful_args careful_note new_chat_id list_chats chat_since remote_args` with "<Label> is not available yet." (status 1), answers `installed`/`signed_in` with a quiet no, `provider_can` is always no, and `--selftest` builds no commands for it. |
 
 ### 3.2 `command` actions
 
@@ -122,7 +122,7 @@ Optional:
 | `second_opinion` | non-interactive, read-only run that prints its answer on standard output and exits; **no extra folders** (refused). A provider may refuse (status 1, plain message on stderr) when it cannot make the run read-only: Codex does when `codex mcp list --json` cannot be read | ignored | **required**; `-` = read the question from standard input |
 
 `CAREFUL` is `ask` or `go`. `MODEL` may be empty. `EXTRA_DIR`s are extra
-folders the AI may use (amendment A4); empty strings are skipped. Every
+folders the AI may use; empty strings are skipped. Every
 provider starts `command` with `provider_check_command ID ACTION CAREFUL
 MODEL CWD CHAT_ID PROMPT [DIRS]`, which refuses (status 1, plain message on
 stderr): an unknown careful mode; a model not in `models`; a `CWD` or
@@ -141,7 +141,7 @@ the id and/or prompt. Every argument containing spaces, quotes, `$`, `&`,
 `--dangerously-skip-permissions` stays a prompt (tested for every action of
 both providers).
 
-### 3.3 Verified argument sets (wave 1)
+### 3.3 Verified argument sets
 
 Checked against `claude --help` 2.1.339, `codex --help`, `codex resume
 --help`, `codex exec --help`, `codex login --help` (0.174.0), and the vendor
@@ -177,7 +177,7 @@ user's own Codex settings (the key and its value were checked with
 exercised in a real chat (no real chats in tests): both rest on the vendor
 docs.
 
-Read-only second opinions (A13), from `claude --help` 2.1.339 and `codex
+Read-only second opinions, from `claude --help` 2.1.339 and `codex
 exec --help` 0.174.0: Claude `plan` permission mode; `--restricted` removes
 the command-running tools and WebFetch and ignores user/project/local
 settings files (so no settings hooks); `--tools Read,Grep,Glob` leaves only
@@ -229,7 +229,7 @@ official native installer `https://claude.ai/install.sh` (downloaded to a
 temp file, then `bash` it); Codex `npm install -g @openai/codex@latest`.
 Update: `claude update`, `codex update`.
 
-Sign-in routes for Claude and Codex (A14), evidence in the header of each
+Sign-in routes for Claude and Codex, evidence in the header of each
 provider and in `tests/fixtures/vendor-help/claude-2.1.339-help.txt` and
 `codex-0.174.0-help.txt` (a test checks that every action on every route
 builds and that every emitted flag is in a capture). Both declare
@@ -314,7 +314,7 @@ spaces and unusual JSON spacing are tested.
 | `chat_id_ok ID`, `abs_path_ok PATH`, `provider_model_ok ID MODEL` | The checks it uses. |
 | `file_mtime FILE`, `new_uuid`, `need_jq`, `short_title TEXT`, `only_chat_since EPOCH` | Helpers for provider files (`only_chat_since` reads `id<TAB>epoch` lines and prints the id only when exactly one is at or after `EPOCH`). |
 
-## 4. UI helpers lanes may call (`lib/ui.sh`, `lib/ui-input.sh`, `lib/ui-intro.sh`)
+## 4. UI helpers other files may call (`lib/ui.sh`, `lib/ui-input.sh`, `lib/ui-intro.sh`)
 
 Call `ui_init` once (bin/soa does). Colour is off when `NO_COLOR` is set,
 `TERM=dumb`, or output is not a terminal (`SOA_FORCE_COLOR=1` forces it on).
@@ -357,8 +357,8 @@ on read (the default is used).
 
 | Key | Default | Values |
 |---|---|---|
-| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path, no tab or line break (checked on read and write). Since A19: the brain that opens when nobody says which (the "usual" brain), always written together with `BRAIN_NAME` |
-| `BRAIN_NAME` | `my brain` | any one line. Since A19: the name of the usual brain; code that means "the brain I am in" calls `brain_name`, not this |
+| `BRAIN_DIR` | empty = `PROJECTS_HOME/brain` | absolute path, no tab or line break (checked on read and write). The brain that opens when nobody says which (the "usual" brain), always written together with `BRAIN_NAME` |
+| `BRAIN_NAME` | `my brain` | any one line. The name of the usual brain; code that means "the brain I am in" calls `brain_name`, not this |
 | `PROJECTS_HOME` | `~/Work` | absolute path, no tab or line break (checked on read and write) |
 | `DEFAULT_AI` | empty | provider id |
 | `CAREFUL` | `ask` | `ask` \| `go` (go only via Settings, after a plain warning and a yes) |
@@ -377,8 +377,7 @@ on read (the default is used).
 | `tsv_split LINE` | `TSV_FIELDS` array, **keeping empty fields** (`IFS=$'\t' read` drops them; do not use it for TSV). |
 
 `projects.tsv`: `slug<TAB>absolute local path`, one per line,
-both fields checked with `slug_ok` / `tsv_field_ok`. Owned by lane 2c. Since
-A19 there is one per brain, `<config folder>/brains/<id>/projects.tsv`; the old
+both fields checked with `slug_ok` / `tsv_field_ok`. There is one per brain, `<config folder>/brains/<id>/projects.tsv`; the old
 `<config folder>/projects.tsv` is copied to the first brain on migration and
 left in place (section 22). `brains.tsv` (same folder) is the list of brains.
 
@@ -389,7 +388,7 @@ State folder: `${SOA_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/son-of-anton}`
 | Function | Does |
 |---|---|
 | `state_dir` | path. |
-| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME`. Status of `CMD`, or 75 if still busy after the wait. **Nothing `CMD` starts inherits the lock** (A22, review 1 D5, review 2 D7): with `flock`, the lock is held by a small keeper process (`flock -o`, which ignores Ctrl+C and lets go within a second if the shell that took it dies; its pid is in `SOA_LOCK_KEEPERS` while `CMD` runs), never by the shell, so a git credential cache or a background tidy-up cannot keep it. Where `flock` is missing the lock is a link `NAME.lock.d` whose text is the holder's pid and start time (`ps -o lstart=`); a waiter takes it over when that holder is gone or the pid now belongs to another process, and only one waiter can take over a given holder (a `mkdir` named after it, and the link is removed only if it still names that holder) (review 1 D4). A real folder there (an older version's lock) is waited for as before. The deliberate shared test-folder lock in `lib/scratch.sh` is taken with its own handle and is not affected. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). **Lock order: `second` first, then `brain`; never hold `brain` while an AI runs and never take `second` while holding `brain`.** |
+| `soa_with_lock NAME WAIT_SECONDS CMD [ARGS...]` | runs `CMD` holding lock `NAME`. Status of `CMD`, or 75 if still busy after the wait. **Nothing `CMD` starts inherits the lock**: with `flock`, the lock is held by a small keeper process (`flock -o`, which ignores Ctrl+C and lets go within a second if the shell that took it dies; its pid is in `SOA_LOCK_KEEPERS` while `CMD` runs), never by the shell, so a git credential cache or a background tidy-up cannot keep it. Where `flock` is missing the lock is a link `NAME.lock.d` whose text is the holder's pid and start time (`ps -o lstart=`); a waiter takes it over when that holder is gone or the pid now belongs to another process, and only one waiter can take over a given holder (a `mkdir` named after it, and the link is removed only if it still names that holder) A real folder there (an older version's lock) is waited for as before. The deliberate shared test-folder lock in `lib/scratch.sh` is taken with its own handle and is not affected. **Lock names:** `install` (launcher copy), `tools` (AI updates), `brain` (every change the launcher makes to a brain: fetch/fast-forward, Save my notes, scaffolding; a chat registers itself under it before starting), `config` (settings file), `history` (history file), `second` (one second opinion at a time). **Lock order: `second` first, then `brain`; never hold `brain` while an AI runs and never take `second` while holding `brain`.** |
 | `soa_locks_let_go` | lets go at once of every lock THIS shell holds through `soa_with_lock` (its own keepers, newest first; `SOA_LOCK_KEEPERS` and `SOA_LOCK_FDS` are then empty); other shells' locks are never touched. For a signal handler that is about to exit (second opinion, adding a brain), so a caller looking straight after finds the lock free instead of up to a second later. Bounded: about 2 s in all, however many keepers (one budget of 20 reads of 0.1 s on their pipes); past that it carries on to the exit regardless, so a handler never hangs. The normal release at the end of `soa_with_lock` has its own, longer bound (100 reads, about 10 s), so on a slow machine it returns only once the lock is really free and the next caller is not told "busy" by mistake, yet still never hangs. Always 0. |
 | `chat_register PID DIR AI` / `chat_unregister PID` / `chat_reap` | records of chats this launcher started (`running/<pid>` = `DIR<TAB>AI`). `session_run` does this for you. |
 | `ai_active_in DIR` | status 0 if a recorded live chat, or any process named in `SOA_AI_PROCESS_NAMES`, has its working folder at or below `DIR`. The silent start-up update never changes a brain while this is true; a save the person or an AI asked for may (section 23). |
@@ -407,7 +406,7 @@ header:
 entry_id  started(epoch)  brain  ai  project  role  chat_id  model  signin_set
 ```
 
-`signin_set` (column 9, added by lane 2j) is the id of the sign-in set the chat
+`signin_set` (column 9) is the id of the sign-in set the chat
 was started in. It is written ONLY when a set is in use: a line for this
 computer's own sign-ins has exactly 8 columns, byte for byte as before, with no
 trailing tab. A missing column 9 counts as the default (an awk read of `$9`
@@ -415,7 +414,7 @@ gives empty). Every reader after the merge with more-than-one-brain
 (`history_last`, `history_second_since`, `history_in_other_set`,
 `_history_set_locked`, `_history_drop_locked`, and the split-field readers in
 `chats.sh` and `menu.sh`, which use fields 1 to 8) handles both 8 and 9
-columns. It is the only change to the format from this lane, so it merges with
+columns. It is the only change to the format from the sign-in sets feature, so it merges with
 any other change that adds a field at the end. `history_last`,
 `history_second_since` (and so "Carry on" and "Last time") only see lines of
 the current set; `_chat_go resume` refuses an id that the history records under
@@ -438,7 +437,7 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `history_set_chat_id ENTRY_ID CHAT_ID` | fills in an id learned after the chat (only if still empty). |
 | `brief_render FILE KEY=VALUE...` | replaces `{{KEY}}` (KEY = letters, digits, `_`) literally, in ONE pass: text inserted for one key is never scanned again (a value may contain `{{OTHER}}`). Unknown, empty (`{{}}`), odd (`{{@}}`) or malformed placeholders (a span holding another opener, like `{{odd {{A}}}}`) stay exactly as written, their contents never rescanned, with no error output; the first of a repeated key wins. |
 | `session_build ACTION AI MODEL CHAT_ID PROMPT [EXTRA_DIR...]` | `command` for a chat **in the brain folder**, with `CAREFUL` from config and phone-remote flags (via `SOA_EXTRA_OPTS`) when on. When the AI refuses, its own stderr message is shown once (first line a warning, further lines notes) and status 1 is returned; with no message of its own "Could not start that chat." is shown. Callers (`_chat_go`, `_project_chat_go`) only `return 1`, so a person never sees two stacked messages, and nothing is recorded in the history for a refused start. |
-| `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. **Keys hook:** when a function `keys_run_with` exists (the keys lane), the AI is started as `keys_run_with AI_ID "${SOA_CMD[@]}"` instead of `exec`; core never exports or prints a key. `AI_ID` is `SOA_CMD_AI`, set in ONE place: `provider_call ID command ...` sets it to `ID` when the command was built successfully and clears it on every failure (and `session_run` clears it after every run or early failure). So it can never name a different AI than the command in `SOA_CMD`. A lane that fills `SOA_CMD` by hand (not through `provider_call`) gets the executable name passed instead. |
+| `session_run [STDIN_FILE] [STDOUT_FILE]` | runs `SOA_CMD` in `SOA_CMD_CWD` in the foreground (creates the folder if missing). Before starting, the chat records itself while holding lock `brain` (waits `SOA_BRAIN_LOCK_WAIT`, default 30 s); if that fails it says "Your brain is being updated just now..." and returns 75 without starting. Returns the AI's status. Ctrl-C reaches the AI, not the launcher. **Keys hook:** when a function `keys_run_with` exists (`lib/keys.sh`), the AI is started as `keys_run_with AI_ID "${SOA_CMD[@]}"` instead of `exec`; core never exports or prints a key. `AI_ID` is `SOA_CMD_AI`, set in ONE place: `provider_call ID command ...` sets it to `ID` when the command was built successfully and clears it on every failure (and `session_run` clears it after every run or early failure). So it can never name a different AI than the command in `SOA_CMD`. Code that fills `SOA_CMD` by hand (not through `provider_call`) gets the executable name passed instead. |
 | `_chat_go` / `_project_chat_go` (callers of `session_run`) | In this order, after `session_build`: `update_wait_for AI` (below); `_chat_can_start AI` (the working folder can be made and the AI program is on `PATH`, else a plain line and nothing recorded); `history_add`; `_chat_run_recorded ENTRY`, which runs `session_run` and takes the history line back (`_chat_unrecord`, under lock `history`) when the chat never started: brain busy (75), the program could not run (126, 127) or Ctrl-C (130, 143) before the chat registered itself. For every one of 126, 127, 130 and 143 the deciding fact is the start flag, so an AI that ran and itself exits 126 or 127 keeps its line. The flag is made by a watcher (`_chat_watch_start BASELINE FLAG`, pid in `_CHAT_WATCHER`, started in the launcher's own shell and waited for) when the first new record appears in `running/`; the watcher ends by itself when the flag is made, when the launcher is gone (it then removes the flag) or after the brain wait plus 5 s, and `start-flag.<pid>` is always removed. A chat that never started prints no "Back from" and leaves no Carry on line. |
 | `update_wait_for AI` | Waits only while AI itself is the AI named in the update marker `state_dir/updating` (one line: AI id, updater pid, updater start time, tab separated) by a live updater (pid alive and start time equal; a dead or reused pid means the marker is ignored). One line ("Updating NAME, one moment...") when it has to wait, then polls each second until the marker is gone or names another AI; no wait at all for any other AI, and the `tools` lock is never consulted. Cap `update_wait_secs`: `SOA_UPDATE_WAIT` when it matches `^[0-9]{1,3}$` and is 5 to 900 (checked before any arithmetic), else 180. At the cap: "NAME is still being updated. Try again in a minute, or pick another AI." and status 1 (the caller starts and records nothing). Other files (a second opinion) call it with an AI id. |
 | `update_mark_set AI [PID]` / `update_mark_clear [PID]` | Written by `_tools_update_each_marked` (run under lock `tools` by `tools_update_background` at launch AND by Settings, "Update now") through `_update_run_marked AI`, which runs the AI's update in its own process group (limit 300 s, its watcher ends with the update). The update process names ITSELF (pid and start time) in the marker as its very first act, before it replaces anything; until then the marker names the updater. The updater's traps never remove a marker, so there is no moment at which a running update is unmarked. If the updater itself is stopped (HUP, TERM, window closed) the update goes on and the marker stays true until that process ends, after which it is ignored as dead: a live update is never unmarked. Clear removes only a marker that holds the given pid. |
@@ -448,22 +447,22 @@ known yet; `model` empty = usual model. All writes happen under lock
 | `choose_ai CAP` | "Which AI?" over ready AIs that have `CAP`; skipped when only one; `DEFAULT_AI` is the Enter choice. Sets `SOA_AI`; status 1 = back or none ready (it says so). |
 | `choose_model AI` | "Which model?"; Enter = first. Sets `SOA_MODEL`; status 1 = back. |
 | `careful_ok AI` | in `ask` mode, warns and asks before starting an AI without `careful`. |
-| `pair_notes MAIN SECOND` | before a pair-up starts, shows the main AI's `careful_note CAREFUL new` and the second AI's `careful_note CAREFUL second_opinion`. Lane 2c calls it in `pair_menu`. |
+| `pair_notes MAIN SECOND` | before a pair-up starts, shows the main AI's `careful_note CAREFUL new` and the second AI's `careful_note CAREFUL second_opinion`. `pair_menu` calls it. |
 
 ### 7.1 `soa second-opinion` (`lib/opinion.sh`)
 
-The AI inherits no launcher descriptor (round 3, R1): `_session_child` starts
+The AI inherits no launcher descriptor: `_session_child` starts
 the AI as a CHILD of the chat's own process (which keeps the launcher's locks,
 for example the chat's test folder, and releases them when the AI ends) and
 closes every inherited descriptor above 2 in that child first
 (`_close_inherited_fds`, no `eval`: `{n}>&-`). A helper the AI leaves in a new
 session therefore cannot hold the `second` lock, or any lock, open. Waits for a
 lock use `_opinion_with_lock` (short steps) and the Codex add-ons check runs in
-the shell itself, so a signal during either acts within about a second (S8).
+the shell itself, so a signal during either acts within about a second.
 After a successful run only a group whose leader is really gone is stopped
 (`_kill_group_if_gone`); a live process under that number is never signalled.
 
-Stopping (review round 2, B1): when the second AI's main process ends, on
+Stopping: when the second AI's main process ends, on
 success as well as on time-out and signals, `run_limited` (with
 `SOA_LIMITED_REAP=1`) stops its WHOLE process group (TERM, a short grace, KILL)
 before the `second` lock is released, so a helper it left running (an add-on
@@ -472,7 +471,7 @@ its `sleep` ended and then the timer itself killed, in that order
 (`_stop_watcher`), so there is no race with the group stop. Lock functions are
 not changed.
 
-One limit means one limit (S6): `OP_DEADLINE` is computed once; the wait for
+One limit means one limit: `OP_DEADLINE` is computed once; the wait for
 the `second` lock, both `brain` waits, the Codex add-ons check
 (`SOA_PROBE_LIMIT`), the AI's run and the kill grace all draw on what is left.
 The AI needs at least `SOA_OPINION_MIN_RUN` seconds (20, or half of a limit
@@ -484,7 +483,7 @@ keep the answer while it is written. Nothing was asked." (status 2).
 handled when the command is not started as a background job (a background job
 ignores INT), TERM and HUP always.
 
-Time limit and clean-up (review D7): the whole command, waiting for another
+Time limit and clean-up: the whole command, waiting for another
 opinion included, has one limit, `SOA_OPINION_LIMIT` seconds (default 110;
 only a whole number from 5 to 1800 is accepted, anything else means 110). The
 second AI runs under `run_limited`, so on time-out its whole process group is
@@ -495,19 +494,19 @@ working files and the running-chat record, release the lock and exit 143, 130
 or 129 (SIGKILL cannot be caught). `briefs/pair.md` tells the main AI the limit
 (`{{OPINION_LIMIT}}`) and what that line means. Inside a sign-in set only
 (section 24.2), the other AIs' key and sign-in folder variables are removed from
-this process (`keys_scrub_foreign`, review D6) and by `keys_run_with`; with no
+this process (`keys_scrub_foreign`) and by `keys_run_with`; with no
 set nothing is removed.
 
 ```
 soa second-opinion --ai ID [--project SLUG-OR-FULL-PATH] --ask FILE [--model ID]
 ```
 
-The only way the main AI in a pair-up asks the second AI (A13). It checks:
+The only way the main AI in a pair-up asks the second AI. It checks:
 the AI is known, available, ready and has `second_opinion`; the model
 (default `opinion_model`) is in `models`; the question is a readable file
 (relative paths from the current folder); the project, when given, is a
 full path to an existing folder or a slug passed to `project_path SLUG`
-(lane 2c); `handoff` in the brain passes `brain_subdir_check` (else status
+(`lib/pair.sh`); `handoff` in the brain passes `brain_subdir_check` (else status
 2, nothing written). It prints `Asking <AI> for a second opinion.
 <careful_note CAREFUL second_opinion>`, takes lock `second` (if busy:
 "Another second opinion is still running; waiting for it to finish.", up to
@@ -567,15 +566,15 @@ keys) it updates, then prints how to open it and exits 0.
 
 1. `selfupdate_launcher` (bin/soa) and restart if updated.
 2. `tools_update_background` (skipped with `--no-update`).
-3. `brains_settle` (`bin/soa`, lane 2i, section 22): decides which brain this window is in
+3. `brains_settle` (`bin/soa`, section 22): decides which brain this window is in
    (`--brain`, else an inherited `SOA_BRAIN`, else the usual brain), exports `SOA_BRAIN`.
-   Then `brain_update_at_launch` (lane 2b) for that brain.
+   Then `brain_update_at_launch` for that brain.
 4. `ui_intro`.
 5. If `SETUP_DONE` is not `yes`: `setup_wizard`. Else if no AI is set up:
-   `setup_ai_first_run` (lane 2a). **Core prints nothing here: that function
+   `setup_ai_first_run`. **Core prints nothing here: that function
    asks "You have no AI set up yet. Which would you like?" itself, once.**
 6. Main menu: `1 chat_new`, `2 chat_carry_on`, `3 chat_older`,
-   `4 projects_menu` (2c), `5 pair_menu` (2c), `S settings_menu`, `0` close.
+   `4 projects_menu`, `5 pair_menu`, `S settings_menu`, `0` close.
    With two or more brains: `B Switch brain` (after Helpers) and the Tab key
    (section 22). With one brain the menu is exactly as before.
 
@@ -590,10 +589,10 @@ succeeded; otherwise it says setup could not be saved and returns 1
 (`soa --setup-only` then exits non-zero).
 
 Wizard (`lib/setup.sh`), shown as `Step N of 8`, in this order:
-`setup_git_name_step` (2b), `setup_github_step` (2b), `brain_link_step`
-(2b), `name_setup_step`, `talk_setup_step`, `setup_wizard_ai_step` (core:
-ticks off a ready AI, else calls `setup_ai_first_run` from 2a),
-`careful_setup_step` (core, "How careful"), `setup_shortcut_step` (2d).
+`setup_git_name_step`, `setup_github_step`, `brain_link_step`,
+`name_setup_step`, `talk_setup_step`, `setup_wizard_ai_step` (core:
+ticks off a ready AI, else calls `setup_ai_first_run`),
+`careful_setup_step` (core, "How careful"), `setup_shortcut_step`.
 `careful_setup_step` and Settings `5 Careful mode` call one function,
 `_careful_screen setup|settings`, so the question, the notes and the "Just go"
 warning are the same text. In setup Enter keeps `Ask first`; `Just go` needs
@@ -604,11 +603,11 @@ returns 0 when a choice was saved or kept. If the setting cannot be written it s
 Each step returns 0 done, `SOA_BACK` to go back a step, anything else = skipped ("You can do
 this later in Settings").
 
-Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` (2a) ·
-`2 GitHub sign-in` -> `setup_github_settings` (2b) · `3 Brain` ->
-`brain_settings` (2b) · `4 Projects folder` (core) · `5 Careful mode`
+Settings (`settings_menu`): `1 Add an AI` -> `setup_ai_add` ·
+`2 GitHub sign-in` -> `setup_github_settings` · `3 Brain` ->
+`brain_settings` · `4 Projects folder` (core) · `5 Careful mode`
 (core) · `6 Phone remote` (core) · `7 Save my notes now` ->
-`brain_save_notes` (2b) · `8 Update now` (core) · `9 Remove a saved key`
+`brain_save_notes` · `8 Update now` (core) · `9 Remove a saved key`
 (shown only when `setup_ai_remove_key` exists; it returns 1 when nothing was
 removed and prints every message itself; core adds none) ·
 `0 Back`.
@@ -645,7 +644,7 @@ file, then run), not npm.
 
 ## 9.2 Keys and routes hooks
 
-- `lib/keys.sh` (keys lane) is loaded before `setup-ai`. Its functions:
+- `lib/keys.sh` (keys) is loaded before `setup-ai`. Its functions:
   `keys_set NAME` (reads the value from standard input, hidden), `keys_get`,
   `keys_check NAME REGEX`, `keys_list` (names only), `keys_remove NAME`,
   `keys_env_for AI` (fills `KEYS_ENV` with `NAME=value` for the names the AI's
@@ -660,23 +659,23 @@ file, then run), not npm.
   or no route the environment is untouched. The export is done in a subshell
   by a builtin, so a key is never in argv, output, history or the brain. Core
   never exports or prints a key.
-- `AI_ID` is `SOA_CMD_AI`, set only by `provider_call ID command`. Lane code
+- `AI_ID` is `SOA_CMD_AI`, set only by `provider_call ID command`. Code in other files
   never builds `SOA_CMD` by hand: project chats and Pair up go through
   `session_build` / `session_run`, so the id for Antigravity is `antigravity`,
   never the program name `agy`.
-- `setup_ai_remove_key` (lane 2a): 0 = a key was removed, 1 = nothing removed.
+- `setup_ai_remove_key`: 0 = a key was removed, 1 = nothing removed.
   The function owns every message ("You have no saved keys." when the store is
   empty; nothing extra when the person backs out); core's Settings prints
   nothing of its own. Settings shows "Remove a saved key" only when it exists.
 
-## 10. Lane contracts and acceptance cases
+## 10. Feature contracts and acceptance cases
 
-Every lane: tests first; stub executables for every outside tool (`gh`,
+Every feature: tests first; stub executables for every outside tool (`gh`,
 `git` remotes as local bare repos, `npm`, `curl` replaced by stubs);
 throwaway `HOME`; `tests/run.sh` green including shellcheck; back works at
 every question; no jargon on screen; no `eval`; no personal data.
 
-### Lane 2a: more AIs and "Add an AI"
+### More AIs and "Add an AI"
 
 Files: `providers/gemini.sh`, `providers/grok.sh`, `providers/antigravity.sh`,
 `lib/keys.sh`, `lib/setup-ai.sh` (Antigravity and the keys file were added
@@ -722,7 +721,7 @@ Acceptance cases:
     you like?", Enter = first suggestion, 0 = not now (status 1).
 11. Every install/sign-in command has its official source URL in a comment.
 
-### Lane 2b: brain, GitHub, Save my notes
+### Brain, GitHub, Save my notes
 
 Files: `lib/brain.sh`, `lib/brain-send.sh` (review and send of saved notes,
 loaded by `setup-github.sh`), `lib/setup-github.sh`, `template/brain/`.
@@ -741,7 +740,7 @@ Functions:
   INCIDENTS_DIR DEVICES_DIR PROJECTS_DIR MEMORY_DIR` (status 1 for other
   keys; **status 2 = no safe folder**, and every caller must refuse to
   write). Both `brain.conf` values and the defaults go through
-  `brain_subdir_check`. Lane 2c depends on this exact name.
+  `brain_subdir_check`. `lib/pair.sh` depends on this exact name.
 
 Acceptance cases:
 1. `brain_conf_get` returns the defaults with no `brain.conf`.
@@ -776,7 +775,7 @@ Acceptance cases:
     places, a join waiting in a chat, a half-finished merge or rebase from
     another tool, notes not saved, notes not sent to GitHub. Never saves new
     notes on its own (a join of two saved histories is not a save).
-14. Save my notes (A1): refuses, explaining, if anything outside the note
+14. Save my notes: refuses, explaining, if anything outside the note
     folders is already staged; that staged change survives untouched
     (tested). It runs while an AI works in the brain (it only reads files,
     and a join never overwrites a file with unsaved changes); after a join
@@ -789,13 +788,13 @@ Acceptance cases:
     After saving and before sending it brings the brain together with the
     online copy when that moved (section 23); "the same note was changed in
     two places" stops it with the person-facing lines. The send runs
-    WITHOUT the brain lock (an exact, already-made commit; review 2 D9); the
+    WITHOUT the brain lock (an exact, already-made commit); the
     lock is taken again briefly to record the result: the tracking ref, the
     upstream, and the place the person approved (`brain_place_remember`).
     Refused because GitHub moved on: "GitHub got newer notes while you were
     deciding, so nothing was sent. Choose Save my notes now again: it will
     bring them together and then send." Back at "Which GitHub copy should the
-    notes go to?" says nothing more and returns 1 (review 2 D8). A join made
+    notes go to?" says nothing more and returns 1. A join made
     just now is listed as "Brought together just now with the notes on
     GitHub:" and is reviewed only against the parent already at the
     destination (what it adds there), not against the other side's notes.
@@ -857,7 +856,7 @@ placeholders such as `<...>`, `$VAR`, `{{`, `xxx`, `YOUR_`, `CHANGEME`,
 - Tests: `tests/test_skill_grill.sh`, `tests/test_skill_offer.sh`,
   `tests/test_skill_save.sh`, `tests/test_skill_commit.sh`.
 
-### Lane 2c: projects and pair up
+### Projects and pair up
 
 Files: `lib/projects.sh`, `lib/pair.sh`, `briefs/` (pair, project,
 project-part, common; `solo.md` stays core). Briefs are filled with core's
@@ -888,12 +887,12 @@ Acceptance cases:
 5. The brief holds the project README and latest notes, the folder, branch,
    unsaved changes and recent commits, and tells the AI to read the
    project's own instruction files and to keep code commits in the project
-   and notes in the brain (A4).
+   and notes in the brain.
 6. History records the chat with the project slug.
 7. Add a project: paste a GitHub address, or pick from folders found on this
    machine; one line on what it is; creates `README.md` and `notes.md`
    only if missing (never overwrites).
-8. Pair up (A13): pick the main AI (`choose_ai new`), then the second AI
+8. Pair up: pick the main AI (`choose_ai new`), then the second AI
    (`choose_ai second_opinion`; the same AI twice is allowed), then an
    optional project; `pair_notes MAIN SECOND`; then the main AI starts as a
    normal chat in the brain (project as its extra folder when chosen),
@@ -911,7 +910,7 @@ Acceptance cases:
 11. Claude-main/Codex-second and Codex-main/Claude-second both produce
     correct commands.
 
-### Lane 2d: installers, shortcut, README
+### Installers, shortcut, README
 
 Files: `install.sh`, `install-windows.ps1`, `Setup-Windows.bat`,
 `windows/`, `linux/`, `README.md`, `lib/setup-shortcut.sh`.
@@ -930,14 +929,14 @@ Acceptance cases:
    not overwritten without asking.
 4. Then starts the wizard (`soa`).
 5. Linux shortcut: a `.desktop` entry named after `BRAIN_NAME` with the icon.
-6. Windows bootstrap is staged and resumable (A6) with progress in
+6. Windows bootstrap is staged and resumable with progress in
    `%LOCALAPPDATA%\SonOfAnton\setup-state.txt`; has `-DryRun`; WSL feature is
    the only elevated step; Ubuntu first run as the original user; a non-root
    default Linux user is verified.
 7. `launch.bat` opens Windows Terminal with
    `wsl.exe -d Ubuntu --exec bash -lic "exec soa"`, and works without
    Windows Terminal (plain console).
-8. README (A11): two-sentence introduction, a 3-step install per system, a
+8. README: two-sentence introduction, a 3-step install per system, a
    text mock-up of the real main menu and tables of the real main, Settings
    and Helpers rows, the eight first-time setup steps, adding an AI, linking or
    making a brain, adding a project, Pair up, how your AI talks, keeping the
@@ -1097,7 +1096,7 @@ Acceptance cases:
     `soa-test-stubs.marker`. The Windows feature query has a 15 second limit; a
     timeout or error means "cannot tell".
 
-### Lane 2f: how your AI talks (A16)
+### How your AI talks
 
 Files: `lib/talk.sh`, `lib/talk-ui.sh`, `briefs/talk/<id>.md`,
 `tests/test_talk*.sh`. Core touches, each small: one entry in
@@ -1131,8 +1130,8 @@ Functions other code may call:
   and `TALK_NOTE=` lines through a temporary file and one `mv`, then commit
   only `brain.conf` with hooks off (message `Change how my AI talks to me`).
   Never pushes. 0 saved, 1 refused or failed (a plain message was shown and
-  nothing changed; a failed commit puts the file back), 75 brain busy. Since
-  A18 the writing is the shared `brain_conf_put` (section 21); `talk_save`
+  nothing changed; a failed commit puts the file back), 75 brain busy. The
+  writing is the shared `brain_conf_put` (section 21); `talk_save`
   only cleans the note, resolves the ids and passes `TALK=` and an optional
   `?TALK_NOTE=`.
 - `talk_block_load`: sets `TALK_BLOCK` to the text for `{{TALK}}`: the heading
@@ -1148,10 +1147,10 @@ Functions other code may call:
 To add a switch: add one row to `SOA_TALK_SWITCHES` and one file
 `briefs/talk/<id>.md` (id: lowercase letters only).
 
-## 12. Test folders and space (lane 2e: `lib/scratch.sh`, `lib/space.sh`, `lib/tidy.sh`)
+## 12. Test folders and space (`lib/scratch.sh`, `lib/space.sh`, `lib/tidy.sh`)
 
 Each chat gets its own throwaway folder so abandoned test setups cannot fill
-the disk unseen. Lane files are optional: core calls them only after
+the disk unseen. These files are optional: core calls them only after
 `declare -F name >/dev/null`.
 
 **Where.** `${XDG_CACHE_HOME:-$HOME/.cache}/son-of-anton/scratch/` (a relative
@@ -1196,7 +1195,7 @@ current-folder link cannot be read is ignored by the scan; this is accepted.
 `off`; anything else counts as `ask`. `SCRATCH_CAP_GB`, a whole number above
 zero, default 5.
 
-**Core touches** (each a guarded call): `lib/load.sh` lane list,
+**Core touches** (each a guarded call): `lib/load.sh` optional-library list,
 `_session_child` (`scratch_enter`), `session_after` (`scratch_chat_ended`),
 `soa_start` (`space_launch_check`), `settings_menu` (`T|Tidy up`),
 `tests/helpers.sh` (`XDG_CACHE_HOME` inside the throwaway home), and two lines
@@ -1205,19 +1204,19 @@ in `briefs/common.md`.
 **Known limit.** On Windows the space freed inside WSL is not handed back to
 Windows until its disk is compacted.
 
-### Lane 2g: messages between AIs, and helpers (A17)
+### Messages between AIs, and helpers
 
 Files: `lib/msg-format.sh`, `lib/msg-store.sh`, `lib/msg-cmd.sh`,
 `lib/helpers-menu.sh`, `briefs/helper.md`, `template/brain/messages/README.md`,
 `tests/test_msg_*.sh`, `tests/test_helpers_menu.sh`, `tests/msg_world.sh`
 (shared test set-up, not a test). Core touches, each tiny: `bin/soa`
-dispatches `soa msg ...` (only when the lane is loaded), `lib/load.sh` adds
-the four files to the lane list, `lib/menu.sh` shows item 6 "Helpers" only
+dispatches `soa msg ...` (only when the messages library is loaded), `lib/load.sh` adds
+the four files to the optional-library list, `lib/menu.sh` shows item 6 "Helpers" only
 when `helpers_menu` exists, `lib/brain.sh` knows the `MESSAGES_DIR` default
 (`messages`; it is deliberately not in `SOA_BRAIN_KEYS`, so Save my notes
 never treats the messages folder as notes), `template/brain/brain.conf`, and
 the one "Save and push your notes after each piece of work" line in
-`briefs/common.md` and `briefs/solo.md` (since A22 the "Save your notes with
+`briefs/common.md` and `briefs/solo.md` (the "Save your notes with
 `soa save`" lines, section 23).
 
 Files in the messages folder (names are small letters, digits and dashes,
@@ -1240,7 +1239,7 @@ working folder, the real index, `HEAD` and every ref are left byte for byte as
 they were (`tests/msg_world.sh: snap` checks this around every command).
 
 `msg_push COMMIT PARENT normal|tidy` (in `lib/msg-store.sh`) is the only place
-this lane runs `git push`, and it does not use `_brain_push_checked` or
+this feature runs `git push`, and it does not use `_brain_push_checked` or
 `_brain_push_send` (messages have their own, stricter checks of what a save
 may hold). Every time it: finds the one concrete address again
 (`_brain_dest_choose` then `_brain_dest_resolve`; several saved links is a
@@ -1281,7 +1280,7 @@ only). A helper starts through `_chat_go` like any new chat (saved keys,
 sign-in routes and Careful mode apply) with `SOA_DESK` set for that chat only;
 its brief is `briefs/helper.md` through `brief_render`.
 
-## 21. Your own name for it (lane 2h, A18: `lib/name.sh`, `lib/brain-values.sh`)
+## 21. Your own name for it (`lib/name.sh`, `lib/brain-values.sh`)
 
 The project, the repo, the command (`soa`) and the installer stay "Son of
 Anton". What the assistant is called on screen can be changed by the person.
@@ -1335,7 +1334,7 @@ Shared writer (`lib/brain-values.sh`):
   (new keys are added at the end, in the order given; a `?` key with an empty
   value is only written where its line already exists) through a temporary
   file beside `brain.conf` and one `mv`. The save holds ONLY the key change
-  (A22, review 2 D4): it is built from the last saved `brain.conf` plus the
+  (see section 23): it is built from the last saved `brain.conf` plus the
   change, in a private temporary index inside the brain's git folder, and
   HEAD moves to it only if HEAD is still what it was; a staged version of
   `brain.conf` gets the same change (and stays staged), otherwise the index
@@ -1400,7 +1399,7 @@ runs; a known limit, to be stated in the README).
 Greetings: "Good morning, Sam." names the person, not the assistant, and
 "See you soon." names nobody, so neither uses the name.
 
-## 22. More than one brain (lane 2i, A19: `lib/brains.sh`, `lib/brains-rows.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`)
+## 22. More than one brain (`lib/brains.sh`, `lib/brains-rows.sh`, `lib/brains-win.sh`, `lib/brains-ui.sh`)
 
 A person may have several brains on one computer (for example Work, Home, and
 a small one shared with a friend) and switch between them. There is still one
@@ -1439,7 +1438,7 @@ against screens captured from the launcher before this change,
 `tests/fixtures/one-brain/`). The one new row they can see is "Add another
 brain" on the Settings, Brain screen, which is how a second brain is made.
 
-**A brain's folder is never worked out again (review D11).** Once a brain is on the
+**A brain's folder is never worked out again.** Once a brain is on the
 list its folder is recorded exactly as configured (a linked folder is NOT replaced by
 what it points at: AIs, history lookups and the Settings screen all see the same
 string as before; folders are resolved only to compare). The silent migration writes
@@ -1574,7 +1573,7 @@ time" and "Older chats" show only the brain the window is in.
 
 **Sharing a brain between two people.** Two computers that link the same
 GitHub brain: see `tests/test_brains_share.sh`, which pins what the launcher
-shows since A22 (section 23). (a) Only the other computer saved: opening the
+shows (section 23). (a) Only the other computer saved: opening the
 launcher brings their notes in ("Brain brought up to date (N new update(s) from
 GitHub)."); a Save my notes now before reopening saves here, brings theirs in
 ("Brain brought up to date: N update(s) from GitHub joined with M of yours.")
@@ -1585,7 +1584,7 @@ note is named ("The same note was changed here and on GitHub:"), nothing here
 is changed, nothing is sent, and the person is asked to start a chat and say
 "bring my notes together" (`soa save --join`).
 
-## 23. Bringing notes together and `soa save` (A22)
+## 23. Bringing notes together and `soa save`
 
 Files: `lib/brain-git.sh` (`brain_git`), `lib/brain-join.sh` (the join),
 `lib/brain-join-chat.sh` (`soa save --join`), `lib/brain-cmd.sh` (`soa save`),
@@ -1717,11 +1716,11 @@ from `scratch_brief_text` through `_brief_scratch` in `lib/chats.sh`): where a
 test folder can be made, the AI is told to check `printenv SOA_SCRATCH` first,
 and if it is empty to ask the person before making test copies anywhere and
 never to build a path from an empty `SOA_SCRATCH`; where none can be made
-(no `flock` or `/proc`, as on a Mac) the brief says there is no test folder
-(review 2 D3). Never "set for this chat", never "it is cleared later" as an
+(no `flock` or `/proc`, as on a Mac) the brief says there is no test folder.
+Never "set for this chat", never "it is cleared later" as an
 invitation to delete it.
 
-### 23a. Round 2: nothing is thrown away without a copy (A22)
+### 23a. Nothing is thrown away without a copy
 
 Principle: nothing a person or an AI wrote is discarded without a copy kept,
 and "nothing was lost / nothing here was changed" is only said right after it
@@ -1943,7 +1942,7 @@ one per brain id), both join markers and `info/attributes` (in that brain's git
 folder). Shared by all brains: lock `brain` (one queue) and
 `<state>/seen/<chat id>` (one record per chat, naming its brain).
 
-## 24. Sign-in sets (lane 2j, A20: `lib/signin-sets.sh`, `docs/SIGNIN-SETS.md`)
+## 24. Sign-in sets (`lib/signin-sets.sh`, `docs/SIGNIN-SETS.md`)
 
 Different accounts in different places. Research and sources:
 `docs/SIGNIN-SETS.md` (Claude, Codex, Gemini and Grok are SUPPORTED; Antigravity
@@ -1982,7 +1981,7 @@ and GitHub are shared).
 - `signin_shared_note AI` and `signin_ai_lines` give the plain words for a
   screen (see 24.1); GitHub is always shared.
 
-### 24.1 What is said about each AI in a set (S2, S3, S4)
+### 24.1 What is said about each AI in a set
 
 Only what is known is called separate. `signin_ai_status AI` gives `KIND reason`
 (KIND = `separate`, `unproven`, `notsep` or `shared`) from the provider's
@@ -2033,7 +2032,7 @@ the installed 0.29.5 source; the Claude, Codex and Grok lists are from their
 documentation and were not re-verified against a running tool; Grok adds
 nothing).
 
-### 24.2 What the launcher promises about the environment (review E1)
+### 24.2 What the launcher promises about the environment
 
 The person's OWN shell environment (`GH_TOKEN`, `GITHUB_TOKEN`, `AWS_*`,
 `GOOGLE_APPLICATION_CREDENTIALS` outside a set, and the like) is passed to AIs
@@ -2057,7 +2056,7 @@ the `signin_clear` names; never a shared name: `GOOGLE_APPLICATION_CREDENTIALS`,
 pins both tables; the default one compares the child's whole environment with
 the launcher's own.
 
-### 24.3 Requirements for the multi-brain lane (from the 2j review)
+### 24.3 Requirements for the multi-brain feature
 
 1. The set is a process-wide exported variable and the second opinion trusts
    the one it inherits. Once a brain binds a set, `soa second-opinion` and `soa
@@ -2069,5 +2068,5 @@ the launcher's own.
 3. A brain bound to a deleted set must refuse, not fall back (see above).
 4. History needs the set column before brains switch sets (done: column 9;
    keep it as one clearly named field when history becomes per brain).
-5. If the brains lane moves `config_dir` per brain, `sign-ins/` and the default
+5. If the multi-brain code moves `config_dir` per brain, `sign-ins/` and the default
    keys move with it. Decide this explicitly.

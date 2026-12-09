@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Messages between AIs (A17): reading the online copy and writing to it
+# Messages between AIs: reading the online copy and writing to it
 # without touching anything on this computer.
 #
 # Reading: find the newest save at the one approved address, make sure it is
@@ -17,7 +17,7 @@
 # folder inside it). Set by msg_sync: MSG_TIP. By msg_load: MSG_FILE (name
 # -> blob), MSG_IDS (sorted message ids), MSG_REC ("id|kind|who" -> blob).
 
-# Every git call in this lane goes through here, and so through the brain's
+# Every git call in this file goes through here, and so through the brain's
 # one git wrapper (lib/brain-git.sh): replacement objects are off, so what is
 # checked is exactly what is sent; git never stops to ask for a password; no
 # hook, submodule or background tidy-up runs.
@@ -393,7 +393,7 @@ msg_say_refused() {
     esac
 }
 
-# ---- sending: the one place this lane runs git push ---------------------------
+# ---- sending: the one place this file runs git push ---------------------------
 
 # The one-off name the push goes through. Nothing may be set for it.
 MSG_PUSH_REMOTE=soa-msg-send

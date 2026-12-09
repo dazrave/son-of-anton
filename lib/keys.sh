@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Saved keys and the chosen sign-in route per AI (amendment A14).
+# Saved keys and the chosen sign-in route per AI.
 #
 # Where a key lives, and why it is not in the tool's own store:
 #  - Gemini keeps a key typed into its own screen in the system keychain (or an

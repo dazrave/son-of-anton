@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (A19), part 2: which brain a window is in, and switching.
+# More than one brain, part 2: which brain a window is in, and switching.
 # The list and its rules are in brains.sh; the screens are in brains-ui.sh.
 # shellcheck disable=SC2153  # BRAINS_* names are set in brains.sh
 

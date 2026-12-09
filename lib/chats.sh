@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Menu items 1-3: New chat, Carry on, Older chats. Plus the shared
-# "Which AI?" and "Which model?" questions that lanes may call.
+# "Which AI?" and "Which model?" questions that other screens may call.
 
 # choose_ai CAPABILITY -> SOA_AI. Only AIs that are ready and can do it.
 # Skips the question when only one fits. Status 1 = back or none.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign-in sets (plan amendment A20): different accounts in different places.
+# Sign-in sets: different accounts in different places.
 #
 # The default set is "this computer's sign-ins": no folder, nothing is applied,
 # nothing is asked. An extra set is a folder of its own:

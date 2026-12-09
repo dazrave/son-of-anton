@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Your own name for the assistant (amendment A18): the name shown on screen
+# Your own name for the assistant: the name shown on screen
 # and told to the AI in new chats, kept in the brain's brain.conf as NAME=.
 # The project, the command and the installer keep the name Son of Anton.
 #

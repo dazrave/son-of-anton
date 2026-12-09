@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# How your AI talks to you (amendment A16): tone-of-voice switches kept in the
+# How your AI talks to you: tone-of-voice switches kept in the
 # brain's brain.conf as TALK=id,id and TALK_NOTE=one line. This file holds the
 # list of switches, reading and writing the choice, and the block that goes
 # into the opening briefs. The screens are in talk-ui.sh.

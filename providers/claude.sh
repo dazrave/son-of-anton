@@ -3,7 +3,7 @@
 # probes (see docs/CONTRACTS.md 3.3) and https://code.claude.com/docs
 # (setup, permission-modes, model-config, authentication, settings).
 #
-# Sign-in routes (amendment A14). Evidence, 8 Dec 2026:
+# Sign-in routes. Evidence, 8 Dec 2026:
 #  - Captures of `claude --help` and every `claude auth` help screen of 2.1.339
 #    are in tests/fixtures/vendor-help/claude-2.1.339-help.txt; a test checks
 #    each flag used here against them. `claude auth login` has --claudeai

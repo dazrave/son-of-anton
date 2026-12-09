@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # "Add an AI" (Settings) and the first-AI question. One question at a time;
 # every finished step gets a tick; a failure is a plain message and back to
-# the list, never a dead end. Contract: docs/CONTRACTS.md, lane 2a.
+# the list, never a dead end. Contract: docs/CONTRACTS.md.
 
 # Saved keys. Core's load order does not list keys.sh yet, so it is loaded
 # from here, once.

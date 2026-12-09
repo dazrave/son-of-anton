@@ -4,7 +4,7 @@
 # docs/CONTRACTS.md 3.3), the openai/codex README and the Codex docs page
 # "Agent approvals & security" (read-only + on-request asks before edits).
 #
-# Sign-in routes (amendment A14). Evidence, 8 Dec 2026:
+# Sign-in routes. Evidence, 8 Dec 2026:
 #  - Captures of `codex --help`, `codex login --help` (and status), `codex
 #    logout --help`, `codex exec --help`, `codex resume --help` and `codex mcp
 #    list --help` of 0.174.0 are in tests/fixtures/vendor-help/

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Menu item 5: Pair up (amendment A13). The main AI does the work as in a
+# Menu item 5: Pair up. The main AI does the work as in a
 # normal chat; a second AI only gives opinions. The main AI asks it through
 # `soa second-opinion ...`, never with a raw AI command.
 

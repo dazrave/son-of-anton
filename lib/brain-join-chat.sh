@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bringing notes together by hand, from a chat (A22 item 3), when the same
+# Bringing notes together by hand, from a chat, when the same
 # note was changed in two places:
 #   soa save --join          start; stop with the notes in question marked
 #   (the AI edits them so both sets of changes are kept)

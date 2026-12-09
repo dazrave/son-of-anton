@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Messages between AIs (A17): names, ids, headers, receipts and states.
+# Messages between AIs: names, ids, headers, receipts and states.
 # Nothing here touches git or the network. Reading is forgiving, writing is
 # strict: a message written by another tool with an odd header is still
 # shown, but every file this launcher writes has the exact shape below.

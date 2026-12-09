@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bringing notes together (A22): the brain on this computer and its online
+# Bringing notes together: the brain on this computer and its online
 # copy both got something new (a message sent online, a save made here). One
 # function, brain_join_locked, puts them together under lock `brain`, after
 # the newest save at the CHECKED address has been fetched (brain_join_fetch,

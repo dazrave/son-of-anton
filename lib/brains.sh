@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# More than one brain (amendment A19): the list, the brain a window is in,
+# More than one brain: the list, the brain a window is in,
 # and switching. The screens are in brains-ui.sh.
 #
 # brains.tsv (config folder): id<TAB>absolute folder<TAB>name, one per line.
