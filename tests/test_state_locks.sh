@@ -280,4 +280,26 @@ kill "$standin1_pid" "$standin2_pid" 2>/dev/null
 t_case 'let go: and the lists are cleared'
 assert_eq "${#SOA_LOCK_KEEPERS[@]}|${#SOA_LOCK_FDS[@]}" '0|0'
 
+# ---- the normal release waits longer: until the lock is really free ----------
+# A keeper slow to let go (3 s after it is stopped): soa_with_lock returns only
+# once the lock is free, so the next caller is never told "busy" by mistake.
+if command -v flock >/dev/null 2>&1; then
+    real_flock="$(command -v flock)"
+    t_stub flock <<EOS
+#!/bin/bash
+args=()
+while [ \$# -gt 0 ]; do
+    case "\$1" in -o | -n) args+=("\$1"); shift ;; -w) args+=("\$1" "\$2"); shift 2 ;; *) break ;; esac
+done
+lock="\$1"; shift
+exec '$real_flock' "\${args[@]}" "\$lock" bash -c '"\$@"; sleep 3' bash "\$@"
+EOS
+    hash -r
+    soa_with_lock slowkeeper 2 true
+    rc=$?
+    rm -f "$T_TMP/bin/flock"; hash -r
+    t_case 'normal release: a keeper slow to let go is waited for, and the lock is free at once after'
+    assert_eq "$rc|$(soa_with_lock slowkeeper 0 true; echo $?)" '0|0'
+fi
+
 t_finish

@@ -62,20 +62,24 @@ _soa_flock_run() {
     SOA_LOCK_KEEPERS+=("$keeper") SOA_LOCK_FDS+=("$rfd")
     "$@"
     rc=$?
-    _soa_lock_let_go "$keeper" "$rfd"
+    # The normal release: a longer bound (100 reads, about 10 s), so a slow
+    # machine still returns only once the lock is really free.
+    _soa_lock_let_go "$keeper" "$rfd" 100
     unset 'SOA_LOCK_KEEPERS[${#SOA_LOCK_KEEPERS[@]}-1]' 'SOA_LOCK_FDS[${#SOA_LOCK_FDS[@]}-1]'
     return "$rc"
 }
 
 # _soa_lock_let_go KEEPER FD [TRIES]: end the keeper, then wait for its flock
 # to end (the end of the pipe), so the lock is free by the time this returns.
-# The wait is bounded: at most TRIES reads of 0.1 s (default 20, about 2 s);
+# The wait is bounded: at most TRIES reads of 0.1 s (0 to 100; default 20,
+# about 2 s, the budget of a signal handler about to exit; the normal release
+# in _soa_flock_run passes 100, about 10 s);
 # what is left is in SOA_LET_GO_LEFT. A signal handler calling this never
 # hangs: past the limit it carries on regardless.
 SOA_LET_GO_LEFT=0
 _soa_lock_let_go() {
     local fd="$2" left rc
-    left="$(soa_num "${3:-}" 0 20 20)"
+    left="$(soa_num "${3:-}" 0 100 20)"
     SOA_LET_GO_LEFT="$left"
     [[ "$fd" =~ ^[0-9]+$ ]] || return 0
     kill -KILL "$1" 2>/dev/null
