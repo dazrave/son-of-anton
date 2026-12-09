@@ -3,14 +3,18 @@
 Newest first. Each version has a short list of what changed.
 
 ## 0.1.0
-Released 2026-12-08
-- First public version.
+Released 2026-12-09
+- First public version. It is early, so things may change.
+- Windows setup in one line. It needs one restart, then carries on.
+- Linux install in one line. The Mac is meant to work but is untried.
+- A calm menu for Claude, Codex, Gemini, Grok and Antigravity.
+- Careful mode: choose in setup whether the AI asks first.
+- Your brain: notes kept safe, and on GitHub if you like.
+- More than one brain, with a quick way to switch.
+- Save my notes and soa save keep a copy of anything replaced.
+- Carry on a chat, or open any older chat.
+- Second opinions: a second AI checks the work.
+- The grill-me skill: your AI asks you questions first.
+- It updates itself, shows What's new, and undoes a bad update.
+- Sign-in sets (advanced): groundwork only, not in the menu yet.
 - Linux installer last test-run on six systems shortly before release.
-- A calm menu to start a chat with Claude, Codex and other AIs.
-- Every chat starts inside your brain, a folder of your notes.
-- Carry on where you left off, or open any older chat.
-- Work on a project: the AI reads up on it first.
-- Pair up: a second AI checks the work.
-- Helpers that wait for messages from another app.
-- Your notes are saved safely and can be kept on GitHub.
-- It updates itself when you open it, and rolls back a bad update.
