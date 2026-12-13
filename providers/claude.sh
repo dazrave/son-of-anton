@@ -180,7 +180,7 @@ prov_claude_sign_in() {
         *) return 1 ;;
     esac
 }
-prov_claude_update() { soa_mise_ai_update claude @anthropic-ai/claude-code claude update; }
+prov_claude_update() { soa_mise_ai_update claude claude update; }
 
 # id|Label|note. An empty id means "no --model flag" (the account default).
 prov_claude_models() {

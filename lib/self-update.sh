@@ -293,19 +293,22 @@ tools_update_due() {
     [ "$age" -ge 72000 ]
 }
 
-# Carry the provider's version-change flag across the update process boundary.
-# Provider failures are mapped to 1 so they cannot be mistaken for an update.
+# Carry the provider's update result across the process boundary.
 _update_tool() {
     local SOA_AI_UPDATED=0
     provider_call "$1" update || return 1
-    if [ "$SOA_AI_UPDATED" = 1 ]; then return 3; fi
-    return 0
+    case "$SOA_AI_UPDATED" in
+        1) return 3 ;;
+        unknown) return 4 ;;
+        *) return 0 ;;
+    esac
 }
 
 _update_report() {
     case "$2" in
         0) ui_tick "$1 is up to date." ;;
         3) ui_tick "$1 was updated." ;;
+        4) ui_note "$1's version has not changed." ;;
         *) ui_warn "$1 could not update just now. It will try again tomorrow." ;;
     esac
 }

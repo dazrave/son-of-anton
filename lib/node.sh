@@ -184,30 +184,129 @@ soa_npm_ai_install() {
     soa_npm_is_ours "$found" "$package" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
 }
 
-# Print the first matching mise name and its current installed versions.
-_mise_ai_versions() {
+# Read all current requests, including missing ones. Keep only the supported
+# identities after verifying that mise returned one inventory object.
+_mise_ai_inventory() {
     local listing
-    listing="$(mise ls --current --installed --json </dev/null 2>/dev/null)" || return 1
-    jq -er '
-        first($ARGS.positional[] as $tool
-            | [.[$tool][]? | select(.installed == true) | .version | strings | select(length > 0)]
-            | unique | select(length > 0) | [$tool, tojson] | @tsv)
+    listing="$(mise ls --current --json </dev/null)" || return 1
+    jq -ces '
+        select(length == 1) | .[0] | select(type == "object")
+        | select(all(.[]; type == "array"))
+        | with_entries(select(.key as $tool | $ARGS.positional | index($tool)))
+        | select(all(.[][]; (.installed | type == "boolean")
+            and (.version | type == "string" and length > 0)
+            and (.install_path | type == "string" and startswith("/"))))
     ' --args "$@" <<<"$listing" 2>/dev/null
 }
 
-# soa_mise_ai_update BIN PACKAGE FALLBACK [ARGS...]: upgrade a current,
-# installed mise tool, or run the provider's usual updater. The caller
-# supplies the time limit and reads SOA_AI_UPDATED to report a version change.
+# Recognize small shell wrappers with a literal mise invocation. Omarchy
+# also sets the release age and runs mise use before handing off.
+_mise_ai_wrapper_tool() {
+    local file="$1" bin="$2" size line tool='' use_tool=''
+    local word='[[:alnum:]_:@./-]+'
+    local shebang='^#![[:blank:]]*(/[^[:blank:]]*/(bash|sh)|/[^[:blank:]]*/env[[:blank:]]+(bash|sh))[[:blank:]]*$'
+    local exec_line="^[[:blank:]]*exec[[:blank:]]+mise[[:blank:]]+(x|exec)[[:blank:]]+(\"$word\"|'$word'|$word)[[:blank:]]+--[[:blank:]]+(\"$bin\"|'$bin'|$bin)[[:blank:]]+\"\\\$@\"[[:blank:]]*$"
+    local use_line="^[[:blank:]]*mise use -g --quiet (\"$word\"|'$word'|$word) \\|\\| exit 1[[:blank:]]*$"
+    local blank='^[[:blank:]]*(#.*)?$'
+    local release_age='^[[:blank:]]*export MISE_MINIMUM_RELEASE_AGE=[0-9]+[[:blank:]]*$'
+    [ -f "$file" ] && size="$(stat -c %s -- "$file" 2>/dev/null)" &&
+        [ "$size" -le 4096 ] && LC_ALL=C grep -Iq '^#!' "$file" || return 1
+    {
+        IFS= read -r line && [[ "$line" =~ $shebang ]] || return 1
+        while IFS= read -r line || [ -n "$line" ]; do
+            [[ "$line" =~ $blank ]] && continue
+            [ -z "$tool" ] || return 1
+            if [[ "$line" =~ $exec_line ]]; then
+                tool="${BASH_REMATCH[2]}"
+            elif [[ "$line" =~ $use_line && -z "$use_tool" ]]; then
+                use_tool="${BASH_REMATCH[1]}"
+            elif ! [[ "$line" =~ $release_age ]]; then
+                return 1
+            fi
+        done
+    } <"$file"
+    tool="${tool//[\"\']/}"
+    use_tool="${use_tool//[\"\']/}"
+    [ -n "$tool" ] && { [ -z "$use_tool" ] || [ "$use_tool" = "$tool" ]; } || return 1
+    printf '%s\n' "$tool"
+}
+
+# Find the current install that supplies BIN. A shim is identified by its
+# directory before resolving its final symlink, which usually points to mise.
+# Status 2 means an external executable, 1 means ownership is inconclusive.
+_mise_ai_tool() {
+    local bin="$1" inventory="$2" found target data installs shims wrapper='' tool dir records
+    local -A matches=()
+    found="$(command -v "$bin")" && target="$(readlink -f -- "$found")" || return 1
+    data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
+    installs="$(resolve_path "$data/installs")" && shims="$(resolve_path "$data/shims")" || return 1
+    if [ "$(resolve_path "$(dirname -- "$found")")" = "$shims" ]; then
+        target="$(mise which "$bin" </dev/null)" || return 1
+    elif [[ "$target" != "$installs/"* ]]; then
+        wrapper="$(_mise_ai_wrapper_tool "$target" "$bin")" || return 2
+        jq -e --arg tool "$wrapper" 'has($tool)' <<<"$inventory" >/dev/null || return 1
+        # An explicit tool in mise exec can override the default used by a shim.
+        target="$(mise which "$bin" --tool="$wrapper" </dev/null)" || return 1
+    fi
+    [[ "$target" == /* ]] && target="$(readlink -f -- "$target")" &&
+        [[ "$target" == "$installs/"* && -f "$target" && -x "$target" ]] || return 1
+    records="$(jq -r --arg wrapper "$wrapper" '
+        to_entries[] | .key as $tool | select($wrapper == "" or $tool == $wrapper)
+        | .value[] | select(.installed) | $tool + "\t" + .install_path
+    ' <<<"$inventory")" || return 1
+    while IFS=$'\t' read -r tool dir; do
+        [ -n "$dir" ] && dir="$(readlink -f -- "$dir")" &&
+            [[ "$dir" == "$installs/"* && "$target" == "$dir/"* ]] && matches["$tool"]=1
+    done <<<"$records"
+    [ "${#matches[@]}" -eq 1 ] || return 1
+    printf '%s\n' "${!matches[@]}"
+}
+
+# Compare resolved versions only when every current request is installed.
+_mise_ai_versions() {
+    jq -ce --arg tool "$1" '
+        .[$tool] | select(length > 0 and all(.[]; .installed)) | map(.version) | unique
+    ' <<<"$2"
+}
+
+# Keep mise diagnostics for the report while keeping the existing quiet UI.
+_mise_ai_upgrade() (
+    local bin="$1" diagnostics inventory tool before after
+    local -a identities
+    case "$bin" in
+        claude) identities=(claude claude-code npm:@anthropic-ai/claude-code) ;;
+        codex) identities=(codex npm:@openai/codex) ;;
+        gemini) identities=(gemini gemini-cli npm:@google/gemini-cli) ;;
+        grok) identities=(grok npm:@xai-official/grok) ;;
+        *) return 2 ;;
+    esac
+    diagnostics="$(mktemp)" || return 1
+    trap 'rm -f -- "$diagnostics"' EXIT
+    trap 'exit 143' HUP INT TERM
+    inventory="$(_mise_ai_inventory "${identities[@]}" 2>>"$diagnostics")" || return 1
+    tool="$(_mise_ai_tool "$bin" "$inventory" 2>>"$diagnostics")" || return "$?"
+    before="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    mise upgrade "$tool" </dev/null >>"$diagnostics" 2>&1 || return 1
+    inventory="$(_mise_ai_inventory "$tool" 2>>"$diagnostics")" || return 1
+    after="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    [ "$before" = "$after" ] || return 3
+    [ ! -s "$diagnostics" ] || return 4
+)
+
+# soa_mise_ai_update BIN FALLBACK [ARGS...]: update the active mise copy or
+# call the provider's usual updater for an external copy.
 soa_mise_ai_update() {
-    local bin="$1" package="$2" before after tool
-    shift 2
-    if command -v mise >/dev/null 2>&1 &&
-        before="$(_mise_ai_versions "$bin" "npm:$package")"; then
-        tool="${before%%$'\t'*}"
-        mise upgrade "$tool" </dev/null >/dev/null 2>&1 || return 1
-        after="$(_mise_ai_versions "$tool")" || return 1
-        if [ "$before" != "$after" ]; then SOA_AI_UPDATED=1; fi
-        return 0
+    local bin="$1" rc=0
+    shift
+    if command -v mise >/dev/null 2>&1; then
+        _mise_ai_upgrade "$bin" || rc=$?
+        case "$rc" in
+            0) return 0 ;;
+            2) ;;
+            3) SOA_AI_UPDATED=1; return 0 ;;
+            4) SOA_AI_UPDATED=unknown; return 0 ;;
+            *) return 1 ;;
+        esac
     fi
     "$@"
 }
@@ -230,7 +329,7 @@ soa_npm_ai_update() {
         fi
         return 0
     fi
-    soa_mise_ai_update "$bin" "$(_npm_package_name "$package")" _npm_ai_update_external "$bin" "$label" "$@"
+    soa_mise_ai_update "$bin" _npm_ai_update_external "$bin" "$label" "$@"
 }
 
 _npm_ai_update_external() {
