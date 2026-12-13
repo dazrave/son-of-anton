@@ -80,7 +80,7 @@ t_case 'a failed mise upgrade never runs the Codex self-updater'
 assert_not_contains "$(cat "$STUB_LOG")" 'codex update'
 
 t_case 'without mise Claude still uses its own updater'
-mv "$T_TMP/bin/mise" "$T_TMP/mise-stub"
+rm -f "$T_TMP/bin/mise"
 : >"$STUB_LOG"
 PATH="$T_TMP/bin" prov_claude_update
 assert_eq "$(cat "$STUB_LOG")" 'claude update'
