@@ -637,8 +637,9 @@ Every AI installed with npm (Codex, Gemini) uses two shared helpers, so the
 | `soa_mise_ai_update BIN FALLBACK [ARGS...]` | When mise is on PATH, reads all current requests with `mise ls --current --json`. Matches the resolved executable against the installed paths of the provider's supported identities. For shims and recognized shell wrappers, it checks the executable from `mise which`, scoped to the wrapper's explicit tool when applicable. Upgrades only a uniquely matched tool with every current request installed, using `mise upgrade TOOL` within the provider's existing time limit. An unreadable inventory, unresolved mise ownership, missing request, failed upgrade or failed version check returns 1. When mise is absent or the executable is external, calls the fallback. |
 
 A changed set of installed versions reports that the AI was updated. If the
-set is unchanged and mise printed diagnostics, the report says the version has
-not changed. An unchanged set after a clean run reports that the AI is up to date.
+set is unchanged and mise emitted warnings or other output besides its normal
+confirmation, the report says the version has not changed. A clean run with
+the same installed versions reports that the AI is up to date.
 
 The providers: `prov_codex_install` = `soa_npm_ai_install codex @openai/codex@latest Codex`,
 `prov_codex_update` = `soa_npm_ai_update codex @openai/codex@latest Codex update`;

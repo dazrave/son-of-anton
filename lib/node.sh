@@ -231,8 +231,8 @@ _mise_ai_wrapper_tool() {
     printf '%s\n' "$tool"
 }
 
-# Find the current install that supplies BIN. A shim is identified by its
-# directory before resolving its final symlink, which usually points to mise.
+# Find the current install that supplies BIN. Check both the shim directory
+# and the resolved mise executable, which can be reached through another link.
 # Status 2 means an external executable, 1 means ownership is inconclusive.
 _mise_ai_tool() {
     local bin="$1" inventory="$2" found target data installs shims wrapper='' tool dir records
@@ -240,7 +240,8 @@ _mise_ai_tool() {
     found="$(command -v "$bin")" && target="$(readlink -f -- "$found")" || return 1
     data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
     installs="$(resolve_path "$data/installs")" && shims="$(resolve_path "$data/shims")" || return 1
-    if [ "$(resolve_path "$(dirname -- "$found")")" = "$shims" ]; then
+    if [ "$(resolve_path "$(dirname -- "$found")")" = "$shims" ] ||
+        [ "$target" = "$(readlink -f -- "$(command -v mise)")" ]; then
         target="$(mise which "$bin" </dev/null)" || return 1
     elif [[ "$target" != "$installs/"* ]]; then
         wrapper="$(_mise_ai_wrapper_tool "$target" "$bin")" || return 2
@@ -271,7 +272,7 @@ _mise_ai_versions() {
 
 # Keep mise diagnostics for the report while keeping the existing quiet UI.
 _mise_ai_upgrade() (
-    local bin="$1" diagnostics inventory tool before after
+    local bin="$1" diagnostics inventory tool before after rc=0
     local -a identities
     case "$bin" in
         claude) identities=(claude claude-code npm:@anthropic-ai/claude-code) ;;
@@ -290,7 +291,8 @@ _mise_ai_upgrade() (
     inventory="$(_mise_ai_inventory "$tool" 2>>"$diagnostics")" || return 1
     after="$(_mise_ai_versions "$tool" "$inventory")" || return 1
     [ "$before" = "$after" ] || return 3
-    [ ! -s "$diagnostics" ] || return 4
+    grep -qvxF 'mise All tools are up to date' "$diagnostics" || rc=$?
+    [ "$rc" -eq 1 ] || return 4
 )
 
 # soa_mise_ai_update BIN FALLBACK [ARGS...]: update the active mise copy or

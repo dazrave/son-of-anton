@@ -23,7 +23,10 @@ case "$*" in
         printf '%s\n' "$*" >>"$MISE_UPGRADES"
         [ "${MISE_FAIL:-0}" = 0 ] || exit 3
         if [ "${MISE_WARN:-0}" = 1 ]; then echo 'mise WARN could not fetch newer versions' >&2; fi
-        [ "${MISE_CURRENT:-0}" = 0 ] || exit 0
+        if [ "${MISE_CURRENT:-0}" = 1 ]; then
+            echo 'mise All tools are up to date' >&2
+            exit 0
+        fi
         jq --arg tool "$2" '.[$tool][0].version = "2.1.346"' "$MISE_STATE" >"$MISE_STATE.new" &&
             mv "$MISE_STATE.new" "$MISE_STATE" ;;
     *) printf 'Unexpected mise call: %s\n' "$*" >>"$STUB_LOG"; exit 1 ;;
@@ -98,6 +101,12 @@ t_case 'mise warnings do not get printed and the report makes no freshness claim
 assert_not_contains "$out" 'mise WARN'
 t_case 'the warning case does not claim Claude is up to date'
 assert_not_contains "$out" 'up to date'
+
+t_case 'a link outside the shims directory still resolves to the mise shim'
+: >"$MISE_UPGRADES"
+ln -s "$MISE_DATA_DIR/shims/claude" "$T_TMP/bin/claude"
+PATH="$T_TMP/bin:$PATH" provider_call claude update
+assert_eq "$(cat "$MISE_UPGRADES")" 'upgrade claude'
 
 t_case 'a system Codex ahead of the mise installation uses the system copy updater'
 : >"$MISE_UPGRADES"
