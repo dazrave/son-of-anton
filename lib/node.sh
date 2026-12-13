@@ -237,7 +237,7 @@ _mise_ai_source() {
     local -n source_kind="$5" source_value="$6"
     found="$(command -v "$bin")" && parent="$(resolve_path "$(dirname -- "$found")")" &&
         target="$(readlink -f -- "$found")" && [ -f "$target" ] && [ -x "$target" ] &&
-        [ -r "$target" ] && size="$(stat -c %s -- "$target")" || return 1
+        [ -r "$target" ] && size="$(stat -c %s -- "$target" 2>/dev/null || stat -f %z "$target")" || return 1
     if [ "$parent" = "$shims" ] ||
         [ "$target" = "$(readlink -f -- "$(command -v mise)")" ]; then
         source_kind=shim

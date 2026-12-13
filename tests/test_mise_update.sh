@@ -303,21 +303,21 @@ EOS
 check_inconclusive_claude
 
 t_case 'a failed stat on the resolved Claude executable prevents both routes'
-stat() {
-    if [[ "${*: -1}" == "$T_TMP/bin/claude" ]]; then return 1; fi
-    command stat "$@"
-}
+mkdir "$T_TMP/broken-stat"
+t_stub_in "$T_TMP/broken-stat" stat <<'EOS'
+#!/bin/sh
+exit 1
+EOS
 write_claude_wrapper '' ''
-check_inconclusive_claude
-unset -f stat
+PATH="$T_TMP/broken-stat:$PATH" check_inconclusive_claude
 
 t_case 'a read error on a resolved executable prevents both routes'
-grep() {
-    if [[ "${*: -1}" == "$T_TMP/bin/claude" ]]; then return 2; fi
-    command grep "$@"
-}
-check_inconclusive_claude
-unset -f grep
+mkdir "$T_TMP/broken-grep"
+t_stub_in "$T_TMP/broken-grep" grep <<'EOS'
+#!/bin/sh
+exit 2
+EOS
+PATH="$T_TMP/broken-grep:$PATH" check_inconclusive_claude
 
 t_case 'a genuinely external binary runs the provider updater'
 mkdir "$T_TMP/external"
@@ -326,6 +326,19 @@ out="$(PATH="$T_TMP/external:$PATH" provider_call codex update)"
 assert_rc $? 0
 assert_eq "$out" update
 assert_eq "$(cat "$MISE_UPGRADES")" ''
+
+t_case 'a BSD-style stat still allows an external Codex to update itself'
+mkdir "$T_TMP/bsd"
+t_stub_in "$T_TMP/bsd" stat <<'EOS'
+#!/bin/sh
+case "$1 $2" in
+    '-f %z') wc -c <"$3" ;;
+    *) exit 1 ;;
+esac
+EOS
+out="$(PATH="$T_TMP/bsd:$T_TMP/external:$PATH" provider_call codex update)"
+assert_rc $? 0
+assert_eq "$out" update
 
 t_case 'an uninstalled mise entry never triggers an upgrade for a system executable'
 printf '{"codex":[{"version":"latest","installed":false,"install_path":"/missing"}]}\n' >"$MISE_STATE"
