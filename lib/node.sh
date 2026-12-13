@@ -309,7 +309,7 @@ _mise_ai_versions() {
 
 # Keep mise diagnostics for the report while keeping the existing quiet UI.
 _mise_ai_upgrade() (
-    local bin="$1" diagnostics inventory active tool version updated_tool updated_version before after rc=0
+    local bin="$1" diagnostics inventory active tool version updated_tool updated_version versions current resolved rc=0
     local data installs shims kind='' source=''
     local -a identities
     case "$bin" in
@@ -330,7 +330,7 @@ _mise_ai_upgrade() (
     [ "$rc" -eq 0 ] || return "$rc"
     active="$(_mise_ai_active "$bin" "$inventory" "$installs" "$kind" "$source" "${identities[@]}" 2>>"$diagnostics")" || return 1
     IFS=$'\t' read -r tool version <<<"$active"
-    before="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    _mise_ai_versions "$tool" "$inventory" >/dev/null || return 1
     unset MISE_QUIET
     mise upgrade "$tool" </dev/null >>"$diagnostics" 2>&1 || return 1
     _mise_ai_source "$bin" "$data" "$installs" "$shims" kind source 2>>"$diagnostics" || return 1
@@ -338,9 +338,15 @@ _mise_ai_upgrade() (
     active="$(_mise_ai_active "$bin" "$inventory" "$installs" "$kind" "$source" "${identities[@]}" 2>>"$diagnostics")" || return 1
     IFS=$'\t' read -r updated_tool updated_version <<<"$active"
     [ "$tool" = "$updated_tool" ] || return 1
-    after="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    versions="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    current="$(jq -r 'select(length == 1) | .[0]' <<<"$versions")" || return 1
+    if [ -z "$current" ]; then
+        # Inventory order does not tell us which requested version mise runs.
+        resolved="$(_mise_ai_tool "$bin" "$inventory" "$installs" wrapper "$tool" 2>>"$diagnostics")" || return 1
+        IFS=$'\t' read -r _ current <<<"$resolved"
+    fi
+    [ "$updated_version" = "$current" ] || return 5
     [ "$version" = "$updated_version" ] || return 3
-    [ "$before" = "$after" ] || return 5
     grep -qxF 'mise All tools are up to date' "$diagnostics" || return 4
     grep -qvxF 'mise All tools are up to date' "$diagnostics" || rc=$?
     [ "$rc" -eq 1 ] || return 4

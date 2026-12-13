@@ -312,7 +312,7 @@ _update_report() {
         0) ui_tick "$1 is up to date." ;;
         3) ui_tick "$1 was updated." ;;
         4) ui_note "$1's version has not changed." ;;
-        5) ui_warn "$1 was updated, but the copy that runs is still the old one." ;;
+        5) ui_warn "The copy that runs is still the old one ($1)." ;;
         *) ui_warn "$1 could not update just now. It will try again tomorrow." ;;
     esac
 }

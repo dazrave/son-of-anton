@@ -25,6 +25,7 @@ case "$*" in
         [ "${MISE_LIST_FAIL:-0}" = 0 ] || exit 1
         cat "$MISE_STATE" ;;
     'ls --installed --json') cat "$MISE_INSTALLED_STATE" ;;
+    'which codex --tool=codex') which_install codex codex ;;
     'which claude') which_install claude "${MISE_CLAUDE_TOOL:-claude}" ;;
     'which claude --tool=npm:@anthropic-ai/claude-code') which_install claude npm:@anthropic-ai/claude-code ;;
     'which grok --tool=npm:@xai-official/grok') which_install grok npm:@xai-official/grok ;;
@@ -215,11 +216,18 @@ t_case 'a direct link still runs the old Codex when the old version leaves the c
 pin_codex
 mkdir "$T_TMP/pinned"
 ln -s "$codex_pinned/bin/codex" "$T_TMP/pinned/codex"
-out="$(PATH="$T_TMP/pinned:$PATH" ONLY_AI=codex MISE_NEW_VERSION=2.1.348 MISE_PIN_INSTALLED_ONLY=1 tools_update_now 2>&1)"
-assert_contains "$out" 'Codex was updated, but the copy that runs is still the old one.'
+out="$(PATH="$T_TMP/pinned:$PATH" ONLY_AI=codex MISE_NEW_VERSION=0.177.4 MISE_PIN_INSTALLED_ONLY=1 tools_update_now 2>&1)"
+assert_contains "$out" 'The copy that runs is still the old one (Codex).'
 assert_not_contains "$out" 'Codex was updated.'
 assert_eq "$(readlink -f "$T_TMP/pinned/codex")" "$codex_pinned/bin/codex"
-assert_file "$MISE_DATA_DIR/installs/codex/2.1.348/bin/codex"
+assert_file "$MISE_DATA_DIR/installs/codex/0.177.4/bin/codex"
+
+t_case 'a clean subsequent upgrade still fails with Codex 0.166.0 running and 0.177.4 current'
+PATH="$codex_pinned/bin:$PATH" MISE_CURRENT=1 provider_call codex update
+assert_rc $? 1
+out="$(PATH="$codex_pinned/bin:$PATH" ONLY_AI=codex MISE_CURRENT=1 tools_update_now 2>&1)"
+assert_contains "$out" 'The copy that runs is still the old one (Codex).'
+assert_not_contains "$out" 'up to date'
 
 t_case 'a mise upgrade failure is reported and never falls back'
 installed codex codex codex
