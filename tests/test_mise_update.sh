@@ -257,6 +257,21 @@ printf '{}\n' >"$MISE_STATE"
 PATH="$T_TMP/usr/bin:$PATH" provider_call claude update
 assert_eq "$(cat "$MISE_UPGRADES")|$(cat "$STUB_LOG")" '|claude update'
 
+t_case 'an external JavaScript launcher containing Promise reaches its own updater'
+: >"$STUB_LOG"
+mkdir "$T_TMP/js"
+t_stub_in "$T_TMP/js" codex <<'EOS'
+#!/usr/bin/env node
+Promise.resolve().then(() => console.log(process.argv[2]));
+EOS
+t_stub_in "$T_TMP/js" node <<'EOS'
+#!/bin/sh
+printf '%s %s\n' "${1##*/}" "$2" >>"$STUB_LOG"
+EOS
+PATH="$T_TMP/js:$PATH" provider_call codex update
+assert_rc $? 0
+assert_eq "$(cat "$MISE_UPGRADES")|$(cat "$STUB_LOG")" '|codex update'
+
 t_case 'an Omarchy wrapper with set -e fails without invoking mise or self-update'
 write_claude_wrapper() {
     {
@@ -277,6 +292,14 @@ check_inconclusive_claude
 
 t_case 'an Omarchy wrapper with a trailing comment fails without invoking mise or self-update'
 write_claude_wrapper '' ' # Run Claude'
+check_inconclusive_claude
+
+t_case 'a standalone mention of mise in an unrecognized launcher stays inconclusive'
+t_stub claude <<'EOS'
+#!/bin/sh
+# This script can also run under mise.
+printf '%s\n' "$*" >>"$STUB_LOG"
+EOS
 check_inconclusive_claude
 
 t_case 'a failed stat on the resolved Claude executable prevents both routes'

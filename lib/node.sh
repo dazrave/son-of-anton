@@ -248,7 +248,7 @@ _mise_ai_source() {
         [[ "$parent/" != "$data/"* && "$parent/" != "$installs/"* &&
             "$target" != "$data/"* && "$target" != "$shims/"* ]] || return 1
         # Without -q, grep reports a read error even if it already found a match.
-        LC_ALL=C grep -Ii -- mise "$target" >/dev/null || rc=$?
+        LC_ALL=C grep -Iiw -- mise "$target" >/dev/null || rc=$?
         case "$rc" in
             1) return 2 ;;
             0) ;;
