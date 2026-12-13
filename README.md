@@ -243,6 +243,8 @@ How to read the table:
 
 Which of these show up depends on what your copy of Son of Anton includes. Anything it cannot offer yet shows as "not available yet".
 
+If you already have Claude, Codex, Gemini or Grok installed with mise, Son of Anton can use that copy. See [Updating and removing](#updating-and-removing).
+
 1. Open **Settings**, then **Add an AI** (press `S`, then `1`).
 2. You see each AI with its state: ready, installed but not signed in, installed but needing a newer Node, not installed, or not available yet.
 3. Choose one. It tells you what it will install and asks first. Some AIs need Node (a program that runs them). If yours does and it is missing, Son of Anton offers to install it and asks first. If Node is there but too old (Gemini needs Node 20 or newer and Codex needs Node 16 or newer, and the Node that some systems offer is older than that), Son of Anton says so and does not install anything that cannot work. It points you to https://nodejs.org or nvm. Get a newer Node, open a new window, then choose the AI again.
@@ -679,6 +681,8 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 **Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. When a new version arrives you see `Updated to 0.2.0.` and a short `What's new:` list, taken from `CHANGELOG.md`: the changes since the version you had, newest first, at most twelve lines. A copy that was installed before version numbers existed has no number to compare, so its first update says only `Updated to the newest version (now on ...)`, and from then on you get the full list. To see which version you have, open **Settings, Update now** (it says `You have version 0.1.0.` and, when there is nothing newer, `That is the newest version.`) or run `soa --version`. To skip the check once, start it with `soa --no-update`.
 
 **Other options.** `soa --help` lists them. `soa --version` shows which version you have, for example `son of anton 0.1.0 (abc1234)`.
+
+**AI tool updates.** If mise is available and lists Claude, Codex, Gemini or Grok as currently installed, Son of Anton uses `mise upgrade` for that tool and reports whether its version changed. Other copies use their usual update method.
 
 **Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main`, and a normal copy follows `stable`. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so (for example "Not moved to the steady version: the installed copy has been edited by hand.") and carries on as before. A copy that is ahead of the steady line keeps following the newest changes, and says so once a day.
 

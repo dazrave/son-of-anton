@@ -293,20 +293,35 @@ tools_update_due() {
     [ "$age" -ge 72000 ]
 }
 
+# Carry the provider's version-change flag across the update process boundary.
+# Provider failures are mapped to 1 so they cannot be mistaken for an update.
+_update_tool() {
+    local SOA_AI_UPDATED=0
+    provider_call "$1" update || return 1
+    if [ "$SOA_AI_UPDATED" = 1 ]; then return 3; fi
+    return 0
+}
+
+_update_report() {
+    case "$2" in
+        0) ui_tick "$1 is up to date." ;;
+        3) ui_tick "$1 was updated." ;;
+        *) ui_warn "$1 could not update just now. It will try again tomorrow." ;;
+    esac
+}
+
 # Kept for callers that want an update without the chat marker; the launcher
 # itself now uses _tools_update_each_marked (lib/chats.sh).
 # shellcheck disable=SC2329
 _tools_update_each() {
-    local id label
+    local id label rc
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
     while IFS= read -r id; do
         [ -n "$id" ] || continue
         label="$(provider_call "$id" label)"
-        if run_limited 300 provider_call "$id" update >/dev/null 2>&1; then
-            ui_tick "$label is up to date."
-        else
-            ui_warn "$label could not update just now. It will try again tomorrow."
-        fi
+        rc=0
+        run_limited 300 _update_tool "$id" >/dev/null 2>&1 || rc=$?
+        _update_report "$label" "$rc"
     done < <(providers_installed)
     return 0
 }

@@ -88,7 +88,7 @@ per binary.
 | `install` | | Installs with the vendor's official method. Interactive output allowed. Status 0 on success. |
 | `signed_in` | | Status 0 if signed in. Must not open a browser or prompt. |
 | `sign_in` | | Starts the vendor's sign-in (may open a browser). Status 0 on success. |
-| `update` | | Updates the tool. Status 0 on success. Called with a 300 s limit. |
+| `update` | | Updates the tool. Status 0 on success. Called with a 300 s limit. Set `SOA_AI_UPDATED=1` when a version change is verified. |
 | `models` | | Prints `id\|Label\|note` lines. First line is the default. An empty id means "no model flag" (the account's usual model). |
 | `opinion_model` | | Prints the model id used for second opinions (empty = the provider's usual model, the default). |
 | `careful_args` | `MODE USE` | Sets `SOA_ARGS` (array). `MODE` = `ask`\|`go`; `USE` = `new`\|`resume`\|`carry_on`\|`second_opinion`. Status 1 on anything else. `ask` must be the strictest setting that is verified to work for that use. `second_opinion` gives the same verified read-only set in **both** modes. The set may include `-c` settings (Codex does), but anything that needs to look at the machine (Codex's add-on list) belongs in `command`, not here. |
@@ -633,14 +633,16 @@ Every AI installed with npm (Codex, Gemini) uses two shared helpers, so the
 |---|---|
 | `soa_npm_is_ours FILE PACKAGE` | 0 only when `FILE` (links resolved) lies inside `~/.local/lib/node_modules/<that exact package>/` (scoped names such as `@google/gemini-cli` included; a version suffix like `@latest` is ignored) with no deeper `node_modules/` in between. A nested dependency, or another package that provides the same program name, is not ours. |
 | `soa_npm_ai_install BIN PACKAGE LABEL` | Does nothing when `BIN` is already found and Node fits it (an own copy with a too-old Node goes through `soa_need_node MIN`). Uses the minimum from `prov_BIN_node_min`. Refuses to replace a foreign file at `~/.local/bin/BIN`. Otherwise `soa_need_node && soa_npm_install PACKAGE`, then checks `command -v BIN` is the new copy; if another copy is in front (or it is not visible yet) it says so plainly and returns 1. |
-| `soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]` | `BIN` not found = fail; the launcher's own npm copy = `soa_npm_install PACKAGE`, then it checks that the copy that runs is still that one (otherwise it says so and returns 1); an own copy whose Node is too old is not updated (plain line, status 1); any other copy runs `BIN OWN_UPDATE_ARG...` when the tool has an update command, and otherwise (or if that fails) says "This copy of LABEL was installed another way, so it has to be updated the way it was installed." (status 1, so the caller never says "up to date"). Never creates a second copy, never asks a question. |
+| `soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]` | `BIN` not found = fail; the launcher's own npm copy = `soa_npm_install PACKAGE`, then it checks that the copy that runs is still that one (otherwise it says so and returns 1); an own copy whose Node is too old is not updated (plain line, status 1); other copies go through `soa_mise_ai_update`. The fallback runs `BIN OWN_UPDATE_ARG...` when the tool has an update command, and otherwise (or if that fails) says "This copy of LABEL was installed another way, so it has to be updated the way it was installed." (status 1, so the caller never says "up to date"). Never creates a second copy, never asks a question. |
+| `soa_mise_ai_update BIN PACKAGE FALLBACK [ARGS...]` | When mise is on PATH, reads `mise ls --current --installed --json` for `BIN` or `npm:PACKAGE`, in that order. Upgrades only the matching installed tool with `mise upgrade TOOL`, quietly within the provider's existing time limit. Sets `SOA_AI_UPDATED=1` when the current installed versions change, and fails if the upgrade or the version check afterwards fails. When there is no match, calls the fallback. |
 
 The providers: `prov_codex_install` = `soa_npm_ai_install codex @openai/codex@latest Codex`,
 `prov_codex_update` = `soa_npm_ai_update codex @openai/codex@latest Codex update`;
 `prov_gemini_install` / `prov_gemini_update` the same with
 `@google/gemini-cli@latest` and no own update command (Gemini has none).
 Grok and Antigravity use their vendors' own installers (`curl` to a temporary
-file, then run), not npm.
+file, then run), not npm. Claude and Grok check for mise before trying their
+own update commands.
 
 ## 9.2 Keys and routes hooks
 

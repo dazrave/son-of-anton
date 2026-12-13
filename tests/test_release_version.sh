@@ -8,17 +8,18 @@ t_sandbox
 # check_pair VERSION_FILE CHANGELOG_FILE: 0 when both are valid and agree.
 check_pair() {
     local -a v
-    local first
+    local first released
     mapfile -t v <"$1"
     [ "${#v[@]}" -eq 1 ] && [[ "${v[0]}" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || return 1
-    first="$(grep -m1 '^## ' "$2")"
+    released="$(sed '/^## Unreleased$/,/^## /{ /^## Unreleased$/d; /^## /!d; }' "$2")"
+    first="$(grep -m1 '^## ' <<<"$released")"
     [ "$first" = "## ${v[0]}" ] || return 1
     # at least one bullet and a date line in that first section
-    sed -n '/^## /,/^## /p' "$2" | sed '1d;/^## /d' | grep -q '^- ' || return 1
-    sed -n '/^## /,/^## /p' "$2" | sed '1d' | head -1 | grep -Eq '^Released [0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    sed -n '/^## /,/^## /p' <<<"$released" | sed '1d;/^## /d' | grep -q '^- ' || return 1
+    sed -n '/^## /,/^## /p' <<<"$released" | sed '1d' | head -1 | grep -Eq '^Released [0-9]{4}-[0-9]{2}-[0-9]{2}$'
 }
 
-t_case 'VERSION is one valid line and CHANGELOG.md starts with that version'
+t_case 'VERSION is one valid line and the first release in CHANGELOG.md matches it'
 check_pair "$SOA_ROOT/VERSION" "$SOA_ROOT/CHANGELOG.md" && t_ok || t_bad 'VERSION and CHANGELOG.md disagree'
 
 t_case 'the check fails when VERSION is bumped without the changelog'

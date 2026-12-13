@@ -229,7 +229,7 @@ prov_grok_sign_in() {
 }
 
 # `grok update` (https://docs.x.ai/build/overview, "Update").
-prov_grok_update() { _grok_find; grok update; }
+prov_grok_update() { _grok_find; soa_mise_ai_update grok @xai-official/grok grok update; }
 
 # Only the usual model is offered. `grok models` in a signed-out copy listed
 # grok-4.6 and grok-4.5 for the stock build 1.0.106 but only "default" for the

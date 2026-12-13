@@ -184,11 +184,37 @@ soa_npm_ai_install() {
     soa_npm_is_ours "$found" "$package" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
 }
 
+# Print the first matching mise name and its current installed versions.
+_mise_ai_versions() {
+    local listing
+    listing="$(mise ls --current --installed --json </dev/null 2>/dev/null)" || return 1
+    jq -er '
+        first($ARGS.positional[] as $tool
+            | [.[$tool][]? | select(.installed == true) | .version | strings | select(length > 0)]
+            | unique | select(length > 0) | [$tool, tojson] | @tsv)
+    ' --args "$@" <<<"$listing" 2>/dev/null
+}
+
+# soa_mise_ai_update BIN PACKAGE FALLBACK [ARGS...]: upgrade a current,
+# installed mise tool, or run the provider's usual updater. The caller
+# supplies the time limit and reads SOA_AI_UPDATED to report a version change.
+soa_mise_ai_update() {
+    local bin="$1" package="$2" before after tool
+    shift 2
+    if command -v mise >/dev/null 2>&1 &&
+        before="$(_mise_ai_versions "$bin" "npm:$package")"; then
+        tool="${before%%$'\t'*}"
+        mise upgrade "$tool" </dev/null >/dev/null 2>&1 || return 1
+        after="$(_mise_ai_versions "$tool")" || return 1
+        if [ "$before" != "$after" ]; then SOA_AI_UPDATED=1; fi
+        return 0
+    fi
+    "$@"
+}
+
 # soa_npm_ai_update BIN PACKAGE LABEL [OWN_UPDATE_ARG...]: update the copy that
-# runs. The launcher's own npm copy goes through npm; any other copy runs
-# "BIN OWN_UPDATE_ARG..." when the tool has an update command, and otherwise
-# (or if that fails) is left alone with a plain explanation, status 1. Never
-# creates a second copy and never asks a question.
+# runs, using npm for the launcher's own copy and mise for tools it manages.
+# Other copies are updated with their own command where available.
 soa_npm_ai_update() {
     local bin="$1" package="$2" label="$3" found
     shift 3
@@ -204,6 +230,12 @@ soa_npm_ai_update() {
         fi
         return 0
     fi
+    soa_mise_ai_update "$bin" "$(_npm_package_name "$package")" _npm_ai_update_external "$bin" "$label" "$@"
+}
+
+_npm_ai_update_external() {
+    local bin="$1" label="$2"
+    shift 2
     if [ "$#" -gt 0 ] && "$bin" "$@"; then return 0; fi
     _bad "This copy of $label was installed another way, so it has to be updated the way it was installed."
     return 1

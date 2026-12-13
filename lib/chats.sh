@@ -203,7 +203,7 @@ _update_run_marked() {
     # nothing is being replaced yet. Nobody else removes or rewrites the marker
     # of a running update: the updater's traps never clear it, and the marker of
     # a dead updater is ignored. So at no moment is a running update unmarked.
-    ( update_mark_set "$id" && provider_call "$id" update ) </dev/null >/dev/null 2>&1 &
+    ( update_mark_set "$id" && _update_tool "$id" ) </dev/null >/dev/null 2>&1 &
     pid=$!
     [ "$had_m" = 1 ] || set +m
     # The watcher ends with the update (so a stopped updater leaves nothing
@@ -221,16 +221,14 @@ _update_run_marked() {
 # The AI updates, one AI at a time, each with the marker around it. Used by the
 # background update at launch and by Settings, "Update now", under lock `tools`.
 _tools_update_each_marked() {
-    local id label
+    local id label rc
     mkdir -p "$(state_dir)" && touch "$(_tools_stamp)"
     while IFS= read -r id; do
         [ -n "$id" ] || continue
         label="$(provider_call "$id" label)"
-        if _update_run_marked "$id"; then
-            ui_tick "$label is up to date."
-        else
-            ui_warn "$label could not update just now. It will try again tomorrow."
-        fi
+        rc=0
+        _update_run_marked "$id" || rc=$?
+        _update_report "$label" "$rc"
     done < <(providers_installed)
     return 0
 }
