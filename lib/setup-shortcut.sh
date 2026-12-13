@@ -3,7 +3,7 @@
 # entry (apps menu, and the Desktop folder when there is one). On Windows
 # the Windows setup makes it instead.
 
-SOA_TERMINAL_CANDIDATES='x-terminal-emulator gnome-terminal konsole xfce4-terminal mate-terminal kitty alacritty xterm'
+SOA_TERMINAL_CANDIDATES='x-terminal-emulator gnome-terminal konsole xfce4-terminal mate-terminal kitty alacritty xterm foot ghostty wezterm'
 
 # "wsl", "mac" or "linux" (SOA_PLATFORM lets tests choose).
 shortcut_platform() {
@@ -16,21 +16,46 @@ shortcut_platform() {
 
 # The words each terminal needs before the command to run.
 shortcut_terminal_flag() {
-    case "$1" in
+    case "${1##*/}" in
         gnome-terminal) printf '%s\n' '--' ;;
         xfce4-terminal|mate-terminal) printf '%s\n' '-x' ;;
-        kitty) printf '\n' ;;
+        kitty|xdg-terminal-exec|foot) printf '\n' ;;
+        wezterm) printf '%s\n' 'start --' ;;
         *) printf '%s\n' '-e' ;;
     esac
 }
 
-# First terminal program that is installed.
+# Use the desktop's preferred terminal, then the first installed candidate.
 shortcut_find_terminal() {
     local t
+    if [ -z "${SOA_TERMINAL_LIST:-}" ]; then
+        if type -P xdg-terminal-exec >/dev/null 2>&1; then
+            printf '%s\n' xdg-terminal-exec
+            return 0
+        fi
+        t="${TERMINAL:-}"
+        case "$t" in
+            ''|-*|*'='*|*[$'\n\r\t']*|[!/]*/*) ;;
+            *) if type -P -- "$t" >/dev/null 2>&1; then printf '%s\n' "$t"; return 0; fi ;;
+        esac
+    fi
     for t in ${SOA_TERMINAL_LIST:-$SOA_TERMINAL_CANDIDATES}; do
-        command -v "$t" >/dev/null 2>&1 && { printf '%s\n' "$t"; return 0; }
+        type -P -- "$t" >/dev/null 2>&1 && { printf '%s\n' "$t"; return 0; }
     done
     return 1
+}
+
+# Quote the terminal executable as one desktop Exec argument.
+shortcut_terminal_exec() {
+    local t="$1"
+    if [[ "$t" == *[!a-zA-Z0-9_./-]* ]]; then
+        t="${t//\\/\\\\}"
+        t="${t//\"/\\\"}" t="${t//\$/\\\$}" t="${t//\`/\\\`}"
+        t="${t//\\/\\\\}" t="${t//%/%%}"
+        printf '"%s"\n' "$t"
+    else
+        printf '%s\n' "$t"
+    fi
 }
 
 # Fill @NAME@ @EXEC@ @ICON@ without letting any value act as a pattern
@@ -96,7 +121,7 @@ setup_shortcut_step() {
         return 1
     }
     flag="$(shortcut_terminal_flag "$term")"
-    content="$(shortcut_render "$name" "$term${flag:+ $flag} bash -lic \"exec soa\"" "$SOA_ROOT/linux/son-of-anton.png")"
+    content="$(shortcut_render "$name" "$(shortcut_terminal_exec "$term")${flag:+ $flag} bash -lic \"exec soa\"" "$SOA_ROOT/linux/son-of-anton.png")"
     apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     shortcut_write "$apps/son-of-anton.desktop" "$content" || { ui_warn 'The shortcut could not be saved.'; return 1; }
     ui_tick "Shortcut \"$name\" is in your apps menu."

@@ -5,6 +5,7 @@ Newest first. Each version has a short list of what changed.
 ## Unreleased
 
 - Claude, Codex, Gemini and Grok now update when installed with mise.
+- Linux shortcuts can open the desktop's chosen terminal, including on Omarchy.
 
 ## 0.1.0
 Released 2026-12-09

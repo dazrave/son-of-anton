@@ -931,6 +931,11 @@ Acceptance cases:
    not overwritten without asking.
 4. Then starts the wizard (`soa`).
 5. Linux shortcut: a `.desktop` entry named after `BRAIN_NAME` with the icon.
+   Chooses `xdg-terminal-exec` first, then the executable in `TERMINAL`, then
+   the first installed fallback, including Foot, Ghostty and WezTerm.
+   The command follows `xdg-terminal-exec` and `foot` directly. Ghostty uses
+   `-e` and WezTerm uses `start --`. `SOA_TERMINAL_LIST` replaces the whole
+   search in tests.
 6. Windows bootstrap is staged and resumable with progress in
    `%LOCALAPPDATA%\SonOfAnton\setup-state.txt`; has `-DryRun`; WSL feature is
    the only elevated step; Ubuntu first run as the original user; a non-root
