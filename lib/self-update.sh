@@ -296,7 +296,10 @@ tools_update_due() {
 # Carry the provider's update result across the process boundary.
 _update_tool() {
     local SOA_AI_UPDATED=0
-    provider_call "$1" update || return 1
+    if ! provider_call "$1" update; then
+        [ "$SOA_AI_UPDATED" != pinned ] || return 5
+        return 1
+    fi
     case "$SOA_AI_UPDATED" in
         1) return 3 ;;
         unknown) return 4 ;;
@@ -309,6 +312,7 @@ _update_report() {
         0) ui_tick "$1 is up to date." ;;
         3) ui_tick "$1 was updated." ;;
         4) ui_note "$1's version has not changed." ;;
+        5) ui_warn "$1 was updated, but the copy that runs is still the old one." ;;
         *) ui_warn "$1 could not update just now. It will try again tomorrow." ;;
     esac
 }

@@ -184,11 +184,12 @@ soa_npm_ai_install() {
     soa_npm_is_ours "$found" "$package" || { _bad "$label was added, but another copy of $label is found first ($found). Remove or update that one instead."; return 1; }
 }
 
-# Read all current requests, including missing ones. Keep only the supported
-# identities after verifying that mise returned one inventory object.
+# Read the current requests (including missing ones) or the installed versions.
+# Keep only the supported identities after verifying one inventory object.
 _mise_ai_inventory() {
-    local listing
-    listing="$(mise ls --current --json </dev/null)" || return 1
+    local scope="$1" listing
+    shift
+    listing="$(mise ls "$scope" --json </dev/null)" || return 1
     jq -ces '
         select(length == 1) | .[0] | select(type == "object")
         | select(all(.[]; type == "array"))
@@ -258,31 +259,45 @@ _mise_ai_source() {
     fi
 }
 
-# Find the current install that supplies BIN.
+# Find the installed identity and version that supply BIN.
+# Status 2 means the resolved executable is inside mise but absent from this inventory.
 _mise_ai_tool() {
-    local bin="$1" inventory="$2" installs="$3" kind="$4" source="$5" target wrapper='' tool dir records
+    local bin="$1" inventory="$2" installs="$3" kind="$4" source="$5"
+    local target wrapper='' tool version dir records
     local -A matches=()
     case "$kind" in
         shim) target="$(mise which "$bin" </dev/null)" || return 1 ;;
         install) target="$source" ;;
         wrapper)
             wrapper="$source"
-            jq -e --arg tool "$wrapper" 'has($tool)' <<<"$inventory" >/dev/null || return 1
             # An explicit tool in mise exec can override the default used by a shim.
+            jq -e --arg tool "$wrapper" 'has($tool)' <<<"$inventory" >/dev/null || return 1
             target="$(mise which "$bin" --tool="$wrapper" </dev/null)" || return 1 ;;
     esac
     [[ "$target" == /* ]] && target="$(readlink -f -- "$target")" &&
         [[ "$target" == "$installs/"* && -f "$target" && -x "$target" ]] || return 1
     records="$(jq -r --arg wrapper "$wrapper" '
         to_entries[] | .key as $tool | select($wrapper == "" or $tool == $wrapper)
-        | .value[] | select(.installed) | $tool + "\t" + .install_path
+        | .value[] | select(.installed) | $tool + "\t" + .version + "\t" + .install_path
     ' <<<"$inventory")" || return 1
-    while IFS=$'\t' read -r tool dir; do
+    while IFS=$'\t' read -r tool version dir; do
         [ -n "$dir" ] && dir="$(readlink -f -- "$dir")" &&
-            [[ "$dir" == "$installs/"* && "$target" == "$dir/"* ]] && matches["$tool"]=1
+            [[ "$dir" == "$installs/"* && "$target" == "$dir/"* ]] && matches["$tool"$'\t'"$version"]=1
     done <<<"$records"
+    [ "${#matches[@]}" -ne 0 ] || return 2
     [ "${#matches[@]}" -eq 1 ] || return 1
     printf '%s\n' "${!matches[@]}"
+}
+
+# A version pinned by PATH or a link can still be installed after its current
+# request moves to a newer version.
+_mise_ai_active() {
+    local bin="$1" inventory="$2" installs="$3" kind="$4" source="$5" rc=0
+    shift 5
+    _mise_ai_tool "$bin" "$inventory" "$installs" "$kind" "$source" || rc=$?
+    [ "$rc" -eq 2 ] || return "$rc"
+    inventory="$(_mise_ai_inventory --installed "$@")" || return 1
+    _mise_ai_tool "$bin" "$inventory" "$installs" "$kind" "$source"
 }
 
 # Compare resolved versions only when every current request is installed.
@@ -294,7 +309,7 @@ _mise_ai_versions() {
 
 # Keep mise diagnostics for the report while keeping the existing quiet UI.
 _mise_ai_upgrade() (
-    local bin="$1" diagnostics inventory tool before after rc=0
+    local bin="$1" diagnostics inventory active tool version updated_tool updated_version before after rc=0
     local data installs shims kind='' source=''
     local -a identities
     case "$bin" in
@@ -311,14 +326,20 @@ _mise_ai_upgrade() (
         installs="$(resolve_path "$data/installs")" && shims="$(resolve_path "$data/shims")" || return 1
     _mise_ai_source "$bin" "$data" "$installs" "$shims" kind source 2>>"$diagnostics" || rc=$?
     [ "$rc" -ne 1 ] || return 1
-    inventory="$(_mise_ai_inventory "${identities[@]}" 2>>"$diagnostics")" || return 1
+    inventory="$(_mise_ai_inventory --current "${identities[@]}" 2>>"$diagnostics")" || return 1
     [ "$rc" -eq 0 ] || return "$rc"
-    tool="$(_mise_ai_tool "$bin" "$inventory" "$installs" "$kind" "$source" 2>>"$diagnostics")" || return 1
+    active="$(_mise_ai_active "$bin" "$inventory" "$installs" "$kind" "$source" "${identities[@]}" 2>>"$diagnostics")" || return 1
+    IFS=$'\t' read -r tool version <<<"$active"
     before="$(_mise_ai_versions "$tool" "$inventory")" || return 1
     mise upgrade "$tool" </dev/null >>"$diagnostics" 2>&1 || return 1
-    inventory="$(_mise_ai_inventory "$tool" 2>>"$diagnostics")" || return 1
+    _mise_ai_source "$bin" "$data" "$installs" "$shims" kind source 2>>"$diagnostics" || return 1
+    inventory="$(_mise_ai_inventory --current "${identities[@]}" 2>>"$diagnostics")" || return 1
+    active="$(_mise_ai_active "$bin" "$inventory" "$installs" "$kind" "$source" "${identities[@]}" 2>>"$diagnostics")" || return 1
+    IFS=$'\t' read -r updated_tool updated_version <<<"$active"
+    [ "$tool" = "$updated_tool" ] || return 1
     after="$(_mise_ai_versions "$tool" "$inventory")" || return 1
-    [ "$before" = "$after" ] || return 3
+    [ "$version" = "$updated_version" ] || return 3
+    [ "$before" = "$after" ] || return 5
     grep -qvxF 'mise All tools are up to date' "$diagnostics" || rc=$?
     [ "$rc" -eq 1 ] || return 4
 )
@@ -335,6 +356,7 @@ soa_mise_ai_update() {
             2) ;;
             3) SOA_AI_UPDATED=1; return 0 ;;
             4) SOA_AI_UPDATED=unknown; return 0 ;;
+            5) SOA_AI_UPDATED=pinned; return 1 ;;
             *) return 1 ;;
         esac
     fi

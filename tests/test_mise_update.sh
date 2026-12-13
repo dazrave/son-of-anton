@@ -9,18 +9,24 @@ ui_init
 mkdir -p "$(state_dir)" "$T_TMP/usr/bin"
 
 export MISE_DATA_DIR="$T_TMP/mise data" MISE_STATE="$T_TMP/mise.json" MISE_UPGRADES="$T_TMP/mise-upgrades"
-export MISE_CALLS="$T_TMP/mise-calls"
+export MISE_CALLS="$T_TMP/mise-calls" MISE_INSTALLED_STATE="$T_TMP/mise-installed.json"
 mkdir -p "$MISE_DATA_DIR/shims"
 t_stub mise <<'EOS'
 #!/usr/bin/env bash
+which_install() {
+    local dir
+    dir="$(jq -er --arg tool "$2" '.[$tool][] | select(.requested_version == "latest") | .install_path' "$MISE_STATE")" || return 1
+    printf '%s/bin/%s\n' "$dir" "$1"
+}
 printf '%s\n' "$*" >>"$MISE_CALLS"
 case "$*" in
     'ls --current --json')
         [ "${MISE_LIST_FAIL:-0}" = 0 ] || exit 1
         cat "$MISE_STATE" ;;
-    'which claude') printf '%s\n' "$MISE_WHICH_CLAUDE" ;;
-    'which claude --tool=npm:@anthropic-ai/claude-code') printf '%s\n' "$MISE_WHICH_NPM_CLAUDE" ;;
-    'which grok --tool=npm:@xai-official/grok') printf '%s\n' "$MISE_WHICH_GROK" ;;
+    'ls --installed --json') cat "$MISE_INSTALLED_STATE" ;;
+    'which claude') which_install claude "${MISE_CLAUDE_TOOL:-claude}" ;;
+    'which claude --tool=npm:@anthropic-ai/claude-code') which_install claude npm:@anthropic-ai/claude-code ;;
+    'which grok --tool=npm:@xai-official/grok') which_install grok npm:@xai-official/grok ;;
     'upgrade '*)
         printf '%s\n' "$*" >>"$MISE_UPGRADES"
         [ "${MISE_FAIL:-0}" = 0 ] || exit 3
@@ -29,8 +35,19 @@ case "$*" in
             echo 'mise All tools are up to date' >&2
             exit 0
         fi
-        jq --arg tool "$2" '.[$tool][0].version = "2.1.346"' "$MISE_STATE" >"$MISE_STATE.new" &&
-            mv "$MISE_STATE.new" "$MISE_STATE" ;;
+        old="$(jq -er --arg tool "$2" '.[$tool][] | select(.requested_version == "latest") | .install_path' "$MISE_STATE")" || exit 1
+        version="${MISE_NEW_VERSION:-2.1.346}"
+        new="${old%/*}/$version"
+        [ "$old" != "$new" ] || exit 0
+        cp -a -- "$old" "$new" && ln -sfn -- "$new" "${old%/*}/latest" &&
+            jq --arg tool "$2" --arg new "$new" --arg version "$version" '
+                (.[$tool][] | select(.requested_version == "latest")) |= (.version = $version | .install_path = $new)
+            ' "$MISE_STATE" >"$MISE_STATE.new" &&
+            mv "$MISE_STATE.new" "$MISE_STATE" || exit 1
+        if [ "${MISE_PIN_INSTALLED_ONLY:-0}" = 1 ]; then
+            cp -- "$MISE_STATE" "$MISE_INSTALLED_STATE" &&
+                jq 'del(.codex[] | select(.version == "0.166.0"))' "$MISE_INSTALLED_STATE" >"$MISE_STATE"
+        fi ;;
     *) printf 'Unexpected mise call: %s\n' "$*" >>"$STUB_LOG"; exit 1 ;;
 esac
 EOS
@@ -59,21 +76,18 @@ EOS
     jq --arg tool "$tool" --arg dir "$dir" '
         .[$tool] = [{version:"1.0.0", requested_version:"latest", installed:true, install_path:$dir}]
     ' "$MISE_STATE" >"$MISE_STATE.new" && mv "$MISE_STATE.new" "$MISE_STATE"
-    install_bin="$dir/bin/$bin"
+    ln -sfn -- "$dir" "${dir%/*}/latest"
+    install_bin="${dir%/*}/latest/bin/$bin"
 }
 
 printf '{}\n' >"$MISE_STATE"
 installed codex codex codex
-codex_bin="$install_bin"
-ln -s "$codex_bin" "$T_TMP/bin/codex"
+ln -s "$install_bin" "$T_TMP/bin/codex"
 installed claude claude claude
-claude_bin="$install_bin"
-export MISE_WHICH_CLAUDE="$claude_bin"
 ln -s "$T_TMP/bin/mise" "$MISE_DATA_DIR/shims/claude"
 installed npm:@google/gemini-cli npm-google-gemini-cli gemini
 ln -s "$install_bin" "$T_TMP/bin/gemini"
 installed npm:@xai-official/grok npm-xai-official-grok grok
-export MISE_WHICH_GROK="$install_bin"
 t_stub grok <<'EOS'
 #!/bin/bash
 export MISE_MINIMUM_RELEASE_AGE=0
@@ -82,12 +96,15 @@ exec mise x "npm:@xai-official/grok" -- "grok" "$@"
 EOS
 export PATH="$MISE_DATA_DIR/shims:$PATH"
 
-t_case 'daily update upgrades Codex via a direct link to its mise installation'
+t_case 'daily update upgrades Codex via a link that follows the current mise installation'
 tools_update_background
 log="$(state_dir)/tools-update.log"
 t_wait_for grep -q 'Grok was updated' "$log" || t_bad 'background update did not finish'
 t_wait_background 30
-assert_contains "$(cat "$log")" 'Codex was updated.'
+for label in Claude Codex Gemini Grok; do
+    assert_contains "$(cat "$log")" "$label was updated."
+done
+assert_eq "$(readlink -f "$T_TMP/bin/codex")" "$MISE_DATA_DIR/installs/codex/2.1.346/bin/codex"
 t_case 'the Claude shim, Grok Omarchy wrapper and direct paths choose their exact mise tools'
 assert_eq "$(cat "$MISE_UPGRADES")" $'upgrade claude\nupgrade codex\nupgrade npm:@google/gemini-cli\nupgrade npm:@xai-official/grok'
 t_case 'mise-managed copies avoid npm and self-update'
@@ -119,10 +136,9 @@ PATH="$T_TMP/usr/bin:$PATH" provider_call codex update
 assert_eq "$(cat "$MISE_UPGRADES")|$(cat "$STUB_LOG")" '|codex update'
 
 installed npm:@anthropic-ai/claude-code npm-anthropic-ai-claude-code claude
-export MISE_WHICH_NPM_CLAUDE="$install_bin"
 t_case 'when both Claude identities are installed, the shim follows mise which'
 : >"$MISE_UPGRADES"
-MISE_WHICH_CLAUDE="$MISE_WHICH_NPM_CLAUDE" provider_call claude update
+MISE_CLAUDE_TOOL=npm:@anthropic-ai/claude-code provider_call claude update
 assert_eq "$(cat "$MISE_UPGRADES")" 'upgrade npm:@anthropic-ai/claude-code'
 
 t_case 'a wrapper with mise exec resolves its explicit tool when both Claude identities are installed'
@@ -160,7 +176,7 @@ assert_eq "$(cat "$MISE_UPGRADES")|$(cat "$STUB_LOG")" '|'
 
 installed claude-code claude-code claude
 t_case 'the Claude shim can be supplied by the claude-code registry identity'
-out="$(MISE_WHICH_CLAUDE="$install_bin" ONLY_AI=claude tools_update_now 2>&1)"
+out="$(MISE_CLAUDE_TOOL=claude-code ONLY_AI=claude tools_update_now 2>&1)"
 assert_contains "$out" 'Claude was updated.'
 t_case 'mise gets the claude-code identity'
 assert_eq "$(cat "$MISE_UPGRADES")" 'upgrade claude-code'
@@ -169,10 +185,39 @@ t_case 'a direct Gemini executable can be supplied by the gemini-cli registry id
 PATH="${install_bin%/*}:$PATH" provider_call gemini update
 assert_eq "$(tail -1 "$MISE_UPGRADES")" 'upgrade gemini-cli'
 
+pin_codex() {
+    installed codex codex codex
+    codex_pinned="${install_bin%/latest/bin/codex}/0.166.0"
+    mkdir -p "$codex_pinned/bin"
+    cp -- "$install_bin" "$codex_pinned/bin/codex"
+    jq --arg dir "$codex_pinned" '
+        .codex += [{version:"0.166.0", requested_version:"0.166.0", installed:true, install_path:$dir}]
+    ' "$MISE_STATE" >"$MISE_STATE.new" && mv "$MISE_STATE.new" "$MISE_STATE"
+}
+
+t_case 'Codex update fails when PATH selects an older version-specific install'
+pin_codex
+PATH="$codex_pinned/bin:$PATH" MISE_NEW_VERSION=2.1.347 provider_call codex update
+assert_rc $? 1
+assert_file "$MISE_DATA_DIR/installs/codex/2.1.347/bin/codex"
+
+t_case 'a direct link still runs the old Codex when the old version leaves the current inventory'
+pin_codex
+mkdir "$T_TMP/pinned"
+ln -s "$codex_pinned/bin/codex" "$T_TMP/pinned/codex"
+out="$(PATH="$T_TMP/pinned:$PATH" ONLY_AI=codex MISE_NEW_VERSION=2.1.348 MISE_PIN_INSTALLED_ONLY=1 tools_update_now 2>&1)"
+assert_contains "$out" 'Codex was updated, but the copy that runs is still the old one.'
+assert_not_contains "$out" 'Codex was updated.'
+assert_eq "$(readlink -f "$T_TMP/pinned/codex")" "$codex_pinned/bin/codex"
+assert_file "$MISE_DATA_DIR/installs/codex/2.1.348/bin/codex"
+
 t_case 'a mise upgrade failure is reported and never falls back'
+installed codex codex codex
+: >"$MISE_UPGRADES"
 : >"$STUB_LOG"
 out="$(ONLY_AI=codex MISE_FAIL=1 tools_update_now 2>&1)"
 assert_contains "$out" 'Codex could not update just now.'
+assert_eq "$(cat "$MISE_UPGRADES")" 'upgrade codex'
 t_case 'a failed mise upgrade never runs the Codex self-updater'
 assert_eq "$(cat "$STUB_LOG")" ''
 
