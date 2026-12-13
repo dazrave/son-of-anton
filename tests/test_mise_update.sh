@@ -49,8 +49,11 @@ installed() {
     local tool="$1" slug="$2" bin="$3" dir
     dir="$MISE_DATA_DIR/installs/$slug/1.0.0"
     mkdir -p "$dir/bin"
-    printf '#!/bin/sh\necho "Unexpected installed AI call" >>"$STUB_LOG"\nexit 1\n' |
-        t_stub_in "$dir/bin" "$bin"
+    t_stub_in "$dir/bin" "$bin" <<'EOS'
+#!/bin/sh
+echo 'Unexpected installed AI call' >>"$STUB_LOG"
+exit 1
+EOS
     jq --arg tool "$tool" --arg dir "$dir" '
         .[$tool] = [{version:"1.0.0", requested_version:"latest", installed:true, install_path:$dir}]
     ' "$MISE_STATE" >"$MISE_STATE.new" && mv "$MISE_STATE.new" "$MISE_STATE"
