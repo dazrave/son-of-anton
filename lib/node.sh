@@ -202,15 +202,13 @@ _mise_ai_inventory() {
 # Recognize small shell wrappers with a literal mise invocation. Omarchy
 # also sets the release age and runs mise use before handing off.
 _mise_ai_wrapper_tool() {
-    local file="$1" bin="$2" size line tool='' use_tool=''
+    local file="$1" bin="$2" line tool='' use_tool=''
     local word='[[:alnum:]_:@./-]+'
     local shebang='^#![[:blank:]]*(/[^[:blank:]]*/(bash|sh)|/[^[:blank:]]*/env[[:blank:]]+(bash|sh))[[:blank:]]*$'
     local exec_line="^[[:blank:]]*exec[[:blank:]]+mise[[:blank:]]+(x|exec)[[:blank:]]+(\"$word\"|'$word'|$word)[[:blank:]]+--[[:blank:]]+(\"$bin\"|'$bin'|$bin)[[:blank:]]+\"\\\$@\"[[:blank:]]*$"
     local use_line="^[[:blank:]]*mise use -g --quiet (\"$word\"|'$word'|$word) \\|\\| exit 1[[:blank:]]*$"
     local blank='^[[:blank:]]*(#.*)?$'
     local release_age='^[[:blank:]]*export MISE_MINIMUM_RELEASE_AGE=[0-9]+[[:blank:]]*$'
-    [ -f "$file" ] && size="$(stat -c %s -- "$file" 2>/dev/null)" &&
-        [ "$size" -le 4096 ] && LC_ALL=C grep -Iq '^#!' "$file" || return 1
     {
         IFS= read -r line && [[ "$line" =~ $shebang ]] || return 1
         while IFS= read -r line || [ -n "$line" ]; do
@@ -231,24 +229,48 @@ _mise_ai_wrapper_tool() {
     printf '%s\n' "$tool"
 }
 
-# Find the current install that supplies BIN. Check both the shim directory
-# and the resolved mise executable, which can be reached through another link.
-# Status 2 means an external executable, 1 means ownership is inconclusive.
-_mise_ai_tool() {
-    local bin="$1" inventory="$2" found target data installs shims wrapper='' tool dir records
-    local -A matches=()
-    found="$(command -v "$bin")" && target="$(readlink -f -- "$found")" || return 1
-    data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
-    installs="$(resolve_path "$data/installs")" && shims="$(resolve_path "$data/shims")" || return 1
-    if [ "$(resolve_path "$(dirname -- "$found")")" = "$shims" ] ||
+# Classify the executable without running it or asking mise to resolve it.
+# Status 2 means a clearly external file, 1 means ownership is inconclusive.
+_mise_ai_source() {
+    local bin="$1" data="$2" installs="$3" shims="$4" found parent target size rc=0
+    local -n source_kind="$5" source_value="$6"
+    found="$(command -v "$bin")" && parent="$(resolve_path "$(dirname -- "$found")")" &&
+        target="$(readlink -f -- "$found")" && [ -f "$target" ] && [ -x "$target" ] &&
+        [ -r "$target" ] && size="$(stat -c %s -- "$target")" || return 1
+    if [ "$parent" = "$shims" ] ||
         [ "$target" = "$(readlink -f -- "$(command -v mise)")" ]; then
-        target="$(mise which "$bin" </dev/null)" || return 1
-    elif [[ "$target" != "$installs/"* ]]; then
-        wrapper="$(_mise_ai_wrapper_tool "$target" "$bin")" || return 2
-        jq -e --arg tool "$wrapper" 'has($tool)' <<<"$inventory" >/dev/null || return 1
-        # An explicit tool in mise exec can override the default used by a shim.
-        target="$(mise which "$bin" --tool="$wrapper" </dev/null)" || return 1
+        source_kind=shim
+    elif [[ "$target" == "$installs/"* ]]; then
+        source_kind=install
+        source_value="$target"
+    else
+        [[ "$parent/" != "$data/"* && "$parent/" != "$installs/"* &&
+            "$target" != "$data/"* && "$target" != "$shims/"* ]] || return 1
+        # Without -q, grep reports a read error even if it already found a match.
+        LC_ALL=C grep -Ii -- mise "$target" >/dev/null || rc=$?
+        case "$rc" in
+            1) return 2 ;;
+            0) ;;
+            *) return 1 ;;
+        esac
+        [ "$size" -le 4096 ] && source_value="$(_mise_ai_wrapper_tool "$target" "$bin")" || return 1
+        source_kind=wrapper
     fi
+}
+
+# Find the current install that supplies BIN.
+_mise_ai_tool() {
+    local bin="$1" inventory="$2" installs="$3" kind="$4" source="$5" target wrapper='' tool dir records
+    local -A matches=()
+    case "$kind" in
+        shim) target="$(mise which "$bin" </dev/null)" || return 1 ;;
+        install) target="$source" ;;
+        wrapper)
+            wrapper="$source"
+            jq -e --arg tool "$wrapper" 'has($tool)' <<<"$inventory" >/dev/null || return 1
+            # An explicit tool in mise exec can override the default used by a shim.
+            target="$(mise which "$bin" --tool="$wrapper" </dev/null)" || return 1 ;;
+    esac
     [[ "$target" == /* ]] && target="$(readlink -f -- "$target")" &&
         [[ "$target" == "$installs/"* && -f "$target" && -x "$target" ]] || return 1
     records="$(jq -r --arg wrapper "$wrapper" '
@@ -273,6 +295,7 @@ _mise_ai_versions() {
 # Keep mise diagnostics for the report while keeping the existing quiet UI.
 _mise_ai_upgrade() (
     local bin="$1" diagnostics inventory tool before after rc=0
+    local data installs shims kind='' source=''
     local -a identities
     case "$bin" in
         claude) identities=(claude claude-code npm:@anthropic-ai/claude-code) ;;
@@ -284,8 +307,13 @@ _mise_ai_upgrade() (
     diagnostics="$(mktemp)" || return 1
     trap 'rm -f -- "$diagnostics"' EXIT
     trap 'exit 143' HUP INT TERM
+    data="$(resolve_path "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}")" &&
+        installs="$(resolve_path "$data/installs")" && shims="$(resolve_path "$data/shims")" || return 1
+    _mise_ai_source "$bin" "$data" "$installs" "$shims" kind source 2>>"$diagnostics" || rc=$?
+    [ "$rc" -ne 1 ] || return 1
     inventory="$(_mise_ai_inventory "${identities[@]}" 2>>"$diagnostics")" || return 1
-    tool="$(_mise_ai_tool "$bin" "$inventory" 2>>"$diagnostics")" || return "$?"
+    [ "$rc" -eq 0 ] || return "$rc"
+    tool="$(_mise_ai_tool "$bin" "$inventory" "$installs" "$kind" "$source" 2>>"$diagnostics")" || return 1
     before="$(_mise_ai_versions "$tool" "$inventory")" || return 1
     mise upgrade "$tool" </dev/null >>"$diagnostics" 2>&1 || return 1
     inventory="$(_mise_ai_inventory "$tool" 2>>"$diagnostics")" || return 1

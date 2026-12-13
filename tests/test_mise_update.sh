@@ -9,9 +9,11 @@ ui_init
 mkdir -p "$(state_dir)" "$T_TMP/usr/bin"
 
 export MISE_DATA_DIR="$T_TMP/mise data" MISE_STATE="$T_TMP/mise.json" MISE_UPGRADES="$T_TMP/mise-upgrades"
+export MISE_CALLS="$T_TMP/mise-calls"
 mkdir -p "$MISE_DATA_DIR/shims"
 t_stub mise <<'EOS'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MISE_CALLS"
 case "$*" in
     'ls --current --json')
         [ "${MISE_LIST_FAIL:-0}" = 0 ] || exit 1
@@ -191,6 +193,53 @@ t_case 'a successful inventory lookup with no match uses the external updater'
 printf '{}\n' >"$MISE_STATE"
 PATH="$T_TMP/usr/bin:$PATH" provider_call claude update
 assert_eq "$(cat "$MISE_UPGRADES")|$(cat "$STUB_LOG")" '|claude update'
+
+t_case 'an Omarchy wrapper with set -e fails without invoking mise or self-update'
+write_claude_wrapper() {
+    {
+        printf '#!/bin/bash\n%s\n' "$1"
+        printf '%s\n' 'mise use -g --quiet claude || exit 1'
+        printf 'exec mise x claude -- claude "$@"%s\n' "$2"
+    } | t_stub claude
+}
+check_inconclusive_claude() {
+    : >"$MISE_CALLS"
+    : >"$STUB_LOG"
+    PATH="$T_TMP/bin:$PATH" provider_call claude update
+    assert_rc $? 1
+    assert_eq "$(cat "$MISE_CALLS")|$(cat "$STUB_LOG")" '|'
+}
+write_claude_wrapper 'set -e' ''
+check_inconclusive_claude
+
+t_case 'an Omarchy wrapper with a trailing comment fails without invoking mise or self-update'
+write_claude_wrapper '' ' # Run Claude'
+check_inconclusive_claude
+
+t_case 'a failed stat on the resolved Claude executable prevents both routes'
+stat() {
+    if [[ "${*: -1}" == "$T_TMP/bin/claude" ]]; then return 1; fi
+    command stat "$@"
+}
+write_claude_wrapper '' ''
+check_inconclusive_claude
+unset -f stat
+
+t_case 'a read error on a resolved executable prevents both routes'
+grep() {
+    if [[ "${*: -1}" == "$T_TMP/bin/claude" ]]; then return 2; fi
+    command grep "$@"
+}
+check_inconclusive_claude
+unset -f grep
+
+t_case 'a genuinely external binary runs the provider updater'
+mkdir "$T_TMP/external"
+cp "$(type -P printf)" "$T_TMP/external/codex"
+out="$(PATH="$T_TMP/external:$PATH" provider_call codex update)"
+assert_rc $? 0
+assert_eq "$out" update
+assert_eq "$(cat "$MISE_UPGRADES")" ''
 
 t_case 'an uninstalled mise entry never triggers an upgrade for a system executable'
 printf '{"codex":[{"version":"latest","installed":false,"install_path":"/missing"}]}\n' >"$MISE_STATE"
