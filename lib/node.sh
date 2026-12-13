@@ -331,6 +331,7 @@ _mise_ai_upgrade() (
     active="$(_mise_ai_active "$bin" "$inventory" "$installs" "$kind" "$source" "${identities[@]}" 2>>"$diagnostics")" || return 1
     IFS=$'\t' read -r tool version <<<"$active"
     before="$(_mise_ai_versions "$tool" "$inventory")" || return 1
+    unset MISE_QUIET
     mise upgrade "$tool" </dev/null >>"$diagnostics" 2>&1 || return 1
     _mise_ai_source "$bin" "$data" "$installs" "$shims" kind source 2>>"$diagnostics" || return 1
     inventory="$(_mise_ai_inventory --current "${identities[@]}" 2>>"$diagnostics")" || return 1
@@ -340,6 +341,7 @@ _mise_ai_upgrade() (
     after="$(_mise_ai_versions "$tool" "$inventory")" || return 1
     [ "$version" = "$updated_version" ] || return 3
     [ "$before" = "$after" ] || return 5
+    grep -qxF 'mise All tools are up to date' "$diagnostics" || return 4
     grep -qvxF 'mise All tools are up to date' "$diagnostics" || rc=$?
     [ "$rc" -eq 1 ] || return 4
 )

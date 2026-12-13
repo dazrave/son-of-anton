@@ -10,6 +10,7 @@ mkdir -p "$(state_dir)" "$T_TMP/usr/bin"
 
 export MISE_DATA_DIR="$T_TMP/mise data" MISE_STATE="$T_TMP/mise.json" MISE_UPGRADES="$T_TMP/mise-upgrades"
 export MISE_CALLS="$T_TMP/mise-calls" MISE_INSTALLED_STATE="$T_TMP/mise-installed.json"
+export MISE_QUIET_AT_UPGRADE="$T_TMP/mise-quiet-at-upgrade"
 mkdir -p "$MISE_DATA_DIR/shims"
 t_stub mise <<'EOS'
 #!/usr/bin/env bash
@@ -29,7 +30,9 @@ case "$*" in
     'which grok --tool=npm:@xai-official/grok') which_install grok npm:@xai-official/grok ;;
     'upgrade '*)
         printf '%s\n' "$*" >>"$MISE_UPGRADES"
+        printf '%s\n' "${MISE_QUIET-unset}" >"$MISE_QUIET_AT_UPGRADE"
         [ "${MISE_FAIL:-0}" = 0 ] || exit 3
+        [ "${MISE_SILENT_SUCCESS:-0}" = 0 ] || exit 0
         if [ "${MISE_WARN:-0}" = 1 ]; then echo 'mise WARN could not fetch newer versions' >&2; fi
         if [ "${MISE_CURRENT:-0}" = 1 ]; then
             echo 'mise All tools are up to date' >&2
@@ -123,6 +126,13 @@ t_case 'mise warnings do not get printed and the report makes no freshness claim
 assert_not_contains "$out" 'mise WARN'
 t_case 'the warning case does not claim Claude is up to date'
 assert_not_contains "$out" 'up to date'
+
+t_case 'silent offline-style success reports an unchanged version without claiming freshness'
+out="$(ONLY_AI=claude MISE_OFFLINE=1 MISE_QUIET=1 MISE_SILENT_SUCCESS=1 tools_update_now 2>&1)"
+assert_contains "$out" "Claude's version has not changed."
+assert_not_contains "$out" 'up to date'
+t_case 'mise upgrade receives no inherited MISE_QUIET setting'
+assert_eq "$(cat "$MISE_QUIET_AT_UPGRADE")" unset
 
 t_case 'a link outside the shims directory still resolves to the mise shim'
 : >"$MISE_UPGRADES"
