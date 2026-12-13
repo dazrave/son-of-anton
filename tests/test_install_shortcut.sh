@@ -133,6 +133,8 @@ t_case 'the installed program from TERMINAL takes priority over fallbacks'
 assert_eq "$(shortcut_exec_line ghostty)" 'Exec=ghostty -e bash -lic "exec soa"'
 t_case 'an unavailable TERMINAL falls back to foot with no flag'
 assert_eq "$(shortcut_exec_line nosuchterm)" 'Exec=foot bash -lic "exec soa"'
+t_case 'TERMINAL with arguments falls back to the first installed terminal'
+assert_eq "$(shortcut_exec_line 'ghostty --server')" 'Exec=foot bash -lic "exec soa"'
 t_case 'a terminal given by absolute path gets the same flags'
 mkdir -p "$T_TMP/terminal tools"
 printf '#!/bin/sh\nexit 0\n' | t_stub_in "$T_TMP/terminal tools" wezterm

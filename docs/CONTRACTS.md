@@ -937,6 +937,8 @@ Acceptance cases:
 5. Linux shortcut: a `.desktop` entry named after `BRAIN_NAME` with the icon.
    Chooses `xdg-terminal-exec` first, then the executable in `TERMINAL`, then
    the first installed fallback, including Foot, Ghostty and WezTerm.
+   `TERMINAL` accepts one executable name or absolute path. A command with
+   arguments such as `foot --server` falls through to the candidate list.
    The command follows `xdg-terminal-exec` and `foot` directly. Ghostty uses
    `-e` and WezTerm uses `start --`. `SOA_TERMINAL_LIST` replaces the whole
    search in tests.
