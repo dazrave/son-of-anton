@@ -62,7 +62,7 @@ _selftest_all() {
 # turns the self-check red instead of silently changing what other code does.
 _selftest_functions() {
     local fn
-    for fn in soa_node_fits soa_npm_ai_node_ok soa_node_route update_wait_for \
+    for fn in soa_node_fits soa_npm_ai_node_ok soa_node_route soa_mise_ai_update update_wait_for \
         _chat_run_recorded _tools_update_each_marked provider_rule_matches; do
         declare -F "$fn" >/dev/null 2>&1 || { _selftest_fail "$fn is missing"; return 1; }
     done
@@ -71,7 +71,7 @@ _selftest_functions() {
     fi
 }
 
-# Recording stand-ins for every AI program and for node and npm sit first on
+# Recording stand-ins for AI programs, Node, npm and mise sit first on
 # PATH for the whole self-check, so nothing of the person's can run: a call to
 # one of them is a mistake in the launcher, and it turns the self-check red
 # (the stand-in leaves a mark and exits 1). This holds whatever the launcher's
@@ -80,7 +80,7 @@ _selftest_guard_tools() {
     local name
     SOA_SELFTEST_GUARD="$home/guard"
     mkdir -p "$SOA_SELFTEST_GUARD" || return 1
-    for name in claude codex gemini grok grok-native agy antigravity node npm npx; do
+    for name in claude codex gemini grok grok-native agy antigravity node npm npx mise; do
         printf '#!/bin/sh\necho %s >>"%s/hit"\nexit 1\n' "$name" "$SOA_SELFTEST_GUARD" >"$SOA_SELFTEST_GUARD/$name" || return 1
         chmod +x "$SOA_SELFTEST_GUARD/$name" || return 1
     done

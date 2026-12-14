@@ -8,17 +8,24 @@ t_sandbox
 # check_pair VERSION_FILE CHANGELOG_FILE: 0 when both are valid and agree.
 check_pair() {
     local -a v
-    local first
-    mapfile -t v <"$1"
+    local section
+    mapfile -t v <"$1" || return 1
     [ "${#v[@]}" -eq 1 ] && [[ "${v[0]}" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || return 1
-    first="$(grep -m1 '^## ' "$2")"
-    [ "$first" = "## ${v[0]}" ] || return 1
-    # at least one bullet and a date line in that first section
-    sed -n '/^## /,/^## /p' "$2" | sed '1d;/^## /d' | grep -q '^- ' || return 1
-    sed -n '/^## /,/^## /p' "$2" | sed '1d' | head -1 | grep -Eq '^Released [0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    section="$(awk '
+        /^## / {
+            if (release) exit
+            if (++headings == 1 && $0 == "## Unreleased") next
+            release = 1
+        }
+        release
+    ' "$2")" || return 1
+    [[ "${section%%$'\n'*}" == "## ${v[0]}" ]] || return 1
+    section="${section#*$'\n'}"
+    [[ "${section%%$'\n'*}" =~ ^Released\ [0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    grep -q '^- ' <<<"$section"
 }
 
-t_case 'VERSION is one valid line and CHANGELOG.md starts with that version'
+t_case 'VERSION is one valid line and the first release in CHANGELOG.md matches it'
 check_pair "$SOA_ROOT/VERSION" "$SOA_ROOT/CHANGELOG.md" && t_ok || t_bad 'VERSION and CHANGELOG.md disagree'
 
 t_case 'the check fails when VERSION is bumped without the changelog'
@@ -29,8 +36,11 @@ t_case 'the check fails when the changelog is bumped without VERSION'
 { printf '## 9.9.9\nReleased 2026-01-01\n- x\n\n'; cat "$SOA_ROOT/CHANGELOG.md"; } >"$T_TMP/c"
 check_pair "$SOA_ROOT/VERSION" "$T_TMP/c" && t_bad 'accepted a mismatch' || t_ok
 
-t_case 'the check fails for a first section with no bullet'
-printf '## 0.1.0\nReleased 2026-01-01\n\n## 0.0.9\n- old\n' >"$T_TMP/c"
+t_case 'one opening Unreleased section may precede the first release'
+printf '## Unreleased\n\n## 0.1.0\nReleased 2026-01-01\n- latest\n' >"$T_TMP/c"
+check_pair "$SOA_ROOT/VERSION" "$T_TMP/c" && t_ok || t_bad 'rejected Unreleased'
+t_case 'an empty first release fails even with unreleased bullets and two older releases'
+printf '## Unreleased\n- next\n\n## 0.1.0\nReleased 2026-01-01\n\n## 0.0.9\n- old\n\n## 0.0.8\n- older\n' >"$T_TMP/c"
 check_pair "$SOA_ROOT/VERSION" "$T_TMP/c" && t_bad 'accepted an empty section' || t_ok
 
 # A copy of the launcher with a chosen VERSION file.

@@ -172,7 +172,7 @@ Eight short steps, shown as `Step 1 of 8` and so on. Most can be skipped and don
    - **Just go** is the other mode. The AI does not ask. It can change or delete files and run commands on its own. It shows a warning first and only switches on if you say yes.
 
    The screen also says, for each AI you have, what it may do without asking. Pick Ask first if you are not sure. You can change your mind any time in Settings. See [Careful mode, honestly](#careful-mode-honestly).
-8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. On Windows this step does nothing: the Windows setup makes your Desktop shortcut after this first-time setup finishes. On a Mac no shortcut is made yet: open Terminal and type `soa`.
+8. **A shortcut.** On Linux, an entry in your apps menu named after your brain. It uses your desktop's chosen terminal if `xdg-terminal-exec` is installed, then tries the program in `$TERMINAL`, then looks for supported terminals such as Foot, Ghostty or WezTerm. The Windows setup makes your Desktop shortcut after this first-time setup finishes. On a Mac, open Terminal and type `soa`.
 
 **If setup is interrupted.** You can close the window, lose the connection or restart the computer part way. Nothing done so far is lost. Next time you open Son of Anton, setup starts again from step 1 and carries on where it left off: a step you already finished shows a tick and moves on (a saved name, a signed-in GitHub, an AI that is set up; for a brain that already exists it asks you to keep it, and Enter keeps it), and it only asks about what is still open. If you linked or made a brain, setup keeps it and carries on with what had not finished, such as making the online copy. Setup counts as done only when you reach "All set." On Windows, the installer has its own saved progress too, so a restart or a stopped run carries on from the last finished stage.
 
@@ -242,6 +242,8 @@ How to read the table:
 - Gemini is not for free personal Google accounts. Antigravity is Google's tool for those.
 
 Which of these show up depends on what your copy of Son of Anton includes. Anything it cannot offer yet shows as "not available yet".
+
+If you already have Claude, Codex, Gemini or Grok installed with mise, Son of Anton can use that copy. See [Updating and removing](#updating-and-removing).
 
 1. Open **Settings**, then **Add an AI** (press `S`, then `1`).
 2. You see each AI with its state: ready, installed but not signed in, installed but needing a newer Node, not installed, or not available yet.
@@ -679,6 +681,8 @@ Expect `son of anton <short id>`. Also check that a `.lnk` file named after the 
 **Updating.** Son of Anton checks for a newer version each time it opens, and updates your AI tools about once a day. When a new version arrives you see `Updated to 0.2.0.` and a short `What's new:` list, taken from `CHANGELOG.md`: the changes since the version you had, newest first, at most twelve lines. A copy that was installed before version numbers existed has no number to compare, so its first update says only `Updated to the newest version (now on ...)`, and from then on you get the full list. To see which version you have, open **Settings, Update now** (it says `You have version 0.1.0.` and, when there is nothing newer, `That is the newest version.`) or run `soa --version`. To skip the check once, start it with `soa --no-update`.
 
 **Other options.** `soa --help` lists them. `soa --version` shows which version you have, for example `son of anton 0.1.0 (abc1234)`.
+
+**AI tool updates.** If mise is available and lists Claude, Codex, Gemini or Grok as currently installed, Son of Anton uses `mise upgrade` for that tool and reports whether its version changed. Other copies use their usual update method.
 
 **Versions.** Each release has a number such as `0.1.0` and a plain-English entry in `CHANGELOG.md`. People follow the steady line of releases, called `stable`. Work in progress lives on a separate line called `main`, and a normal copy follows `stable`. A copy that was installed from `main` is moved onto the steady line the next time it updates, if that is safe (no edits of your own, and nothing lost). If it is not safe, it says so (for example "Not moved to the steady version: the installed copy has been edited by hand.") and carries on as before. A copy that is ahead of the steady line keeps following the newest changes, and says so once a day.
 

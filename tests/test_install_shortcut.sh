@@ -109,4 +109,35 @@ assert_eq "$(cat "$HOME/elsewhere/target")" 'precious'
 t_case 'the refusal says so and the step is skipped'
 [ "$rc" -eq 1 ] && [[ "$out" == *'is a link'* ]] && t_ok || t_bad "rc=$rc $out"
 
+# Keep the host's terminals off PATH so their presence cannot change the pick.
+term_path="$T_TMP/terminals"
+mkdir -p "$term_path"
+read -r -a terminal_names <<<"$SOA_TERMINAL_CANDIDATES"
+t_mirror_tools "$term_path" xdg-terminal-exec "${terminal_names[@]}"
+rm -f "$entry"
+unset SOA_TERMINAL_LIST
+
+shortcut_exec_line() {
+    printf 'y' | PATH="$T_TMP/bin:$term_path" TERMINAL="$1" setup_shortcut_step >/dev/null 2>&1 &&
+        sed -n '/^Exec=/p' "$entry"
+}
+for term in xdg-terminal-exec foot ghostty wezterm; do
+    printf '#!/bin/sh\nexit 0\n' | t_stub_in "$term_path" "$term"
+done
+t_case 'xdg-terminal-exec takes priority and needs no flag'
+assert_eq "$(shortcut_exec_line ghostty)" 'Exec=xdg-terminal-exec bash -lic "exec soa"'
+t_case 'the test override still takes priority over the desktop terminal'
+assert_eq "$(SOA_TERMINAL_LIST=foot shortcut_exec_line ghostty)" 'Exec=foot bash -lic "exec soa"'
+rm -f "$term_path/xdg-terminal-exec" "$T_TMP/bin/xterm"
+t_case 'the installed program from TERMINAL takes priority over fallbacks'
+assert_eq "$(shortcut_exec_line ghostty)" 'Exec=ghostty -e bash -lic "exec soa"'
+t_case 'an unavailable TERMINAL falls back to foot with no flag'
+assert_eq "$(shortcut_exec_line nosuchterm)" 'Exec=foot bash -lic "exec soa"'
+t_case 'TERMINAL with arguments falls back to the first installed terminal'
+assert_eq "$(shortcut_exec_line 'ghostty --server')" 'Exec=foot bash -lic "exec soa"'
+t_case 'a terminal given by absolute path gets the same flags'
+mkdir -p "$T_TMP/terminal tools"
+printf '#!/bin/sh\nexit 0\n' | t_stub_in "$T_TMP/terminal tools" wezterm
+assert_eq "$(shortcut_exec_line "$T_TMP/terminal tools/wezterm")" "Exec=\"$T_TMP/terminal tools/wezterm\" start -- bash -lic \"exec soa\""
+
 t_finish

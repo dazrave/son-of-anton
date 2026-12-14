@@ -48,6 +48,11 @@ t_sandbox() {
     # A small wrapper, never a link: a stub written by mistake at this path
     # replaces the wrapper, not the real program the link would have led to.
     [ -n "$T_JQ" ] && t_wrap_tool "$T_JQ" "$T_TMP/bin" jq
+    # Tests that exercise updates can supply their own list of mise tools.
+    t_stub mise <<'EOS'
+#!/bin/sh
+[ "$1" = ls ] && echo '{}'
+EOS
     # Core tests use their own copies of the providers and lane stubs, so
     # files added by later lanes cannot change what these tests see.
     mkdir -p "$T_TMP/providers"

@@ -89,6 +89,18 @@ sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    npx --version >\
 t_case 'a command builder that runs npx is caught by the npx stand-in, and names it'
 out="$(selfcheck_copy c7)"
 [[ "$out" == *'belongs to you ('*npx*')'* ]] && t_ok || t_bad "not named: $out"
+
+mkcopy c8
+sed -i 's/^soa_mise_ai_update() {/soa_mise_ai_update_renamed() {/' "$T_TMP/c8/lib/node.sh"
+t_case 'a missing mise update helper fails the self-check and is named'
+out="$(selfcheck_copy c8)"
+assert_contains "$out" 'Self-check failed: soa_mise_ai_update is missing'
+mkcopy c9
+sed -i 's/^prov_gemini_command() {/prov_gemini_command() {\n    mise ls >\/dev\/null 2>\&1/' "$T_TMP/c9/providers/gemini.sh"
+t_case 'a command builder that runs mise is caught by the mise stand-in'
+out="$(selfcheck_copy c9)"
+assert_contains "$out" 'it started a program that belongs to you (mise)'
+
 mkcopy c4
 t_case 'control: an untouched copy passes'
 out="$(selfcheck_copy c4)"
