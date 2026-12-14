@@ -319,9 +319,20 @@ exit 2
 EOS
 PATH="$T_TMP/broken-grep:$PATH" check_inconclusive_claude
 
-t_case 'a genuinely external binary runs the provider updater'
+t_case 'a copied binary is classified as external without a mise upgrade'
+mkdir "$T_TMP/external-binary"
+cp "$(type -P bash)" "$T_TMP/external-binary/codex"
+PATH="$T_TMP/external-binary:$PATH" _mise_ai_source codex "$MISE_DATA_DIR" \
+    "$MISE_DATA_DIR/installs" "$MISE_DATA_DIR/shims" kind source
+assert_rc $? 2
+assert_eq "$(cat "$MISE_UPGRADES")" ''
+
+t_case 'an external shell launcher runs the provider updater'
 mkdir "$T_TMP/external"
-cp "$(type -P printf)" "$T_TMP/external/codex"
+t_stub_in "$T_TMP/external" codex <<'EOS'
+#!/bin/sh
+printf '%s\n' "$1"
+EOS
 out="$(PATH="$T_TMP/external:$PATH" provider_call codex update)"
 assert_rc $? 0
 assert_eq "$out" update
